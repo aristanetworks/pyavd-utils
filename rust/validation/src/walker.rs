@@ -401,6 +401,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
+        self.record_root_dynamic_keys(schema, resolved_dynamic_keys, state);
         coerced_items
     }
 

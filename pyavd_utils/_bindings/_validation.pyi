@@ -5,6 +5,8 @@
 # ruff: noqa: PYI021
 from pyavd_utils.schema_store import SchemaName as _SchemaName
 
+from pyavd_utils._types import DynamicKeySource
+
 class Configuration:
     """Configuration for validation behavior."""
 
@@ -89,6 +91,15 @@ class ValidationResult:
     violations: list[Violation]
     deprecations: list[Deprecation]
     ignored_eos_config_keys: list[IgnoredEosConfigKey]
+    resolved_dynamic_keys: dict[str, DynamicKeySource]
+    """
+    Concrete root dynamic keys mapped to their source paths, e.g. node_type_keys.key.
+
+    Includes selected names whose payload is absent or null, but excludes static keys and removed
+    dynamic schemas. Available independently of coercion and even when validation reports errors;
+    it describes schema selection, not successful validation. Use with the same schema root and
+    version that produced it, for example when calling schema_store.get_schema_info.
+    """
 
 class ValidatedDataResult:
     """Result of data validation including the validated data as JSON."""

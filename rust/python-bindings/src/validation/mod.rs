@@ -132,6 +132,8 @@ pub(crate) mod _validation {
     #[pyclass(from_py_object, frozen, get_all)]
     #[derive(Clone, Default)]
     pub(crate) struct ValidationResult {
+        /// Concrete root dynamic keys mapped to their declaring source paths.
+        pub resolved_dynamic_keys: std::collections::HashMap<String, String>,
         pub violations: Vec<Violation>,
         pub deprecations: Vec<Deprecation>,
         pub ignored_eos_config_keys: Vec<IgnoredEosConfigKey>,
@@ -141,7 +143,14 @@ pub(crate) mod _validation {
         pub(crate) fn from_validation_result(
             value: ::validation::ValidationResult,
         ) -> PyResult<ValidationResult> {
-            let mut result = ValidationResult::default();
+            let mut result = ValidationResult {
+                resolved_dynamic_keys: value
+                    .resolved_dynamic_keys
+                    .into_iter()
+                    .map(|(key, resolved)| (key, resolved.source.path().to_owned()))
+                    .collect(),
+                ..Default::default()
+            };
             for feedback in value.errors {
                 let source = feedback.source;
                 let span = feedback.span.map(SourceSpan::from);

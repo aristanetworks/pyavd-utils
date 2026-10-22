@@ -340,7 +340,7 @@ items:
 
         let string_doc = parse_single_document("node_type_keys: [{key: single}]\n");
         let string_dynamic_keys =
-            resolve_dynamic_keys(schema, (&string_doc.value).as_mapping().unwrap(), None);
+            resolve_dynamic_keys(schema, (&string_doc.value).as_mapping().unwrap(), None).unwrap();
         assert_eq!(
             string_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
             vec!["single".to_owned()]
@@ -350,7 +350,8 @@ items:
             "network_services_keys: [{name: one}, {name: two}, {name: 7}, {name: true}, {name: 1.5}, {name: 1.0}, {name: 1e0}, {name: null}, {name: {}}]\n",
         );
         let sequence_dynamic_keys =
-            resolve_dynamic_keys(schema, (&sequence_doc.value).as_mapping().unwrap(), None);
+            resolve_dynamic_keys(schema, (&sequence_doc.value).as_mapping().unwrap(), None)
+                .unwrap();
         assert_eq!(
             sequence_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
             vec!["one", "two"]
@@ -369,7 +370,8 @@ items:
             schema,
             (&missing_root_doc.value).as_mapping().unwrap(),
             None,
-        );
+        )
+        .unwrap();
         assert!(missing_root_dynamic_keys.is_empty());
     }
 
@@ -389,7 +391,8 @@ key2: value
 ",
         );
 
-        let dynamic_keys = resolve_dynamic_keys(schema, (&doc.value).as_mapping().unwrap(), None);
+        let dynamic_keys =
+            resolve_dynamic_keys(schema, (&doc.value).as_mapping().unwrap(), None).unwrap();
 
         assert_eq!(schema.dict().keys().count() + dynamic_keys.len(), 4);
         assert!(schema.dict().key("key2").is_some());

@@ -61,6 +61,13 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
     }
     assert not result.deprecations
     assert not result.ignored_eos_config_keys
+    assert result.resolved_dynamic_keys == {"dynamic": "node_type_keys.key"}
+
+
+def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:
+    schema = {"type": "dict", "dynamic_keys": {"unsupported": {"type": "str"}}}
+    with pytest.raises(RuntimeError, match="unsupported"):
+        validate_json_with_adhoc_schema("{}", dumps(schema))
 
 
 @pytest.mark.usefixtures("init_store")

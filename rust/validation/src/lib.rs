@@ -22,6 +22,8 @@ use criterion as _;
 use test_schema_store as _;
 
 mod context;
+#[cfg(test)]
+mod dynamic_key_tests;
 pub mod feedback;
 mod validatable;
 mod validation;

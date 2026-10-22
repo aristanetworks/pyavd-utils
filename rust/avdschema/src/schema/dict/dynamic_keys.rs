@@ -108,13 +108,13 @@ impl TryFrom<&str> for DynamicKeySource {
     }
 }
 
-/// Maps a concrete input key to the dynamic key schema path that should validate it.
+/// Maps a concrete input key to the source whose schema should validate it.
 ///
 /// Used when the dynamic key cannot be inferred from input/default schema data,
 /// for example when LSP comments identify the intended dynamic-key source.
 /// Callers resolving both static and dynamic schema keys should give static
 /// schema keys precedence over these overrides.
-pub type DynamicKeyOverrides = OrderMap<String, String>;
+pub type DynamicKeyOverrides = OrderMap<String, DynamicKeySource>;
 
 #[cfg(test)]
 mod tests {
@@ -144,6 +144,13 @@ mod tests {
                 reserialized,
                 serde_json::from_str::<serde_json::Value>(&json).unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn source_paths_reject_unknown_values() {
+        for path in ["unsupported", "node_type_keys", "NodeTypes", ""] {
+            assert_eq!(DynamicKeySource::try_from(path).unwrap_err().path, path);
         }
     }
 
