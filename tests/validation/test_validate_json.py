@@ -44,13 +44,13 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
         "$schema": "avd_meta_schema",
         "$defs": {"value": {"type": "int", "max": 1233}},
         "keys": {
-            "selectors": {"type": "list", "items": {"type": "str"}},
+            "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}},
             "value": {"type": "int", "$ref": "adhoc#/$defs/value"},
         },
-        "dynamic_keys": {"selectors": {"type": "int", "$ref": "adhoc#/$defs/value"}},
+        "dynamic_keys": {"node_type_keys.key": {"type": "int", "$ref": "adhoc#/$defs/value"}},
     }
 
-    result = validate_json_with_adhoc_schema(dumps({"selectors": ["dynamic"], "value": 1234, "dynamic": 1234}), dumps(schema))
+    result = validate_json_with_adhoc_schema(dumps({"node_type_keys": [{"key": "dynamic"}], "value": 1234, "dynamic": 1234}), dumps(schema))
 
     assert len(result.violations) == 2
     assert {(tuple(violation.path), violation.message) for violation in result.violations} == {
@@ -59,6 +59,13 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
     }
     assert not result.deprecations
     assert not result.ignored_eos_config_keys
+    assert result.resolved_dynamic_keys == {"dynamic": "node_type_keys.key"}
+
+
+def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:
+    schema = {"type": "dict", "dynamic_keys": {"unsupported": {"type": "str"}}}
+    with pytest.raises(RuntimeError, match="Unsupported dynamic-key source 'unsupported'"):
+        validate_json_with_adhoc_schema("{}", dumps(schema))
 
 
 @pytest.mark.usefixtures("init_store")

@@ -99,6 +99,9 @@ pub use self::generation::generate_python_models_projection;
 pub use self::inherit::Inherit;
 #[cfg(feature = "metaschema")]
 pub use self::metaschema::generate_metaschema_json;
+pub use self::navigation::DynamicKeyMatch;
+pub use self::navigation::ResolvedDynamicKey;
+pub use self::navigation::ResolvedDynamicKeys;
 pub use self::navigation::SchemaInfo;
 pub use self::navigation::SchemaPathError;
 pub use self::navigation::resolve_dynamic_keys;
@@ -109,6 +112,8 @@ pub use self::schema::base;
 pub use self::schema::boolean;
 pub use self::schema::dict;
 pub use self::schema::dict::DynamicKeyOverrides;
+pub use self::schema::dict::dynamic_keys::DynamicKeySource;
+pub use self::schema::dict::dynamic_keys::UnsupportedDynamicKeySource;
 pub use self::schema::int;
 pub use self::schema::list;
 pub use self::schema::str;

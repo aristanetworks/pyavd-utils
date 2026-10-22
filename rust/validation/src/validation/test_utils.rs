@@ -121,6 +121,9 @@ fn validate_compiled_test_schema_with_state<V: ValidatableValue>(
         .warnings
         .extend(archived_context.result.warnings);
     context.result.infos.extend(archived_context.result.infos);
+    // These IDs belong to the temporary test store. Tests may inspect the selections'
+    // sources here; navigation tests must retain their own store to use the IDs.
+    context.result.resolved_dynamic_keys = archived_context.result.resolved_dynamic_keys;
     coerced
 }
 

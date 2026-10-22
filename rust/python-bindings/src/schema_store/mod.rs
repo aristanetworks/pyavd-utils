@@ -78,19 +78,44 @@ pub(crate) mod _schema_store {
     #[pyfunction]
     /// Return minimal schema metadata at the given data path.
     ///
-    /// General data-aware dynamic-key resolution is not supported. Lookup retains
-    /// the existing empty-input behavior and its schema-default resolution rules.
+    /// A validation result's map resolves root dynamic keys without the input document.
+    /// Without a map, lookup retains the empty-input schema-default resolution rules.
+    #[pyo3(signature = (schema_name, data_path, resolved_dynamic_keys=None))]
     pub(crate) fn get_schema_info(
         schema_name: &str,
         data_path: Vec<String>,
+        resolved_dynamic_keys: Option<std::collections::BTreeMap<String, String>>,
     ) -> PyResult<Option<SchemaInfo>> {
         if !matches!(schema_name, "eos_config" | "avd_design") {
             return Err(PyRuntimeError::new_err(format!(
                 "Schema name '{schema_name}' is not supported by get_schema_info. Supported schema names are 'eos_config' and 'avd_design'."
             )));
         }
-        get_store()?
-            .get_schema_info(schema_name, &data_path)
+        let store = get_store()?;
+        let resolved_dynamic_keys = resolved_dynamic_keys
+            .map(|map| {
+                let mut resolved = avdschema::ResolvedDynamicKeys::default();
+                for (key, source) in map {
+                    let source = avdschema::DynamicKeySource::try_from(source.as_str()).map_err(
+                        |error| pyo3::exceptions::PyValueError::new_err(error.to_string()),
+                    )?;
+                    if let Some(avdschema::SchemaView::Dict(root)) = store.get(schema_name)
+                        && let Some(schema) = root.dynamic_key(source.path())
+                    {
+                        resolved.insert(
+                            key,
+                            avdschema::ResolvedDynamicKey {
+                                source,
+                                schema_id: schema.id(),
+                            },
+                        );
+                    }
+                }
+                Ok::<_, pyo3::PyErr>(resolved)
+            })
+            .transpose()?;
+        store
+            .get_schema_info(schema_name, &data_path, resolved_dynamic_keys.as_ref())
             .map(|info| {
                 info.map(|info| SchemaInfo {
                     schema_type: info.schema_type,

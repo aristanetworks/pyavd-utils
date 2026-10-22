@@ -26,6 +26,26 @@ struct SchemaCursor<'a> {
     id: SchemaId,
 }
 
+impl Store {
+    /// Borrow an effective schema by its identifier in this store.
+    ///
+    /// Identifiers must originate from this store. Out-of-range identifiers return `None`;
+    /// an identifier from another store can refer to an unrelated schema at the same index.
+    pub fn schema(&self, id: SchemaId) -> Option<SchemaView<'_>> {
+        let (index, len) = match id {
+            SchemaId::Bool(index) => (index, self.archived().bools.len()),
+            SchemaId::Int(index) => (index, self.archived().ints.len()),
+            SchemaId::Str(index) => (index, self.archived().strings.len()),
+            SchemaId::List(index) => (index, self.archived().lists.len()),
+            SchemaId::Dict(index) => (index, self.archived().dicts.len()),
+        };
+        if usize::try_from(index).ok()? >= len {
+            return None;
+        }
+        Some(SchemaCursor { store: self, id }.view())
+    }
+}
+
 pub(crate) fn schema_view(store: &Store, id: ArchivedSchemaId) -> SchemaView<'_> {
     SchemaCursor {
         store,
@@ -38,9 +58,11 @@ impl<'a> SchemaCursor<'a> {
     fn view(self) -> SchemaView<'a> {
         match self.id {
             SchemaId::Bool(index) => SchemaView::Bool(BoolView {
+                cursor: self,
                 schema: table_get(&self.store.archived().bools, index),
             }),
             SchemaId::Int(index) => SchemaView::Int(IntView {
+                cursor: self,
                 schema: table_get(&self.store.archived().ints, index),
             }),
             SchemaId::Str(index) => SchemaView::Str(StrView {
@@ -75,6 +97,17 @@ pub enum SchemaView<'a> {
 }
 
 impl<'a> SchemaView<'a> {
+    /// Identifier of this effective schema within its owning store.
+    pub fn id(self) -> SchemaId {
+        match self {
+            Self::Bool(view) => view.cursor.id,
+            Self::Int(view) => view.cursor.id,
+            Self::Str(view) => view.cursor.id,
+            Self::List(view) => view.cursor.id,
+            Self::Dict(view) => view.cursor.id,
+        }
+    }
+
     /// Return properties shared by every schema type.
     pub fn common(self) -> CommonView<'a> {
         match self {
@@ -319,6 +352,7 @@ macro_rules! scalar_view {
         #[doc = $documentation]
         #[derive(Clone, Copy, Debug)]
         pub struct $name<'a> {
+            cursor: SchemaCursor<'a>,
             schema: &'a $schema,
         }
 
@@ -611,6 +645,27 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    #[test]
+    fn schema_ids_round_trip_every_view_variant() {
+        let store = Store::from_json(r#"{"test":{"type":"dict","keys":{"bool":{"type":"bool"},"int":{"type":"int"},"str":{"type":"str"},"list":{"type":"list"},"dict":{"type":"dict"}}}}"#).unwrap();
+        let Some(SchemaView::Dict(root)) = store.get("test") else {
+            panic!("dictionary root")
+        };
+        for (_, view) in root.keys() {
+            let id = view.id();
+            assert_eq!(store.schema(id).unwrap().id(), id);
+        }
+        for id in [
+            SchemaId::Bool(u32::MAX),
+            SchemaId::Int(u32::MAX),
+            SchemaId::Str(u32::MAX),
+            SchemaId::List(u32::MAX),
+            SchemaId::Dict(u32::MAX),
+        ] {
+            assert!(store.schema(id).is_none());
+        }
+    }
+
     fn metadata_store() -> Store {
         Store::from_json(
             &json!({

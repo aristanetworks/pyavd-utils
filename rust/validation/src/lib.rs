@@ -18,6 +18,8 @@
 #![deny(unused_crate_dependencies)]
 
 mod context;
+#[cfg(test)]
+mod dynamic_key_tests;
 pub mod feedback;
 mod validatable;
 mod validation;

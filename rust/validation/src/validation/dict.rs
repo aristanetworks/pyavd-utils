@@ -369,7 +369,7 @@ mod tests {
     fn validate_dynamic_keys_ok() {
         let schema = SourceRootDict {
             keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys".into(),
+                "node_type_keys".into(),
                 SourceList {
                     items: Some(Box::new(
                         SourceDict {
@@ -386,7 +386,7 @@ mod tests {
                 .into(),
             )])),
             dynamic_keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys.key".into(),
+                "node_type_keys.key".into(),
                 SourceInt {
                     max: Some(10),
                     ..Default::default()
@@ -397,9 +397,16 @@ mod tests {
             ..Default::default()
         };
         let input = serde_json::json!(
-            { "my_dynamic_keys": [{"key": "dynkey1"}, {"key": "dynkey2"}], "dynkey1": 5, "dynkey2": 9 });
+            { "node_type_keys": [{"key": "dynkey1"}, {"key": "dynkey2"}], "dynkey1": 5, "dynkey2": 9 });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
+        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        for key in ["dynkey1", "dynkey2"] {
+            assert_eq!(
+                ctx.result.resolved_dynamic_keys[key].source,
+                avdschema::DynamicKeySource::NodeTypes
+            );
+        }
         assert_eq!(ctx.result.errors, vec![]);
         assert_eq!(ctx.result.infos, vec![]);
     }
@@ -408,7 +415,7 @@ mod tests {
     fn validate_dynamic_keys_err() {
         let schema = SourceRootDict {
             keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys".into(),
+                "node_type_keys".into(),
                 SourceList {
                     items: Some(Box::new(
                         SourceDict {
@@ -425,7 +432,7 @@ mod tests {
                 .into(),
             )])),
             dynamic_keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys.key".into(),
+                "node_type_keys.key".into(),
                 SourceInt {
                     max: Some(10),
                     ..Default::default()
@@ -436,9 +443,16 @@ mod tests {
             ..Default::default()
         };
         let input = serde_json::json!(
-            { "my_dynamic_keys": [{"key": "dynkey1"}, {"key": "dynkey2"}], "dynkey1": 11, "dynkey2": "wrong" });
+            { "node_type_keys": [{"key": "dynkey1"}, {"key": "dynkey2"}], "dynkey1": 11, "dynkey2": "wrong" });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
+        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        for key in ["dynkey1", "dynkey2"] {
+            assert_eq!(
+                ctx.result.resolved_dynamic_keys[key].source,
+                avdschema::DynamicKeySource::NodeTypes
+            );
+        }
         assert_eq!(ctx.result.infos, vec![]);
         assert_eq!(
             ctx.result.errors,
@@ -469,7 +483,7 @@ mod tests {
     fn validate_dynamic_keys_from_overrides_ok() {
         let schema = SourceRootDict {
             dynamic_keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys.key".into(),
+                "node_type_keys.key".into(),
                 SourceInt {
                     max: Some(10),
                     ..Default::default()
@@ -484,7 +498,7 @@ mod tests {
         let configuration = Configuration {
             dynamic_key_overrides: Some(Arc::new(DynamicKeyOverrides::from_iter([(
                 "dynkey1".into(),
-                "my_dynamic_keys.key".into(),
+                avdschema::DynamicKeySource::NodeTypes,
             )]))),
             ..Default::default()
         };
@@ -492,6 +506,11 @@ mod tests {
         let _ = schema.validate(&input, &mut ctx);
         assert!(ctx.result.errors.is_empty());
         assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 1);
+        assert_eq!(
+            ctx.result.resolved_dynamic_keys["dynkey1"].source,
+            avdschema::DynamicKeySource::NodeTypes
+        );
     }
 
     #[test]
@@ -502,7 +521,7 @@ mod tests {
                 SourceStr::default().into(),
             )])),
             dynamic_keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys.key".into(),
+                "node_type_keys.key".into(),
                 SourceInt {
                     max: Some(10),
                     ..Default::default()
@@ -516,7 +535,7 @@ mod tests {
         let configuration = Configuration {
             dynamic_key_overrides: Some(Arc::new(DynamicKeyOverrides::from_iter([(
                 "dynkey1".into(),
-                "my_dynamic_keys.key".into(),
+                avdschema::DynamicKeySource::NodeTypes,
             )]))),
             ..Default::default()
         };
@@ -524,17 +543,30 @@ mod tests {
         let _ = schema.validate(&input, &mut ctx);
         assert!(ctx.result.errors.is_empty());
         assert!(ctx.result.infos.is_empty());
+        assert!(ctx.result.resolved_dynamic_keys.is_empty());
     }
 
     #[test]
     fn validate_dynamic_keys_from_defaults_ok() {
         let schema = SourceRootDict {
             keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys".into(),
+                "node_type_keys".into(),
                 SourceList {
-                    items: Some(Box::new(SourceStr::default().into())),
+                    items: Some(Box::new(
+                        SourceDict {
+                            keys: Some(OrderMap::from_iter([(
+                                "key".into(),
+                                SourceStr::default().into(),
+                            )])),
+                            ..Default::default()
+                        }
+                        .into(),
+                    )),
                     base: Base {
-                        default: Some(vec!["dynkey1".into(), "dynkey2".into()]),
+                        default: Some(vec![
+                            serde_json::json!({"key": "dynkey1"}),
+                            serde_json::json!({"key": "dynkey2"}),
+                        ]),
                         ..Default::default()
                     },
                     ..Default::default()
@@ -542,7 +574,7 @@ mod tests {
                 .into(),
             )])),
             dynamic_keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys".into(),
+                "node_type_keys.key".into(),
                 SourceInt {
                     max: Some(10),
                     ..Default::default()
@@ -555,19 +587,63 @@ mod tests {
         let input = serde_json::json!({ "dynkey1": 5, "dynkey2": 9 });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
+        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        for key in ["dynkey1", "dynkey2"] {
+            assert_eq!(
+                ctx.result.resolved_dynamic_keys[key].source,
+                avdschema::DynamicKeySource::NodeTypes
+            );
+        }
         assert!(ctx.result.errors.is_empty());
         assert!(ctx.result.infos.is_empty());
+
+        // Default-selected names are retained even when their payloads are absent.
+        let mut absent_ctx = Context::new(None);
+        let coerced = schema.validate(&serde_json::json!({}), &mut absent_ctx);
+        assert!(absent_ctx.result.errors.is_empty());
+        assert!(coerced.is_none());
+        assert_eq!(absent_ctx.result.resolved_dynamic_keys.len(), 2);
+        for key in ["dynkey1", "dynkey2"] {
+            assert_eq!(
+                absent_ctx.result.resolved_dynamic_keys[key].source,
+                avdschema::DynamicKeySource::NodeTypes
+            );
+        }
+
+        // Explicit empty and null sources suppress defaults, even without coerced output.
+        for source in [serde_json::json!([]), serde_json::json!(null)] {
+            let mut source_ctx = Context::new(None);
+            let source_coerced = schema.validate(
+                &serde_json::json!({"node_type_keys": source}),
+                &mut source_ctx,
+            );
+            assert!(source_ctx.result.errors.is_empty());
+            assert!(source_coerced.is_none());
+            assert!(source_ctx.result.resolved_dynamic_keys.is_empty());
+        }
     }
 
     #[test]
     fn validate_dynamic_keys_from_defaults_err() {
         let schema = SourceRootDict {
             keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys".into(),
+                "node_type_keys".into(),
                 SourceList {
-                    items: Some(Box::new(SourceStr::default().into())),
+                    items: Some(Box::new(
+                        SourceDict {
+                            keys: Some(OrderMap::from_iter([(
+                                "key".into(),
+                                SourceStr::default().into(),
+                            )])),
+                            ..Default::default()
+                        }
+                        .into(),
+                    )),
                     base: Base {
-                        default: Some(vec!["dynkey1".into(), "dynkey2".into()]),
+                        default: Some(vec![
+                            serde_json::json!({"key": "dynkey1"}),
+                            serde_json::json!({"key": "dynkey2"}),
+                        ]),
                         ..Default::default()
                     },
                     ..Default::default()
@@ -575,7 +651,7 @@ mod tests {
                 .into(),
             )])),
             dynamic_keys: Some(OrderMap::from_iter([(
-                "my_dynamic_keys".into(),
+                "node_type_keys.key".into(),
                 SourceDict {
                     keys: Some(OrderMap::from_iter([(
                         "sub_key".into(),
@@ -596,6 +672,13 @@ mod tests {
             serde_json::json!({ "dynkey1": {"sub_key": 11, "bad_key": true}, "dynkey2": "wrong" });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
+        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        for key in ["dynkey1", "dynkey2"] {
+            assert_eq!(
+                ctx.result.resolved_dynamic_keys[key].source,
+                avdschema::DynamicKeySource::NodeTypes
+            );
+        }
         assert!(ctx.result.infos.is_empty());
         assert_eq!(
             ctx.result.errors,
@@ -1556,7 +1639,7 @@ mod tests {
     fn validate_dynamic_key_deprecated_ok() {
         let schema: SourceRootDict = SourceRootDict::deserialize(serde_json::json!({
             "keys": {
-                "my_dynamic_keys": {
+                "node_type_keys": {
                     "type": "list",
                     "items": {
                         "type": "dict",
@@ -1569,7 +1652,7 @@ mod tests {
                 }
             },
             "dynamic_keys": {
-                "my_dynamic_keys.key": {
+                "node_type_keys.key": {
                     "type": "int",
                     "deprecation": {
                         "warning": true,
@@ -1582,7 +1665,7 @@ mod tests {
         .unwrap();
 
         let input = serde_json::json!({
-            "my_dynamic_keys": [{"key": "dynkey1"}],
+            "node_type_keys": [{"key": "dynkey1"}],
             "dynkey1": 5
         });
 

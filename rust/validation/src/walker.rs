@@ -252,8 +252,17 @@ impl<'context, 'store> Validator<'context, 'store> {
             schema,
             input.as_schema_data_mapping(),
             self.context.configuration.dynamic_key_overrides.as_deref(),
-        );
-
+        )
+        .inspect_err(|error| {
+            self.context.add_error_with_span(
+                state,
+                None,
+                crate::feedback::ErrorIssue::InternalError {
+                    message: error.to_string(),
+                },
+            );
+        })
+        .ok()?;
         for pair in input.iter() {
             let display_key = pair.display_key();
             let schema_key = pair.schema_key();
@@ -274,9 +283,11 @@ impl<'context, 'store> Validator<'context, 'store> {
                 continue;
             };
 
-            let key_schema = if let Some(key_schema) = schema.key(input_schema_key) {
-                Some(key_schema)
-            } else if let Some(key_schema) = resolved_dynamic_keys.get(input_schema_key).copied() {
+            let key_schema = if let Some(key_schema) = schema.key(input_schema_key).or_else(|| {
+                resolved_dynamic_keys
+                    .get(input_schema_key)
+                    .map(|resolved| resolved.schema)
+            }) {
                 Some(key_schema)
             } else if input_schema_key.starts_with('_') {
                 None
@@ -316,6 +327,32 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
+        self.record_root_dynamic_keys(schema, resolved_dynamic_keys, state);
         coerced_items
+    }
+
+    /// Retain root schema selections after visiting children, without borrowing their input.
+    /// Nested dictionaries must not replace the document's root selections.
+    fn record_root_dynamic_keys(
+        &mut self,
+        schema: DictView<'store>,
+        resolved_dynamic_keys: impl IntoIterator<Item = (String, avdschema::DynamicKeyMatch<'store>)>,
+        state: &ValidationState,
+    ) {
+        if state.path.is_empty() {
+            self.context.result.resolved_dynamic_keys = resolved_dynamic_keys
+                .into_iter()
+                .filter(|(key, _)| schema.key(key).is_none())
+                .map(|(key, resolved)| {
+                    (
+                        key,
+                        avdschema::ResolvedDynamicKey {
+                            source: resolved.source,
+                            schema_id: resolved.schema.id(),
+                        },
+                    )
+                })
+                .collect();
+        }
     }
 }
