@@ -4,6 +4,11 @@
 
 //! Compare the JSON and YAML backends on large schema primary-key lists.
 
+#![allow(
+    missing_docs,
+    reason = "criterion_group generates an undocumented benchmark entrypoint"
+)]
+
 use std::hint::black_box;
 
 use avdschema::Store;
