@@ -68,6 +68,14 @@ deprecated/replacement conflict checks are deferred until full validation of the
 configuration. Types, constraints, list primary-key validation, and deprecation warnings still
 apply. Coerced output and diagnostics retain the original prefixed input key.
 
+### Root dictionary output
+
+Validation preserves unknown input keys by default. Set
+`Configuration(omit_unknown_keys_on_root_dict=True)` to omit unmatched root keys
+from the data returned by `get_validated_data`. Static keys, resolved dynamic keys,
+and custom-prefix keys are retained. Nested dictionaries and validation diagnostics
+are unchanged; omitting a key does not suppress an unexpected-key violation.
+
 ### Merge queue
 
 Once the merge queue is enabled for `main`, maintainers can enqueue a pull request after its required reviews and checks pass.

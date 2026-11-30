@@ -1,6 +1,8 @@
 # Copyright (c) 2025-2026 Arista Networks, Inc.
 # Use of this source code is governed by the Apache License 2.0
 # that can be found in the LICENSE file.
+from json import dumps, loads
+
 import pytest
 
 from pyavd_utils.validation import get_validated_data
@@ -60,3 +62,32 @@ def test_get_validated_data_with_config() -> None:
 
     # Validated data should be present since there are no violations
     assert result.validated_data is not None
+
+
+@pytest.mark.usefixtures("init_store")
+@pytest.mark.parametrize("omit", [None, False, True])
+def test_get_validated_data_omit_unknown_root_keys(omit: bool | None) -> None:
+    """Root output filtering is opt-in and preserves custom keys, nested data, and warnings."""
+    from pyavd_utils.validation import Configuration
+
+    data = {
+        "fabric_name": 123,
+        "custom_structured_configuration_ethernet_interfaces": [{"name": "Ethernet1", "description": 42, "_metadata": {"keep": True}}],
+        "unrelated": {"large": [1, 2, 3]},
+        "router_isis": {"instance": "ISIS_TEST"},
+    }
+    config = Configuration(warn_eos_config_keys=True) if omit is None else Configuration(warn_eos_config_keys=True, omit_unknown_keys_on_root_dict=omit)
+    result = get_validated_data(dumps(data), "avd_design", config)
+    expected = {
+        **data,
+        "fabric_name": "123",
+        "custom_structured_configuration_ethernet_interfaces": [{"name": "Ethernet1", "description": "42", "_metadata": {"keep": True}}],
+    }
+    if omit:
+        del expected["unrelated"]
+        del expected["router_isis"]
+    assert result.validated_data is not None
+    assert loads(result.validated_data) == expected
+    assert not result.validation_result.violations
+    assert len(result.validation_result.ignored_eos_config_keys) == 1
+    assert result.validation_result.ignored_eos_config_keys[0].path == ["router_isis"]

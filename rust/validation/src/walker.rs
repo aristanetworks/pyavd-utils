@@ -277,8 +277,12 @@ impl<'context, 'store> Validator<'context, 'store> {
             .return_coerced_data
             .then(Vec::new);
 
+        let omit_unknown_keys =
+            state.path.is_empty() && self.context.configuration.omit_unknown_keys_on_root_dict;
         if !schema.has_schema_keys() {
-            if let Some(ref mut items) = coerced_items {
+            if let Some(ref mut items) = coerced_items
+                && !omit_unknown_keys
+            {
                 for pair in input.iter() {
                     items.push(pair.coerced_item(pair.value().borrow().clone_to_coerced()));
                 }
@@ -331,6 +335,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             } else {
                 Some(KeyResolution::Invalid)
             };
+            let omit_key = omit_unknown_keys && (schema_key.is_none() || resolution.is_none());
             let coerced_value = match resolution {
                 Some(KeyResolution::Schema(key_schema)) => self.visit_key(
                     key_schema,
@@ -372,7 +377,9 @@ impl<'context, 'store> Validator<'context, 'store> {
                 }
             };
 
-            if let Some(ref mut items) = coerced_items {
+            if let Some(ref mut items) = coerced_items
+                && !omit_key
+            {
                 let coerced_value = coerced_value.unwrap_or_else(|| input_value.clone_to_coerced());
                 items.push(pair.coerced_item(coerced_value));
             }
