@@ -27,10 +27,38 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  benchmark_changes:
+    name: Detect benchmark changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      benchmarks: ${{ steps.filter.outputs.benchmarks }}
+    steps:
+      # PR file detection uses the GitHub API; no checkout or PR code execution is needed.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            benchmarks:
+              - 'rust/**/src/**'
+              - 'rust/**/benches/**'
+              - 'rust/**/build.rs'
+              - '**/Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'tests/schemas/schemas.json'
+              - '.github/workflows/codspeed.yml'
+              - '.github/workflows/pull-request-management.yml'
+
   required-checks:
     # Required in branch protection. Keep this name stable.
     name: required-checks
     needs:
+      - benchmark_changes
       - python_coverage
       - cargo_build_and_test
       - cargo_wasm
@@ -52,7 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.14"
       - name: Install Rust toolchain from rust-toolchain.toml
@@ -105,7 +133,7 @@ jobs:
       - name: Run all tests
         run: cargo test --locked --all-targets --all-features
       - name: Install uv
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: |
           matrix.os == 'ubuntu-latest'
       - name: Generate coverage report with cargo llvm-cov
@@ -156,8 +184,12 @@ jobs:
 
   codspeed:
     name: Run Rust benchmarks
-    needs: cargo_build_and_test
-    if: github.repository == 'aristanetworks/pyavd-utils'
+    needs: [benchmark_changes, cargo_build_and_test]
+    # Keep main baselines; filter PRs and exclude unsupported merge_group events.
+    if: >-
+      github.repository == 'aristanetworks/pyavd-utils'
+      && (github.event_name == 'push'
+          || (github.event_name == 'pull_request' && needs.benchmark_changes.outputs.benchmarks == 'true'))
     permissions:
       contents: read
       id-token: write
