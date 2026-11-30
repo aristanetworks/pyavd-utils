@@ -53,6 +53,9 @@ pub(crate) struct Validator<'context, 'store> {
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
+    /// Bind a walker to the schema store, diagnostic context, and optional custom target.
+    ///
+    /// The target is selected by the entrypoint and used only on the input root.
     pub(crate) fn new(
         schema_store: &'store Store,
         context: &'context mut Context,
@@ -65,7 +68,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Validate the complete value tree rooted at `schema`.
+    /// Validate the complete value tree rooted at `schema`, starting with an empty path.
+    ///
+    /// Append diagnostics to the context and return rebuilt data only when coercion output
+    /// is enabled. `None` is not a validity indicator; errors are recorded in the context.
     pub(crate) fn validate<V: ValidatableValue>(
         &mut self,
         schema: SchemaView<'store>,
@@ -74,6 +80,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         self.visit(schema, value, &mut ValidationState::default())
     }
 
+    /// Exercise traversal with a caller-supplied path and validation mode in unit tests.
     #[cfg(test)]
     pub(crate) fn validate_with_state<V: ValidatableValue>(
         &mut self,
@@ -84,6 +91,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         self.visit(schema, value, state)
     }
 
+    /// Dispatch the current node to its schema-type visitor without changing its path or mode.
     fn visit<V: ValidatableValue>(
         &mut self,
         schema: SchemaView<'store>,
@@ -99,6 +107,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate a boolean node and optionally rebuild its accepted scalar or null value.
     fn visit_bool<V: ValidatableValue>(
         &mut self,
         schema: avdschema::BoolView<'_>,
@@ -120,6 +129,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate an integer node, including coercion and constraints, and optionally rebuild it.
     fn visit_int<V: ValidatableValue>(
         &mut self,
         schema: avdschema::IntView<'_>,
@@ -141,6 +151,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate a string node, including coercion and normalization, and optionally rebuild it.
     fn visit_str<V: ValidatableValue>(
         &mut self,
         schema: avdschema::StrView<'_>,
@@ -162,6 +173,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate the list and each item at its indexed path, optionally rebuilding the sequence.
+    ///
+    /// Container validation handles uniqueness; item checks and recursive visits handle
+    /// each value. Rebuilt entries retain the backend's item metadata.
     fn visit_list<V: ValidatableValue>(
         &mut self,
         schema: ListView<'store>,
@@ -208,6 +223,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced.map(|items| value.coerce_sequence(items))
     }
 
+    /// Validate a dictionary while scoping its declared relaxed-validation mode to its children.
+    ///
+    /// Visit entries before checking missing required keys to preserve diagnostic order,
+    /// then restore the caller's mode and optionally rebuild the backend mapping.
     fn visit_dict<V: ValidatableValue>(
         &mut self,
         schema: DictView<'store>,
@@ -237,6 +256,11 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items.map(|items| value.coerce_mapping(items))
     }
 
+    /// Visit mapping entries with static-key precedence and lazy data-dependent resolution.
+    ///
+    /// Build the dynamic/custom lookup only on the first static miss. Dispatch custom keys
+    /// through scoped patch validation, report unknown keys under the dictionary's policy,
+    /// and preserve original keys and backend metadata when rebuilding coerced entries.
     #[expect(
         clippy::too_many_lines,
         reason = "keep static-key traversal and lazy data-dependent resolution in one mapping loop"
@@ -357,6 +381,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items
     }
 
+    /// Check a resolved key's deprecation before recursively validating its value.
+    ///
+    /// The caller has already pushed the original key onto the path. A removed-key error
+    /// stops value traversal; warnings and coexistence errors allow other checks to continue.
     fn visit_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
         schema: SchemaView<'store>,
@@ -373,7 +401,12 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    // Keep the scoped custom state out of the ordinary dictionary walker's stack frame.
+    /// Validate a custom key with relaxed patch rules and a borrowed diagnostic prefix.
+    ///
+    /// Move the existing path into scoped state without cloning it. Apply the prefix only
+    /// to the root deprecation suggestion, then clear it before visiting children. Restore
+    /// the parent's path afterwards; its validation mode is unchanged. Keeping this helper
+    /// out of line leaves its scoped state out of the ordinary walker's stack frame.
     #[inline(never)]
     fn visit_custom_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
@@ -409,6 +442,11 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced
     }
 
+    /// Apply unknown-key diagnostics after static, dynamic, and custom resolution have failed.
+    ///
+    /// Ignore underscore-prefixed keys. Reject other keys when the dictionary disallows
+    /// them, or use the optional EOS target to warn about ignored EOS configuration keys,
+    /// excluding the recognized role-control keys.
     fn report_unknown_key(
         &mut self,
         schema: DictView<'store>,

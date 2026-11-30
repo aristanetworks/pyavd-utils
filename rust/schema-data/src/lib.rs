@@ -32,7 +32,9 @@ pub trait SchemaDataValue<'a>: Sized + Copy {
     fn as_str(self) -> Option<&'a str>;
 
     /// Return scalar text using the same coercion as string validation.
-    /// Numbers are formatted as decimal text and booleans as `True` or `False`.
+    ///
+    /// Numbers use their decimal representation and booleans use `True` or `False`.
+    /// Borrow text where its representation can be reused; formatting may allocate.
     /// Nulls and containers do not have a string value.
     fn as_string(self) -> Option<Cow<'a, str>>;
 
@@ -124,6 +126,7 @@ impl<'a> SchemaDataValue<'a> for &'a Value {
         self.as_str()
     }
 
+    /// Borrow JSON strings and boolean text, formatting numbers into owned text.
     fn as_string(self) -> Option<Cow<'a, str>> {
         match self {
             Value::String(value) => Some(Cow::Borrowed(value)),
@@ -134,8 +137,11 @@ impl<'a> SchemaDataValue<'a> for &'a Value {
     }
 }
 
-/// Iterate over scalar strings from a value or its immediate list items.
-/// Used by dynamic-key discovery for both input data and schema defaults.
+/// Yield owned scalar text from a value or its immediate list items.
+///
+/// Share coercion between input key discovery and schema-default compilation. Preserve
+/// order and duplicates, skip nulls and containers, and do not recurse into nested lists.
+/// Stream the results so callers can collect directly without temporary scalar vectors.
 pub fn string_values<'a, V: SchemaDataValue<'a>>(value: V) -> impl Iterator<Item = String> {
     let scalar = value.as_string();
     let items = if scalar.is_none() {

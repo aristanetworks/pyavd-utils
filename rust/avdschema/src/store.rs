@@ -140,6 +140,11 @@ impl Store {
         Ok(())
     }
 
+    /// Validate archive bytes, retain their owner, and initialize process-local caches.
+    ///
+    /// Check the format and schema references before exposing views. Cache the fixed
+    /// custom configuration target's availability; a missing target is reported when
+    /// that association is requested, rather than preventing unrelated roots from loading.
     fn from_bytes(bytes: ArchiveBytes) -> Result<Self, StoreError> {
         let archive = ArchiveCell::try_new(bytes, |bytes| {
             validate_header(bytes.as_ref())?;
@@ -180,6 +185,7 @@ impl Store {
             .map(|id| crate::views::schema_view(self, id))
     }
 
+    /// Find an archived root ID, preferring the requested name before trying its AVD alias.
     fn root_id(&self, schema_name: &str) -> Option<ArchivedSchemaId> {
         let archived = self.archived();
         archived
@@ -201,7 +207,8 @@ impl Store {
     /// Return the EOS Config target for custom structured configuration on `avd_design`.
     ///
     /// The association is resolved once when the store loads; this only borrows a view using
-    /// its saved schema ID. A declared prefix field without an EOS Config target is an error.
+    /// its saved schema ID. Other root names and roots without the prefix field return
+    /// `None`. A declared prefix field without an EOS Config dictionary target is an error.
     pub fn custom_structured_configuration_schema(
         &self,
         schema_name: &str,
@@ -223,10 +230,14 @@ impl Store {
         }
     }
 
+    /// Borrow the verified archive while its owned bytes or memory mapping remain retained.
     pub(crate) fn archived(&self) -> &ArchivedCompiledStore {
         self.archive.borrow_dependent().0
     }
 
+    /// Compile a string schema's pattern on first use and cache either the regex or its error.
+    ///
+    /// The schema's string-table index selects the cache slot shared by subsequent lookups.
     pub(crate) fn pattern(&self, index: u32, pattern: &str) -> Result<&Regex, &str> {
         let Some(cell) = usize::try_from(index)
             .ok()

@@ -1058,6 +1058,10 @@ fn default_dynamic_keys(
     Ok(result)
 }
 
+/// Extract scalar names from a source default, branching through lists of dictionaries.
+///
+/// Use the same scalar coercion as runtime key discovery. A path step with no matching
+/// children returns `None`; reached leaves without coercible scalars produce an empty list.
 fn values_at_path<'a>(
     root_value: &'a Value,
     path: impl Iterator<Item = &'a str>,

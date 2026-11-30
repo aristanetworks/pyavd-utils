@@ -51,6 +51,7 @@ impl<'a, 'input: 'a> SchemaDataValue<'a> for &'a Value<'input> {
         }
     }
 
+    /// Convert YAML scalars to validation text, rendering integers in decimal regardless of radix.
     fn as_string(self) -> Option<Cow<'a, str>> {
         match self {
             Value::String(value) => Some(Cow::Borrowed(value)),

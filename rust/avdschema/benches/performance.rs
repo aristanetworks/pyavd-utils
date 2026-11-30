@@ -56,6 +56,9 @@ fn benchmark_compile_store(criterion: &mut Criterion) {
     std::fs::remove_file(&archive).expect("benchmark archive must be removed");
 }
 
+/// Measure primary-key navigation for static and custom-prefixed list schemas.
+///
+/// Compile the store and verify the expected key before timing either lookup.
 fn benchmark_get_list_primary_key(criterion: &mut Criterion) {
     let store = compiled_store();
     for (benchmark, schema_name, key) in [

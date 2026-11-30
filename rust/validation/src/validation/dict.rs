@@ -53,6 +53,7 @@ pub(crate) fn finish_node_validation<'a, M: ValidatableMapping<'a>>(
     validate_required_keys(schema, value, input, ctx, state);
 }
 
+/// Report backend-discovered duplicate mapping keys at each original source location.
 fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
     input: &M,
     ctx: &mut Context,
@@ -67,6 +68,7 @@ fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
     }
 }
 
+/// Report missing required static keys unless patch mode or root configuration defers them.
 fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     schema: DictView<'_>,
     value: &M::Value,
@@ -74,7 +76,6 @@ fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     ctx: &mut Context,
     state: &ValidationState<'_>,
 ) {
-    // Don't validate required keys if we are below a dict with relaxed validation or if we are at the root level.
     if state.relaxed_validation
         || (ctx.configuration.ignore_required_keys_on_root_dict && state.path.is_empty())
     {
@@ -93,7 +94,11 @@ fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     }
 }
 
-/// Check for deprecation settings in the given schema and return a bool if there was an error that should stop further validation.
+/// Emit a key's deprecation diagnostics and indicate whether value traversal must stop.
+///
+/// Return `true` only for a removed key whose warning gate is enabled. Deprecation warnings
+/// and replacement-key conflicts do not stop other validation. Patch mode suppresses
+/// coexistence checks; replacement messages use the current key's optional context prefix.
 pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
     key_schema: SchemaView<'_>,
     key_span: Option<crate::feedback::SourceSpan>,
@@ -165,6 +170,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
     }
 }
 
+/// Build a deprecation warning using the original path and the current replacement context.
 fn deprecated_from_view(
     state: &ValidationState<'_>,
     deprecation: DeprecationView<'_>,
@@ -177,6 +183,7 @@ fn deprecated_from_view(
     )
 }
 
+/// Build a removed-key error with its contextual replacement and upgrade metadata.
 fn removed_from_view(state: &ValidationState<'_>, deprecation: DeprecationView<'_>) -> Removed {
     Removed::from_parts(
         &state.path,
@@ -187,6 +194,10 @@ fn removed_from_view(state: &ValidationState<'_>, deprecation: DeprecationView<'
     )
 }
 
+/// Borrow the schema's replacement text or prefix each ` or `-separated alternative.
+///
+/// Prefixes apply to replacement paths for the custom root key. Nested checks receive
+/// empty prefix context because their parent path already identifies the custom subtree.
 fn replacement<'a>(deprecation: DeprecationView<'a>, prefix: &str) -> Option<Cow<'a, str>> {
     deprecation.new_key().map(|key| {
         if prefix.is_empty() {

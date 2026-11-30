@@ -58,6 +58,7 @@ impl<'input> ValidatableValue for Node<'input> {
         matches!(self.value, Value::Bool(_))
     }
 
+    /// Use the scalar coercion shared with dynamic-name discovery and custom prefixes.
     fn as_str(&self) -> Option<Cow<'_, str>> {
         schema_data::SchemaDataValue::as_string(&self.value)
     }

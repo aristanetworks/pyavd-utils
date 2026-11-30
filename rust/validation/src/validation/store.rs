@@ -45,7 +45,10 @@ pub trait StoreValidate<V>
 where
     V: ValidatableValue,
 {
-    /// Entrypoint for validating a value implementing `ValidatableValue` against the given schema name.
+    /// Validate a parsed backend value against the requested schema root.
+    ///
+    /// Return diagnostics and, when configured, coerced data. Schema lookup and custom
+    /// target association failures are returned as errors rather than input violations.
     fn validate_value(
         &self,
         value: &V,

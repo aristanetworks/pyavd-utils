@@ -8,6 +8,10 @@
 //! different: their concrete names come from values elsewhere in the input document, schema
 //! defaults, and optional caller overrides, so they are resolved for each operation rather than
 //! archived in [`Store`].
+//!
+//! Custom structured configuration keys use prefixes from the `avd_design` input or its
+//! schema default to select keys in `eos_config`. The target association is cached by the
+//! store; concrete dynamic and custom key names are resolved from each operation's data.
 
 use std::borrow::Cow;
 
@@ -39,8 +43,8 @@ impl Store {
     /// Path resolution is performed without caller-provided data or dynamic-key overrides.
     /// For `avd_design`, empty `node_type_keys`, `connected_endpoints_keys`, and
     /// `network_services_keys` lists suppress the corresponding dynamic-key defaults.
-    /// Other schema-default resolution follows the existing navigation rules.
-    /// Numeric path components traverse list items.
+    /// Other schema-default resolution follows the existing navigation rules, including
+    /// custom prefix defaults. Numeric path components traverse list items.
     pub fn get_schema_info(
         &self,
         schema_name: &str,
@@ -76,7 +80,12 @@ impl Store {
     ///
     /// Dynamic and prefix keys are resolved at the root dictionary from the supplied
     /// data and optional dynamic-key overrides. Nested dynamic and prefix keys are not
-    /// supported, matching the existing path-helper contract.
+    /// supported, matching the existing path-helper contract. Static keys use direct lookup;
+    /// numeric path components select list item schemas.
+    ///
+    /// An empty path selects the root, and absent child schemas return `None`. Unknown
+    /// roots, non-dictionary input for a dictionary root, and traversal through scalars
+    /// return a path error.
     pub fn get_schema_from_path<'store, 'input, V>(
         &'store self,
         schema_name: &str,
@@ -139,7 +148,11 @@ impl Store {
         Ok(Some(view))
     }
 
-    // Keep the resolver's larger stack frame out of the static navigation path.
+    /// Resolve a non-static root key through dynamic names or custom configuration prefixes.
+    ///
+    /// Return `None` for keys without a schema, including permitted undeclared suffixes.
+    /// A configured custom association without a target schema is an error. Keeping this
+    /// helper out of line avoids adding its resolver stack frame to static navigation.
     #[inline(never)]
     fn resolve_non_static_root_key<'store, 'input, M>(
         &'store self,
@@ -186,8 +199,9 @@ pub enum SchemaPathError {
 
 /// Resolve the concrete keys covered by an effective dictionary's dynamic keys.
 ///
-/// Input values take precedence over schema defaults. Caller overrides are
-/// applied last. Removed dynamic-key schemas are excluded.
+/// Input values take precedence over schema defaults. Defaults are used only when the
+/// source root is absent; present sources with no usable values suppress them. Caller
+/// overrides are applied last. Removed dynamic-key schemas are excluded.
 pub fn resolve_dynamic_keys<'store, 'input, M>(
     schema: DictView<'store>,
     input: M,
@@ -199,6 +213,11 @@ where
     collect_dynamic_keys(schema, input, overrides, |schema| schema)
 }
 
+/// Insert discovered dynamic names directly into the caller's resolution representation.
+///
+/// Share input/default/override precedence between dynamic-only and combined lookups
+/// without constructing an intermediate map. Later declarations or overrides replace
+/// the schema for an existing name; removed schemas are excluded.
 fn collect_dynamic_keys<'store, 'input, M, T>(
     schema: DictView<'store>,
     input: M,
@@ -251,7 +270,8 @@ pub enum KeyResolution<'store> {
     CustomSchema {
         /// Effective schema for the value.
         schema: SchemaView<'store>,
-        /// Bytes preceding the selected schema key, for sibling deprecation lookups.
+        /// Byte length of the matched prefix in the original input key.
+        /// Used to borrow that prefix when formatting deprecation replacement suggestions.
         prefix_length: usize,
     },
     /// Reject the key, for example when a target dictionary rejects a prefix suffix.
@@ -270,6 +290,9 @@ pub struct ResolvedKeys<'store> {
 
 impl<'store> ResolvedKeys<'store> {
     /// Look up a concrete key using static, dynamic, then prefix precedence.
+    ///
+    /// `None` means the key has no declared handling; an explicit `Allowed` or `Invalid`
+    /// result instead reflects the custom target's policy for an undeclared suffix.
     #[inline]
     pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
         self.schema
@@ -279,13 +302,15 @@ impl<'store> ResolvedKeys<'store> {
     }
 }
 
-/// Normalize data-dependent keys once before traversing a dictionary.
+/// Build the shared lookup for a dictionary's dynamic names and custom configuration keys.
 ///
 /// `keys` supplies the concrete input keys to consider for prefix matching, or a requested
 /// key for schema navigation. Dynamic names remain available even when absent from input.
 /// When supplied, `custom_schema` is the `eos_config` target for custom structured configuration
 /// on the `avd_design` root. Matching values always use relaxed validation. The prefix source
-/// is read once; an explicit input value, including an invalid or empty value, suppresses defaults.
+/// is read once when a candidate needs prefix matching; an explicit input value, including
+/// an invalid or empty value, suppresses defaults. Callers can defer this work until the
+/// first static lookup miss. Static keys and exact dynamic names take precedence.
 pub fn resolve_keys<'store, 'input, M>(
     schema: DictView<'store>,
     input: M,
@@ -321,6 +346,11 @@ where
     }
 }
 
+/// Read custom prefixes from the input field, falling back to its schema default only if absent.
+///
+/// Keep strings borrowed where possible and coerce supported scalar items to validation
+/// text, ignoring other items. An empty list or a non-list input yields no prefixes and
+/// suppresses the default.
 fn custom_structured_configuration_prefixes<'prefix, 'store: 'prefix, 'input: 'prefix, M>(
     schema: DictView<'store>,
     input: M,
@@ -356,6 +386,11 @@ where
     }
 }
 
+/// Select the target schema for a concrete key by stripping configured prefixes in order.
+///
+/// Continue past overlapping matches until a declared suffix is found. If prefixes match
+/// but no suffix is declared, use the target's unknown-key policy; return `None` when no
+/// prefix matches. Retain the matched byte length for replacement-message formatting.
 fn resolve_custom_structured_configuration_key<'store>(
     target: DictView<'store>,
     prefixes: &[Cow<'_, str>],
@@ -382,6 +417,11 @@ fn resolve_custom_structured_configuration_key<'store>(
     })
 }
 
+/// Read coercible dynamic names at a dotted path, preserving input order and duplicates.
+///
+/// Return `None` only when the source root is absent, allowing schema-default fallback.
+/// A present root with no reachable coercible values returns `Some` with no names, so
+/// missing descendants and unusable sources preserve the input's suppression of defaults.
 fn dynamic_values_at_path<'input, M>(key_path: &str, input: M) -> Option<Vec<String>>
 where
     M: SchemaDataMapping<'input>,
@@ -393,7 +433,10 @@ where
     Some(values)
 }
 
-// Dynamic names only need leaf values. Avoid building and discarding a map of data paths.
+/// Append scalar names from a path, branching over lists of dictionaries as needed.
+///
+/// At each leaf, use the shared scalar/list coercion rules. Traverse values directly
+/// because name discovery does not need to allocate the corresponding data paths.
 fn collect_dynamic_values<'input, 'path, V: SchemaDataValue<'input>>(
     value: V,
     mut path: impl Iterator<Item = &'path str> + Clone,
