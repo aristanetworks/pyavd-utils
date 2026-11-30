@@ -134,19 +134,24 @@ impl<'a> SchemaDataValue<'a> for &'a Value {
     }
 }
 
-/// Collect scalar strings from a value or its immediate list items.
+/// Iterate over scalar strings from a value or its immediate list items.
 /// Used by dynamic-key discovery for both input data and schema defaults.
-pub fn string_values<'a, V: SchemaDataValue<'a>>(value: V) -> Vec<String> {
-    if let Some(value) = value.as_string() {
-        return vec![value.into_owned()];
-    }
-    value
-        .as_sequence()
+pub fn string_values<'a, V: SchemaDataValue<'a>>(value: V) -> impl Iterator<Item = String> {
+    let scalar = value.as_string();
+    let items = if scalar.is_none() {
+        value.as_sequence()
+    } else {
+        None
+    };
+    scalar
         .into_iter()
-        .flat_map(|items| items.iter())
-        .filter_map(SchemaDataValue::as_string)
+        .chain(
+            items
+                .into_iter()
+                .flat_map(|items| items.iter())
+                .filter_map(SchemaDataValue::as_string),
+        )
         .map(Cow::into_owned)
-        .collect()
 }
 
 impl<'a> SchemaDataMapping<'a> for &'a Map<String, Value> {

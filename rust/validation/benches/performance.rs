@@ -323,8 +323,120 @@ fn benchmark_yaml_validation(
     );
 }
 
+/// Keep ordinary dictionaries in the same benchmark suite as data-dependent keys.
+/// Store compilation, input parsing, and semantic checks are outside the timed operations.
+#[expect(
+    clippy::expect_used,
+    reason = "benchmark setup must fail loudly when generated fixtures are invalid"
+)]
+fn benchmark_key_paths(criterion: &mut Criterion) {
+    use serde_json::json;
+
+    let fields: serde_json::Map<_, _> = (0..64)
+        .map(|index| (format!("key_{index}"), json!({"type": "int"})))
+        .collect();
+    let values: serde_json::Map<_, _> = (0..64)
+        .map(|index| (format!("key_{index}"), json!(index)))
+        .collect();
+    let source = json!({
+        "eos_config": {"type": "dict", "keys": {
+            "settings": {"type": "dict", "keys": fields},
+            "rows": {"type": "list", "primary_key": "name", "items": {
+                "type": "dict", "keys": {
+                    "name": {"type": "str"},
+                    "settings": {"type": "dict", "keys": fields}
+                }
+            }}
+        }},
+        "avd_design": {"type": "dict", "keys": {
+            "fabric_name": {"type": "str"},
+            "custom_structured_configuration_prefix": {
+                "type": "list", "items": {"type": "str"}, "default": ["custom_"]
+            },
+            "network_services_keys": {"type": "list", "default": [{"name": "tenant"}], "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
+        }, "dynamic_keys": {"network_services_keys.name": {"type": "list", "$ref": "eos_config#/keys/rows"}}}
+    });
+    let store = Store::from_json(&source.to_string()).expect("key-path schema must compile");
+    let rows: Vec<_> = (0..32)
+        .map(|index| json!({"name": format!("row_{index}"), "settings": values}))
+        .collect();
+    let mut dynamic = serde_json::Map::new();
+    let mut dynamic_names = Vec::new();
+    for index in 0..32 {
+        let name = format!("tenant_{index}");
+        dynamic_names.push(json!({"name": name}));
+        dynamic.insert(name, json!([{"name": "row", "settings": values}]));
+    }
+    dynamic.insert("network_services_keys".to_owned(), json!(dynamic_names));
+    let cases = [
+        ("avd_static", "avd_design", json!({"fabric_name": "BENCH"})),
+        ("static_wide", "eos_config", json!({"settings": values})),
+        ("static_nested", "eos_config", json!({"rows": rows})),
+        ("dynamic", "avd_design", json!(dynamic)),
+        ("custom", "avd_design", json!({"custom_rows": rows})),
+        (
+            "custom_numeric",
+            "avd_design",
+            json!({"custom_structured_configuration_prefix": [123], "123rows": rows}),
+        ),
+    ];
+    for (case, schema_name, json_value) in cases {
+        let (documents, errors) = yaml_parser::parse(&json_value.to_string());
+        assert!(errors.is_empty(), "key-path YAML must parse");
+        let yaml_value = documents
+            .first()
+            .expect("key-path YAML must have a document");
+        let json_result = store
+            .validate_value(&json_value, schema_name, None)
+            .expect("key-path JSON validation must succeed");
+        let yaml_result = store
+            .validate_value(yaml_value, schema_name, None)
+            .expect("key-path YAML validation must succeed");
+        check_diagnostics(&json_result.result, 0);
+        check_diagnostics(&yaml_result.result, 0);
+        // Detect a silently skipped dynamic/custom schema before measuring it.
+        let (key, invalid) = match case {
+            "avd_static" => ("fabric_name", json!({})),
+            "static_wide" => ("settings", json!(false)),
+            "static_nested" => ("rows", json!(false)),
+            "dynamic" => ("tenant_31", json!(false)),
+            "custom" => ("custom_rows", json!([{"name": "row", "settings": false}])),
+            _ => ("123rows", json!([{"name": "row", "settings": false}])),
+        };
+        let mut invalid_value = json_value.clone();
+        invalid_value
+            .as_object_mut()
+            .expect("key-path input must be a dictionary")
+            .insert(key.to_owned(), invalid);
+        assert!(
+            !store
+                .validate_value(&invalid_value, schema_name, None)
+                .expect("invalid key-path input must return diagnostics")
+                .result
+                .errors
+                .is_empty(),
+            "key-path benchmark must actually validate {case}"
+        );
+        criterion.bench_function(&format!("validation/key_paths/{case}/json"), |bencher| {
+            bencher.iter(|| {
+                black_box(store.validate_value(
+                    black_box(&json_value),
+                    black_box(schema_name),
+                    None,
+                ))
+            });
+        });
+        criterion.bench_function(&format!("validation/key_paths/{case}/yaml"), |bencher| {
+            bencher.iter(|| {
+                black_box(store.validate_value(black_box(yaml_value), black_box(schema_name), None))
+            });
+        });
+    }
+}
+
 fn run_benchmarks(criterion: &mut Criterion) {
     benchmark_validation(criterion);
+    benchmark_key_paths(criterion);
 }
 
 #[cfg(codspeed)]

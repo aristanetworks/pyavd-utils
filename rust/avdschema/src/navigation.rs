@@ -103,19 +103,14 @@ impl Store {
         view = if let Some(static_schema) = root_schema.key(root_key) {
             static_schema
         } else {
-            let custom_schema = self
-                .custom_structured_configuration_schema(schema_name)
-                .map_err(|crate::SchemaStoreError::InvalidSchemaName(name)| {
-                    SchemaPathError::InvalidSchemaName(name)
-                })?;
-            let resolved = resolve_keys(
+            let Some(schema) = self.resolve_non_static_root_key(
+                schema_name,
                 root_schema,
                 input,
+                root_key,
                 dynamic_key_overrides,
-                [root_key],
-                custom_schema,
-            );
-            let Some(KeyResolution::Schema { schema, .. }) = resolved.get(root_key) else {
+            )?
+            else {
                 return Ok(None);
             };
             schema
@@ -142,6 +137,33 @@ impl Store {
             };
         }
         Ok(Some(view))
+    }
+
+    // Keep the resolver's larger stack frame out of the static navigation path.
+    #[inline(never)]
+    fn resolve_non_static_root_key<'store, 'input, M>(
+        &'store self,
+        schema_name: &str,
+        root_schema: DictView<'store>,
+        input: M,
+        key: &str,
+        overrides: Option<&DynamicKeyOverrides>,
+    ) -> Result<Option<SchemaView<'store>>, SchemaPathError>
+    where
+        M: SchemaDataMapping<'input>,
+    {
+        let custom_schema = self
+            .custom_structured_configuration_schema(schema_name)
+            .map_err(|crate::SchemaStoreError::InvalidSchemaName(name)| {
+                SchemaPathError::InvalidSchemaName(name)
+            })?;
+        let resolved = resolve_keys(root_schema, input, overrides, [key], custom_schema);
+        Ok(match resolved.get(key) {
+            Some(KeyResolution::Schema(schema) | KeyResolution::CustomSchema { schema, .. }) => {
+                Some(schema)
+            }
+            _ => None,
+        })
     }
 }
 
@@ -174,6 +196,18 @@ pub fn resolve_dynamic_keys<'store, 'input, M>(
 where
     M: SchemaDataMapping<'input>,
 {
+    collect_dynamic_keys(schema, input, overrides, |schema| schema)
+}
+
+fn collect_dynamic_keys<'store, 'input, M, T>(
+    schema: DictView<'store>,
+    input: M,
+    overrides: Option<&DynamicKeyOverrides>,
+    resolution: impl Fn(SchemaView<'store>) -> T,
+) -> OrderMap<String, T>
+where
+    M: SchemaDataMapping<'input>,
+{
     let mut resolved = OrderMap::new();
     for (path, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
@@ -188,7 +222,7 @@ where
                 .map(|values| values.map(ToOwned::to_owned).collect())
         });
         for key in values.into_iter().flatten() {
-            resolved.insert(key, dynamic_schema);
+            resolved.insert(key, resolution(dynamic_schema));
         }
     }
     if let Some(overrides) = overrides {
@@ -202,7 +236,7 @@ where
             {
                 continue;
             }
-            resolved.insert(concrete_key.clone(), dynamic_schema);
+            resolved.insert(concrete_key.clone(), resolution(dynamic_schema));
         }
     }
     resolved
@@ -212,11 +246,11 @@ where
 #[derive(Clone, Copy, Debug)]
 pub enum KeyResolution<'store> {
     /// Validate the value against the selected schema.
-    Schema {
+    Schema(SchemaView<'store>),
+    /// Validate a custom structured configuration patch with relaxed validation.
+    CustomSchema {
         /// Effective schema for the value.
         schema: SchemaView<'store>,
-        /// Suppress required-key and deprecated/replacement conflict checks for this patch.
-        relaxed_validation: bool,
         /// Bytes preceding the selected schema key, for sibling deprecation lookups.
         prefix_length: usize,
     },
@@ -236,14 +270,11 @@ pub struct ResolvedKeys<'store> {
 
 impl<'store> ResolvedKeys<'store> {
     /// Look up a concrete key using static, dynamic, then prefix precedence.
+    #[inline]
     pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
         self.schema
             .key(key)
-            .map(|schema| KeyResolution::Schema {
-                schema,
-                relaxed_validation: false,
-                prefix_length: 0,
-            })
+            .map(KeyResolution::Schema)
             .or_else(|| self.keys.get(key).copied())
     }
 }
@@ -265,19 +296,7 @@ pub fn resolve_keys<'store, 'input, M>(
 where
     M: SchemaDataMapping<'input>,
 {
-    let mut resolved = resolve_dynamic_keys(schema, input, overrides)
-        .into_iter()
-        .map(|(key, schema)| {
-            (
-                key,
-                KeyResolution::Schema {
-                    schema,
-                    relaxed_validation: false,
-                    prefix_length: 0,
-                },
-            )
-        })
-        .collect::<OrderMap<_, _>>();
+    let mut resolved = collect_dynamic_keys(schema, input, overrides, KeyResolution::Schema);
     if let Some(target) = custom_schema {
         let mut prefixes = None;
         for key in keys {
@@ -347,9 +366,8 @@ fn resolve_custom_structured_configuration_key<'store>(
         if let Some(suffix) = key.strip_prefix(prefix.as_ref()) {
             matched = true;
             if let Some(schema) = target.key(suffix) {
-                return Some(KeyResolution::Schema {
+                return Some(KeyResolution::CustomSchema {
                     schema,
-                    relaxed_validation: true,
                     prefix_length: prefix.len(),
                 });
             }
@@ -369,15 +387,35 @@ where
     M: SchemaDataMapping<'input>,
 {
     let mut path = key_path.split('.');
-    path.next()
-        .and_then(|root_key| input.get(root_key).map(|value| (root_key, value)))
-        .map(|(root_key, value)| {
-            value
-                .walk(path, Some(&mut vec![root_key.to_owned()]))
-                .into_values()
-                .flat_map(schema_data::string_values)
-                .collect()
-        })
+    let value = input.get(path.next()?)?;
+    let mut values = Vec::new();
+    collect_dynamic_values(value, path, &mut values);
+    Some(values)
+}
+
+// Dynamic names only need leaf values. Avoid building and discarding a map of data paths.
+fn collect_dynamic_values<'input, 'path, V: SchemaDataValue<'input>>(
+    value: V,
+    mut path: impl Iterator<Item = &'path str> + Clone,
+    values: &mut Vec<String>,
+) {
+    let Some(component) = path.next() else {
+        values.extend(schema_data::string_values(value));
+        return;
+    };
+    if let Some(child) = value
+        .as_mapping()
+        .and_then(|mapping| mapping.get(component))
+    {
+        collect_dynamic_values(child, path, values);
+    } else if let Some(sequence) = value.as_sequence() {
+        for child in sequence
+            .iter()
+            .filter_map(|item| item.as_mapping().and_then(|mapping| mapping.get(component)))
+        {
+            collect_dynamic_values(child, path.clone(), values);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -692,6 +730,29 @@ mod tests {
             resolved.keys().map(String::as_str).collect::<Vec<_>>(),
             ["live", "forced"]
         );
+    }
+
+    #[test]
+    fn dynamic_values_preserve_order_and_explicit_empty_sources() {
+        let input = json!({"source": {"groups": [
+            {"names": ["first", 123, true, null, {}, ["ignored"]]},
+            {"names": "last"},
+            {"other": "ignored"},
+            {"names": ["first", false, 1.5]},
+        ], "empty": [], "invalid": false}});
+        let input = input.as_object().unwrap();
+        assert_eq!(
+            dynamic_values_at_path("source.groups.names", input).unwrap(),
+            ["first", "123", "True", "last", "first", "False", "1.5"]
+        );
+        for path in [
+            "source.empty.names",
+            "source.invalid.names",
+            "source.missing",
+        ] {
+            assert_eq!(dynamic_values_at_path(path, input), Some(Vec::new()));
+        }
+        assert_eq!(dynamic_values_at_path("missing.names", input), None);
     }
 
     fn custom_structured_configuration_store() -> Store {

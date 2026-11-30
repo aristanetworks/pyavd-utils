@@ -237,6 +237,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items.map(|items| value.coerce_mapping(items))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "keep static-key traversal and lazy data-dependent resolution in one mapping loop"
+    )]
     fn visit_mapping<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
         schema: DictView<'store>,
@@ -266,14 +270,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         } else {
             None
         };
-        let schema_input = input.as_schema_data_mapping();
-        let resolved_keys = avdschema::resolve_keys(
-            schema,
-            schema_input,
-            self.context.configuration.dynamic_key_overrides.as_deref(),
-            schema_input.keys(),
-            self.custom_schema.filter(|_| state.path.is_empty()),
-        );
+        let custom_schema = self.custom_schema.filter(|_| state.path.is_empty());
+        // Most dictionaries only use static keys. Resolve all data-dependent keys together,
+        // once, when the first non-static key needs them (also matching navigation's fast path).
+        let mut resolved_keys = None;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -286,36 +286,47 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.push(path_key.to_owned());
 
             let resolution = if let Some(key) = schema_key.as_deref() {
-                resolved_keys.get(key)
+                if let Some(key_schema) = schema.key(key) {
+                    Some(KeyResolution::Schema(key_schema))
+                } else {
+                    resolved_keys
+                        .get_or_insert_with(|| {
+                            let schema_input = input.as_schema_data_mapping();
+                            avdschema::resolve_keys(
+                                schema,
+                                schema_input,
+                                self.context.configuration.dynamic_key_overrides.as_deref(),
+                                schema_input.keys(),
+                                custom_schema,
+                            )
+                        })
+                        .get(key)
+                }
             } else if schema.allow_other_keys() {
                 Some(KeyResolution::Allowed)
             } else {
                 Some(KeyResolution::Invalid)
             };
             let coerced_value = match resolution {
-                Some(KeyResolution::Schema {
+                Some(KeyResolution::Schema(key_schema)) => self.visit_key(
+                    key_schema,
+                    input_value,
+                    input,
+                    state,
+                    (key_span, key_source),
+                    "",
+                ),
+                Some(KeyResolution::CustomSchema {
                     schema: key_schema,
-                    relaxed_validation,
                     prefix_length,
-                }) => {
-                    let previous_relaxed_validation = state.relaxed_validation;
-                    state.relaxed_validation |= relaxed_validation;
-                    let coerced = if dict::check_deprecation(
-                        key_schema,
-                        key_span,
-                        key_source,
-                        input,
-                        self.context,
-                        state,
-                        path_key.get(..prefix_length).unwrap_or_default(),
-                    ) {
-                        None
-                    } else {
-                        self.visit(key_schema, input_value, state)
-                    };
-                    state.relaxed_validation = previous_relaxed_validation;
-                    coerced
-                }
+                }) => self.visit_custom_key(
+                    key_schema,
+                    input_value,
+                    input,
+                    state,
+                    (key_span, key_source),
+                    path_key.get(..prefix_length).unwrap_or_default(),
+                ),
                 Some(KeyResolution::Invalid) => {
                     self.context.add_error_with_span(
                         state,
@@ -345,6 +356,47 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.pop();
         }
         coerced_items
+    }
+
+    fn visit_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        &mut self,
+        schema: SchemaView<'store>,
+        value: &M::Value,
+        input: &M,
+        state: &mut ValidationState,
+        key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+        prefix: &str,
+    ) -> Option<<M::Value as ValidatableValue>::Coerced> {
+        let (key_span, key_source) = key_location;
+        if dict::check_deprecation(
+            schema,
+            key_span,
+            key_source,
+            input,
+            self.context,
+            state,
+            prefix,
+        ) {
+            None
+        } else {
+            self.visit(schema, value, state)
+        }
+    }
+
+    fn visit_custom_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        &mut self,
+        schema: SchemaView<'store>,
+        value: &M::Value,
+        input: &M,
+        state: &mut ValidationState,
+        key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+        prefix: &str,
+    ) -> Option<<M::Value as ValidatableValue>::Coerced> {
+        let previous_relaxed_validation = state.relaxed_validation;
+        state.relaxed_validation = true;
+        let coerced = self.visit_key(schema, value, input, state, key_location, prefix);
+        state.relaxed_validation = previous_relaxed_validation;
+        coerced
     }
 
     fn report_unknown_key(
