@@ -27,7 +27,7 @@ pub(crate) fn validate_node<'a, V: ValidatableValue>(
     schema: ListView<'_>,
     value: &'a V,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> NodeValidation<V::Sequence<'a>> {
     if let Some(sequence) = value.as_sequence() {
         validate_min_length(schema, value, &sequence, ctx, state);
@@ -44,7 +44,7 @@ pub(crate) fn validate_item_node<V: ValidatableValue>(
     schema: ListView<'_>,
     item: &V,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     validate_item_primary_key(schema, item, ctx, state);
 }
@@ -54,7 +54,7 @@ fn validate_min_length<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
     value: &V,
     input: &S,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(min_length) = schema.min_length() {
         let length = input.len() as u64;
@@ -76,7 +76,7 @@ fn validate_max_length<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
     value: &V,
     input: &S,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(max_length) = schema.max_length() {
         let length = input.len() as u64;
@@ -97,7 +97,7 @@ fn validate_item_primary_key<V: ValidatableValue>(
     schema: ListView<'_>,
     item: &V,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(primary_key) = schema.primary_key()
         && item
@@ -118,7 +118,7 @@ fn validate_unique_keys<'a, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
     items: &S,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     let unique_keys = schema.unique_keys().into_iter().flatten().chain(
         // the primary key is considered unique unless told otherwise

@@ -79,7 +79,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: SchemaView<'store>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         self.visit(schema, value, state)
     }
@@ -88,7 +88,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: SchemaView<'store>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         match schema {
             SchemaView::Bool(schema) => self.visit_bool(schema, value, state),
@@ -103,7 +103,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: avdschema::BoolView<'_>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         match boolean::validate_node(schema, value, self.context, state) {
             NodeValidation::Valid(value_) => self
@@ -124,7 +124,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: avdschema::IntView<'_>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         match int::validate_node(schema, value, self.context, state) {
             NodeValidation::Valid(value_) => self
@@ -145,7 +145,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: avdschema::StrView<'_>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         match str::validate_node(schema, value, self.context, state) {
             NodeValidation::Valid(value_) => self
@@ -166,7 +166,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: ListView<'store>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         let sequence = match list::validate_node(schema, value, self.context, state) {
             NodeValidation::Valid(sequence) => sequence,
@@ -212,7 +212,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: DictView<'store>,
         value: &V,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
         let mapping = match dict::validate_node(schema, value, self.context, state) {
             NodeValidation::Valid(mapping) => mapping,
@@ -245,7 +245,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         &mut self,
         schema: DictView<'store>,
         input: &M,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
     ) -> Option<Vec<<M::Value as ValidatableValue>::CoercedMappingItem>> {
         let mut coerced_items = self
             .context
@@ -314,7 +314,6 @@ impl<'context, 'store> Validator<'context, 'store> {
                     input,
                     state,
                     (key_span, key_source),
-                    "",
                 ),
                 Some(KeyResolution::CustomSchema {
                     schema: key_schema,
@@ -363,46 +362,57 @@ impl<'context, 'store> Validator<'context, 'store> {
         schema: SchemaView<'store>,
         value: &M::Value,
         input: &M,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
         key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
-        prefix: &str,
     ) -> Option<<M::Value as ValidatableValue>::Coerced> {
         let (key_span, key_source) = key_location;
-        if dict::check_deprecation(
-            schema,
-            key_span,
-            key_source,
-            input,
-            self.context,
-            state,
-            prefix,
-        ) {
+        if dict::check_deprecation(schema, key_span, key_source, input, self.context, state) {
             None
         } else {
             self.visit(schema, value, state)
         }
     }
 
+    // Keep the scoped custom state out of the ordinary dictionary walker's stack frame.
+    #[inline(never)]
     fn visit_custom_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
         schema: SchemaView<'store>,
         value: &M::Value,
         input: &M,
-        state: &mut ValidationState,
+        state: &mut ValidationState<'_>,
         key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
         prefix: &str,
     ) -> Option<<M::Value as ValidatableValue>::Coerced> {
-        let previous_relaxed_validation = state.relaxed_validation;
-        state.relaxed_validation = true;
-        let coerced = self.visit_key(schema, value, input, state, key_location, prefix);
-        state.relaxed_validation = previous_relaxed_validation;
+        let mut custom_state = ValidationState {
+            relaxed_validation: true,
+            path: std::mem::take(&mut state.path),
+            key_prefix: Some(prefix),
+        };
+        let (key_span, key_source) = key_location;
+        let removed = dict::check_deprecation(
+            schema,
+            key_span,
+            key_source,
+            input,
+            self.context,
+            &custom_state,
+        );
+        // Nested replacement names are relative to their already-prefixed parent path.
+        custom_state.key_prefix = None;
+        let coerced = if removed {
+            None
+        } else {
+            self.visit(schema, value, &mut custom_state)
+        };
+        state.path = custom_state.path;
         coerced
     }
 
     fn report_unknown_key(
         &mut self,
         schema: DictView<'store>,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         input_key: &str,
         key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
         eos_config_schema: Option<DictView<'store>>,

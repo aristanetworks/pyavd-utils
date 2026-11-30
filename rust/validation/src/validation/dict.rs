@@ -32,7 +32,7 @@ pub(crate) fn validate_node<'a, V: ValidatableValue>(
     schema: DictView<'_>,
     value: &'a V,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> NodeValidation<V::Mapping<'a>> {
     if let Some(mapping) = value.as_mapping() {
         validate_duplicate_keys(&mapping, ctx, state);
@@ -48,7 +48,7 @@ pub(crate) fn finish_node_validation<'a, M: ValidatableMapping<'a>>(
     value: &M::Value,
     input: &M,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     validate_required_keys(schema, value, input, ctx, state);
 }
@@ -56,7 +56,7 @@ pub(crate) fn finish_node_validation<'a, M: ValidatableMapping<'a>>(
 fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
     input: &M,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) {
     for duplicate_key in input.duplicate_keys() {
         state.path.push(duplicate_key.key.to_owned());
@@ -72,7 +72,7 @@ fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     value: &M::Value,
     input: &M,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     // Don't validate required keys if we are below a dict with relaxed validation or if we are at the root level.
     if state.relaxed_validation
@@ -100,8 +100,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
     key_source: Option<&str>,
     parent_dict_input: &M,
     ctx: &mut Context,
-    state: &ValidationState,
-    key_prefix: &str,
+    state: &ValidationState<'_>,
 ) -> bool {
     if let Some(deprecation) = key_schema.deprecation() {
         if deprecation.removed() {
@@ -113,7 +112,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                 state,
                 key_span,
                 key_source,
-                Violation::Removed(removed_from_view(&state.path, deprecation, key_prefix)),
+                Violation::Removed(removed_from_view(state, deprecation)),
             );
             true
         } else {
@@ -122,7 +121,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                     state,
                     key_span.clone(),
                     key_source,
-                    deprecated_from_view(&state.path, deprecation, key_prefix),
+                    deprecated_from_view(state, deprecation),
                 );
             }
             if !state.relaxed_validation
@@ -167,26 +166,21 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
 }
 
 fn deprecated_from_view(
-    path: &crate::feedback::Path,
+    state: &ValidationState<'_>,
     deprecation: DeprecationView<'_>,
-    key_prefix: &str,
 ) -> Deprecated {
     Deprecated::from_parts(
-        path,
-        replacement(deprecation, key_prefix).as_deref(),
+        &state.path,
+        replacement(deprecation, state.key_prefix.unwrap_or_default()).as_deref(),
         deprecation.remove_in_version(),
         deprecation.url(),
     )
 }
 
-fn removed_from_view(
-    path: &crate::feedback::Path,
-    deprecation: DeprecationView<'_>,
-    key_prefix: &str,
-) -> Removed {
+fn removed_from_view(state: &ValidationState<'_>, deprecation: DeprecationView<'_>) -> Removed {
     Removed::from_parts(
-        path,
-        replacement(deprecation, key_prefix).as_deref(),
+        &state.path,
+        replacement(deprecation, state.key_prefix.unwrap_or_default()).as_deref(),
         deprecation.remove_in_version(),
         deprecation.url(),
         deprecation.upgrade_handler(),
@@ -1863,7 +1857,11 @@ mod tests {
             }, "dynamic_keys": {"network_services_keys.name": {"type": "int"}}},
             "eos_config": {"type": "dict", "keys": {
                 "number": {"type": "int", "max": 100},
-                "settings": {"type": "dict", "keys": {"name": {"type": "str", "required": true}}},
+                "settings": {"type": "dict", "keys": {
+                    "name": {"type": "str", "required": true},
+                    "old": {"type": "str", "deprecation": {"warning": true, "new_key": "name"}}
+                }},
+                "retired": {"type": "str", "deprecation": {"warning": true, "removed": true, "new_key": "new or settings.name"}},
                 "old": {"type": "str", "deprecation": {"warning": true, "new_key": "new"}},
                 "new": {"type": "str"}
             }}
@@ -2020,6 +2018,65 @@ mod tests {
             .unwrap()
             .result;
         assert_eq!(final_result.errors.len(), 2);
+    }
+
+    #[test]
+    fn custom_deprecation_suggestions_use_scoped_prefix_context_in_json_and_yaml() {
+        let store = custom_structured_configuration_store();
+        for (prefixes, prefix) in [
+            (serde_json::json!(["custom_"]), "custom_"),
+            (serde_json::json!([123]), "123"),
+            (serde_json::json!(["cus", "custom_"]), "custom_"),
+            (serde_json::json!(["pré_"]), "pré_"),
+            (serde_json::json!([""]), ""),
+        ] {
+            let old = format!("{prefix}old");
+            let settings = format!("{prefix}settings");
+            let retired = format!("{prefix}retired");
+            let mut input = serde_json::json!({
+                "custom_structured_configuration_prefix": prefixes,
+            });
+            input[&old] = serde_json::json!("x");
+            input[&settings] = serde_json::json!({"old": "x"});
+            input[&retired] = serde_json::json!("x");
+            // Check that the custom context does not escape into subsequent static keys.
+            input["normal"] = serde_json::json!({"old": "x"});
+            let (yaml, parse_errors) = parse(&input.to_string());
+            assert_eq!(parse_errors.as_slice(), []);
+            let json_result = store
+                .validate_value(&input, "avd_design", None)
+                .unwrap()
+                .result;
+            let yaml_result = store
+                .validate_value(&yaml[0], "avd_design", None)
+                .unwrap()
+                .result;
+            for result in [json_result, yaml_result] {
+                assert_eq!(result.warnings.len(), 3);
+                for (warning, (path, replacement)) in result.warnings.iter().zip([
+                    (vec![old.clone()], format!("{prefix}new")),
+                    (vec![settings.clone(), "old".into()], "name".to_owned()),
+                    (vec!["normal".into(), "old".into()], "new".to_owned()),
+                ]) {
+                    assert_eq!(warning.path, path.into());
+                    let WarningIssue::Deprecated(deprecated) = &warning.issue else {
+                        panic!("expected deprecation warning")
+                    };
+                    assert_eq!(deprecated.replacement, Some(replacement).into());
+                }
+                assert_eq!(result.errors.len(), 1);
+                assert_eq!(result.errors[0].path, vec![retired.clone()].into());
+                let crate::feedback::ErrorIssue::Violation(Violation::Removed(removed)) =
+                    &result.errors[0].issue
+                else {
+                    panic!("expected removed-key error")
+                };
+                assert_eq!(
+                    removed.replacement,
+                    Some(format!("{prefix}new or {prefix}settings.name")).into()
+                );
+            }
+        }
     }
 
     #[test]

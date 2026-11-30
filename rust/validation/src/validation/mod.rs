@@ -19,7 +19,7 @@ pub(crate) fn invalid_type<T, V: ValidatableValue>(
     value: &V,
     required: bool,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
     expected: Type,
 ) -> NodeValidation<T> {
     let enforce_required = required
