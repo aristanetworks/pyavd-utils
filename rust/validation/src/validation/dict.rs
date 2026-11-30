@@ -3,6 +3,7 @@
 // that can be found in the LICENSE file.
 
 use std::borrow::Borrow as _;
+use std::borrow::Cow;
 
 use avdschema::DeprecationView;
 use avdschema::DictView;
@@ -100,6 +101,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
     parent_dict_input: &M,
     ctx: &mut Context,
     state: &ValidationState,
+    key_prefix: &str,
 ) -> bool {
     if let Some(deprecation) = key_schema.deprecation() {
         if deprecation.removed() {
@@ -111,7 +113,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                 state,
                 key_span,
                 key_source,
-                Violation::Removed(removed_from_view(&state.path, deprecation)),
+                Violation::Removed(removed_from_view(&state.path, deprecation, key_prefix)),
             );
             true
         } else {
@@ -120,10 +122,11 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                     state,
                     key_span.clone(),
                     key_source,
-                    deprecated_from_view(&state.path, deprecation),
+                    deprecated_from_view(&state.path, deprecation, key_prefix),
                 );
             }
-            if !deprecation.allow_with_new_key()
+            if !state.relaxed_validation
+                && !deprecation.allow_with_new_key()
                 && let Some(schema_new_key) = deprecation.new_key()
             {
                 // Split the new_key on ' or ' in case of multiple new keys.
@@ -132,7 +135,8 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                 schema_new_key.split(" or ").for_each(|new_key| {
                     let mut path_parts = new_key.split('.');
                     if let Some(root_key) = path_parts.next()
-                        && let Some(root_value) = parent_dict_input.get(root_key)
+                        && let Some(root_value) =
+                            parent_dict_input.get(&format!("{key_prefix}{root_key}"))
                     {
                         // Check if the rest of the path exists
                         let rest_of_path: Vec<_> = path_parts.collect();
@@ -147,7 +151,10 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                                 key_span.clone(),
                                 key_source,
                                 Violation::DeprecatedConflict {
-                                    other_path: new_key.into(),
+                                    other_path: std::iter::once(format!("{key_prefix}{root_key}"))
+                                        .chain(rest_of_path.iter().map(|part| (*part).to_owned()))
+                                        .collect::<Vec<_>>()
+                                        .into(),
                                     url: deprecation.url().map(ToOwned::to_owned).into(),
                                 },
                             );
@@ -166,23 +173,43 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
 fn deprecated_from_view(
     path: &crate::feedback::Path,
     deprecation: DeprecationView<'_>,
+    key_prefix: &str,
 ) -> Deprecated {
     Deprecated::from_parts(
         path,
-        deprecation.new_key(),
+        replacement(deprecation, key_prefix).as_deref(),
         deprecation.remove_in_version(),
         deprecation.url(),
     )
 }
 
-fn removed_from_view(path: &crate::feedback::Path, deprecation: DeprecationView<'_>) -> Removed {
+fn removed_from_view(
+    path: &crate::feedback::Path,
+    deprecation: DeprecationView<'_>,
+    key_prefix: &str,
+) -> Removed {
     Removed::from_parts(
         path,
-        deprecation.new_key(),
+        replacement(deprecation, key_prefix).as_deref(),
         deprecation.remove_in_version(),
         deprecation.url(),
         deprecation.upgrade_handler(),
     )
+}
+
+fn replacement<'a>(deprecation: DeprecationView<'a>, prefix: &str) -> Option<Cow<'a, str>> {
+    deprecation.new_key().map(|key| {
+        if prefix.is_empty() {
+            Cow::Borrowed(key)
+        } else {
+            Cow::Owned(
+                key.split(" or ")
+                    .map(|key| format!("{prefix}{key}"))
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            )
+        }
+    })
 }
 
 #[cfg(test)]
@@ -1971,6 +1998,148 @@ mod tests {
         let allowed_suffix = serde_json::json!({"open_unknown": "value"});
         let allowed_suffix_result = store.validate_value(&allowed_suffix, "test", None).unwrap();
         assert_eq!(allowed_suffix_result.result.errors.as_slice(), []);
+    }
+
+    #[test]
+    fn dynamic_and_prefix_keys_validate_coercible_names_in_json_and_yaml() {
+        let store = avdschema::Store::from_json(&serde_json::json!({"test": {
+            "type": "dict",
+            "keys": {
+                "prefixes": {"type": "list", "items": {"type": "str"}},
+                "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
+            },
+            "$defs": {"number": {"type": "int"}},
+            "dynamic_keys": {"network_services_keys.name": {"type": "int"}},
+            "prefix_keys": [{"prefixes_key": "prefixes", "include_suffix_in_data": false, "schema_ref": "test#/$defs/number"}]
+        }}).to_string()).unwrap();
+        let input = serde_json::json!({
+            "prefixes": [123, true, 1.5],
+            "network_services_keys": [{"name": 123}, {"name": true}, {"name": 1.5}],
+            "123": [], "True": [], "1.5": [],
+            "123_value": [], "True_value": [], "1.5_value": [], "1234": []
+        });
+        let json_errors = store
+            .validate_value(&input, "test", None)
+            .unwrap()
+            .result
+            .errors;
+        let input_text = input.to_string();
+        let (yaml, parse_errors) = parse(&input_text);
+        assert_eq!(parse_errors.as_slice(), []);
+        let yaml_errors = store
+            .validate_value(&yaml[0], "test", None)
+            .unwrap()
+            .result
+            .errors;
+        for errors in [json_errors, yaml_errors] {
+            assert_eq!(errors.len(), 7);
+            for (error, key) in errors.iter().zip([
+                "123",
+                "True",
+                "1.5",
+                "123_value",
+                "True_value",
+                "1.5_value",
+                "1234",
+            ]) {
+                assert_eq!(error.path, vec![key.to_owned()].into());
+                assert_eq!(
+                    error.issue,
+                    Violation::InvalidType {
+                        expected: Type::Int,
+                        found: Type::List
+                    }
+                    .into()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn relaxed_validation_defers_deprecation_conflicts_but_keeps_warnings() {
+        let store = avdschema::Store::from_json(r#"{
+            "target": {"type": "dict", "keys": {
+                "old": {"type": "str", "deprecation": {"warning": true, "new_key": "new"}},
+                "new": {"type": "str"}
+            }},
+            "test": {"type": "dict", "keys": {
+                "normal": {"type": "dict", "$ref": "target#"},
+                "patch": {"type": "dict", "$ref": "target#", "relaxed_validation": true}
+            }, "prefix_keys": [
+                {"prefixes": ["patch_"], "include_suffix_in_data": true, "relaxed_validation": true, "schema_ref": "target#"},
+                {"prefixes": ["strict.λ_"], "include_suffix_in_data": true, "schema_ref": "target#"}
+            ]}
+        }"#).unwrap();
+        let input = serde_json::json!({
+            "normal": {"old": "x", "new": "y"},
+            "patch": {"old": "x", "new": "y"},
+            "patch_old": "x", "patch_new": "y",
+            "strict.λ_old": "x", "strict.λ_new": "y"
+        });
+        let result = store.validate_value(&input, "test", None).unwrap().result;
+        assert_eq!(
+            result.errors,
+            vec![
+                Feedback {
+                    path: vec!["normal".into(), "old".into()].into(),
+                    span: None,
+                    source: None,
+                    issue: Violation::DeprecatedConflict {
+                        other_path: "new".into(),
+                        url: None.into()
+                    }
+                    .into()
+                },
+                Feedback {
+                    path: vec!["strict.λ_old".into()].into(),
+                    span: None,
+                    source: None,
+                    issue: Violation::DeprecatedConflict {
+                        other_path: vec!["strict.λ_new".into()].into(),
+                        url: None.into()
+                    }
+                    .into()
+                },
+            ]
+        );
+        assert_eq!(result.warnings.len(), 4);
+        for (warning, path, replacement) in [
+            (
+                &result.warnings[0],
+                vec!["normal".to_owned(), "old".to_owned()],
+                "new",
+            ),
+            (
+                &result.warnings[1],
+                vec!["patch".to_owned(), "old".to_owned()],
+                "new",
+            ),
+            (
+                &result.warnings[2],
+                vec!["patch_old".to_owned()],
+                "patch_new",
+            ),
+            (
+                &result.warnings[3],
+                vec!["strict.λ_old".to_owned()],
+                "strict.λ_new",
+            ),
+        ] {
+            assert_eq!(warning.path, path.into());
+            let WarningIssue::Deprecated(deprecated) = &warning.issue else {
+                panic!("expected deprecation warning")
+            };
+            assert_eq!(deprecated.replacement, Some(replacement.to_owned()).into());
+        }
+        // Full validation of the assembled target still enforces the deferred check.
+        let final_result = store
+            .validate_value(&input["patch"], "target", None)
+            .unwrap();
+        assert_eq!(final_result.result.errors.len(), 1);
+        assert!(matches!(
+            final_result.result.errors[0].issue,
+            crate::feedback::ErrorIssue::Violation(Violation::DeprecatedConflict { .. })
+        ));
     }
 
     #[test]

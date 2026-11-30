@@ -172,8 +172,8 @@ impl ValueLocation {
 /// only the location and mode of the node currently being validated.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ValidationState {
-    /// Don't validate required keys.
-    /// Used for `structured_config` where we overload other config, and only the final result should be validated for required keys.
+    /// Don't validate required keys or deprecated/replacement conflicts in configuration patches.
+    /// Used for configuration patches where these checks must wait until after merging.
     pub(crate) relaxed_validation: bool,
     pub(crate) path: Path,
 }

@@ -31,6 +31,11 @@ pub trait SchemaDataValue<'a>: Sized + Copy {
     /// Return the string contents, if this value is a string.
     fn as_str(self) -> Option<&'a str>;
 
+    /// Return scalar text using the same coercion as string validation.
+    /// Numbers are formatted as decimal text and booleans as `True` or `False`.
+    /// Nulls and containers do not have a string value.
+    fn as_string(self) -> Option<Cow<'a, str>>;
+
     /// Walk a key path, branching across lists and optionally recording each trail.
     fn walk<'s>(
         self,
@@ -118,6 +123,30 @@ impl<'a> SchemaDataValue<'a> for &'a Value {
     fn as_str(self) -> Option<&'a str> {
         self.as_str()
     }
+
+    fn as_string(self) -> Option<Cow<'a, str>> {
+        match self {
+            Value::String(value) => Some(Cow::Borrowed(value)),
+            Value::Number(value) => Some(Cow::Owned(value.to_string())),
+            Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
+            _ => None,
+        }
+    }
+}
+
+/// Collect scalar strings from a value or its immediate list items.
+/// Used by dynamic-key discovery for both input data and schema defaults.
+pub fn string_values<'a, V: SchemaDataValue<'a>>(value: V) -> Vec<String> {
+    if let Some(value) = value.as_string() {
+        return vec![value.into_owned()];
+    }
+    value
+        .as_sequence()
+        .into_iter()
+        .flat_map(|items| items.iter())
+        .filter_map(SchemaDataValue::as_string)
+        .map(Cow::into_owned)
+        .collect()
 }
 
 impl<'a> SchemaDataMapping<'a> for &'a Map<String, Value> {

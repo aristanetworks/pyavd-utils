@@ -9,6 +9,8 @@
 //! defaults, and optional caller overrides, so they are resolved for each operation rather than
 //! archived in [`Store`].
 
+use std::borrow::Cow;
+
 use ordermap::OrderMap;
 use schema_data::SchemaDataMapping;
 use schema_data::SchemaDataSequence as _;
@@ -100,16 +102,11 @@ impl Store {
         view = if let Some(static_schema) = root_schema.key(root_key) {
             static_schema
         } else {
-            let dynamic_keys = resolve_dynamic_keys(root_schema, input, dynamic_key_overrides);
-            if let Some(dynamic_schema) = dynamic_keys.get(root_key).copied() {
-                dynamic_schema
-            } else if let Some(PrefixKeyResolution::Schema { schema, .. }) =
-                resolve_prefix_key(root_schema, input, root_key)
-            {
-                schema
-            } else {
+            let resolved = resolve_keys(root_schema, input, dynamic_key_overrides, [root_key]);
+            let Some(KeyResolution::Schema { schema, .. }) = resolved.get(root_key) else {
                 return Ok(None);
-            }
+            };
+            schema
         };
 
         for component in path {
@@ -199,111 +196,154 @@ where
     resolved
 }
 
-/// Result of matching one concrete input key against a dictionary's prefix-key configurations.
+/// Effective handling of a concrete dictionary key.
 #[derive(Clone, Copy, Debug)]
-pub enum PrefixKeyResolution<'store> {
-    /// The input key matched a schema that should validate its value.
+pub enum KeyResolution<'store> {
+    /// Validate the value against the selected schema.
     Schema {
-        /// Effective schema used to validate the matching value.
+        /// Effective schema for the value.
         schema: SchemaView<'store>,
-        /// Whether required-key checks are disabled below this value.
+        /// Suppress required-key and deprecated/replacement conflict checks for this patch.
         relaxed_validation: bool,
+        /// Bytes preceding the selected schema key, for sibling deprecation lookups.
+        prefix_length: usize,
     },
-    /// A prefix matched, but its suffix is not declared by the target dictionary.
-    InvalidSuffix,
-    /// A prefix matched and the target dictionary permits undeclared suffixes.
-    AllowedOtherSuffix,
+    /// Reject the key, for example when a target dictionary rejects a prefix suffix.
+    Invalid,
+    /// Accept the value without validation, for example for a permitted undeclared suffix.
+    Allowed,
 }
 
-/// Resolve one concrete input key against an effective dictionary's prefix-key configurations.
+/// Dictionary keys normalized from dynamic declarations and prefix declarations.
+/// Static keys retain precedence without copying the dictionary's static key table.
+#[derive(Debug)]
+pub struct ResolvedKeys<'store> {
+    schema: DictView<'store>,
+    keys: OrderMap<String, KeyResolution<'store>>,
+}
+
+impl<'store> ResolvedKeys<'store> {
+    /// Look up a concrete key using static, dynamic, then prefix precedence.
+    pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
+        self.schema
+            .key(key)
+            .map(|schema| KeyResolution::Schema {
+                schema,
+                relaxed_validation: false,
+                prefix_length: 0,
+            })
+            .or_else(|| self.keys.get(key).copied())
+    }
+}
+
+/// Normalize data-dependent keys once before traversing a dictionary.
 ///
-/// A schema match from any configuration takes precedence over an invalid or permitted suffix
-/// result from an earlier configuration. Static prefixes take precedence over prefixes read from
-/// input data, and input data takes precedence over schema defaults.
-pub fn resolve_prefix_key<'store, 'input, M>(
+/// `keys` supplies the concrete input keys to consider for prefix matching, or a requested
+/// key for schema navigation. Dynamic names remain available even when absent from input.
+/// Prefix sources are read once. Input values, including invalid or empty values, suppress
+/// defaults; statically configured prefixes take precedence over input values.
+pub fn resolve_keys<'store, 'input, M>(
     schema: DictView<'store>,
     input: M,
-    key: &str,
-) -> Option<PrefixKeyResolution<'store>>
+    overrides: Option<&DynamicKeyOverrides>,
+    keys: impl IntoIterator<Item = impl AsRef<str>>,
+) -> ResolvedKeys<'store>
 where
     M: SchemaDataMapping<'input>,
 {
+    let mut resolved = resolve_dynamic_keys(schema, input, overrides)
+        .into_iter()
+        .map(|(key, schema)| {
+            (
+                key,
+                KeyResolution::Schema {
+                    schema,
+                    relaxed_validation: false,
+                    prefix_length: 0,
+                },
+            )
+        })
+        .collect::<OrderMap<_, _>>();
+    let prefixes = schema
+        .prefix_keys()
+        .map(|config| {
+            let values = if let Some(values) = config.prefixes() {
+                values.map(Cow::Borrowed).collect()
+            } else if let Some(value) = config.prefixes_key().and_then(|key| input.get(key)) {
+                value
+                    .as_sequence()
+                    .into_iter()
+                    .flat_map(|items| items.iter())
+                    .filter_map(SchemaDataValue::as_string)
+                    .collect()
+            } else {
+                config.default_prefixes().map(Cow::Borrowed).collect()
+            };
+            (config, values)
+        })
+        .collect::<Vec<(PrefixKeyView<'store>, Vec<Cow<'_, str>>)>>();
+    if !prefixes.is_empty() {
+        for key in keys {
+            let key = key.as_ref();
+            if schema.key(key).is_none()
+                && !resolved.contains_key(key)
+                && let Some(resolution) = resolve_prefix_key(&prefixes, key)
+            {
+                resolved.insert(key.to_owned(), resolution);
+            }
+        }
+    }
+    ResolvedKeys {
+        schema,
+        keys: resolved,
+    }
+}
+
+fn resolve_prefix_key<'store>(
+    configs: &[(PrefixKeyView<'store>, Vec<Cow<'_, str>>)],
+    key: &str,
+) -> Option<KeyResolution<'store>> {
     let mut fallback = None;
-    for config in schema.prefix_keys() {
+    for (config, prefixes) in configs {
         if config.prefixes_key() == Some(key) {
             continue;
         }
-        for suffix in matching_suffixes(config, input, key) {
+        for prefix in prefixes {
+            let Some(suffix) = key.strip_prefix(prefix.as_ref()) else {
+                continue;
+            };
             let resolution = if config.include_suffix_in_data() {
                 match config.schema() {
                     SchemaView::Dict(target) => target.key(suffix).map_or_else(
                         || {
                             if target.allow_other_keys() {
-                                PrefixKeyResolution::AllowedOtherSuffix
+                                KeyResolution::Allowed
                             } else {
-                                PrefixKeyResolution::InvalidSuffix
+                                KeyResolution::Invalid
                             }
                         },
-                        |child_schema| PrefixKeyResolution::Schema {
-                            schema: child_schema,
+                        |schema| KeyResolution::Schema {
+                            schema,
                             relaxed_validation: config.relaxed_validation(),
+                            prefix_length: prefix.len(),
                         },
                     ),
-                    SchemaView::Bool(_)
-                    | SchemaView::Int(_)
-                    | SchemaView::Str(_)
-                    | SchemaView::List(_) => PrefixKeyResolution::InvalidSuffix,
+                    _ => KeyResolution::Invalid,
                 }
             } else {
-                PrefixKeyResolution::Schema {
+                KeyResolution::Schema {
                     schema: config.schema(),
                     relaxed_validation: config.relaxed_validation(),
+                    prefix_length: 0,
                 }
             };
-            if matches!(resolution, PrefixKeyResolution::Schema { .. }) {
+            if matches!(resolution, KeyResolution::Schema { .. }) {
                 return Some(resolution);
             }
             fallback.get_or_insert(resolution);
         }
     }
     fallback
-}
-
-fn matching_suffixes<'store, 'input, 'key, M>(
-    config: PrefixKeyView<'store>,
-    input: M,
-    key: &'key str,
-) -> impl Iterator<Item = &'key str>
-where
-    M: SchemaDataMapping<'input>,
-{
-    let static_prefixes = config.prefixes();
-    let input_prefixes = if static_prefixes.is_none() {
-        config
-            .prefixes_key()
-            .and_then(|prefixes_key| input.get(prefixes_key))
-    } else {
-        None
-    };
-    let use_defaults = static_prefixes.is_none() && input_prefixes.is_none();
-    static_prefixes
-        .into_iter()
-        .flatten()
-        .filter_map(move |prefix| key.strip_prefix(prefix))
-        .chain(
-            input_prefixes
-                .and_then(SchemaDataValue::as_sequence)
-                .into_iter()
-                .flat_map(|sequence| sequence.iter())
-                .filter_map(SchemaDataValue::as_str)
-                .filter_map(move |prefix| key.strip_prefix(prefix)),
-        )
-        .chain(
-            config
-                .default_prefixes()
-                .filter(move |_| use_defaults)
-                .filter_map(move |prefix| key.strip_prefix(prefix)),
-        )
 }
 
 fn dynamic_values_at_path<'input, M>(key_path: &str, input: M) -> Option<Vec<String>>
@@ -317,20 +357,7 @@ where
             value
                 .walk(path, Some(&mut vec![root_key.to_owned()]))
                 .into_values()
-                .flat_map(|value| {
-                    if let Some(string) = value.as_str() {
-                        return vec![string.to_owned()];
-                    }
-                    value
-                        .as_sequence()
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| item.as_str().map(ToOwned::to_owned))
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                })
+                .flat_map(schema_data::string_values)
                 .collect()
         })
 }
@@ -554,6 +581,47 @@ mod tests {
                 .unwrap(),
             Some(SchemaView::Bool(_))
         ));
+    }
+
+    #[test]
+    fn dynamic_and_prefix_keys_share_scalar_coercion_for_input_and_defaults() {
+        let names = json!(["word_", 123, true, 1.5]);
+        let data = json!({
+            "prefixes": names,
+            "network_services_keys": [{"name": "word_"}, {"name": 123}, {"name": true}, {"name": 1.5}]
+        });
+        let store = Store::from_json(&json!({"test": {
+            "type": "dict",
+            "keys": {
+                "prefixes": {"type": "list", "items": {"type": "str"}, "default": ["word_", 123, true, "1.5"]},
+                "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}, "default": [{"name": "word_"}, {"name": 123}, {"name": true}, {"name": "1.5"}]}
+            },
+            "$defs": {"number": {"type": "int"}},
+            "dynamic_keys": {"network_services_keys.name": {"type": "bool"}},
+            "prefix_keys": [{"prefixes_key": "prefixes", "include_suffix_in_data": false, "schema_ref": "test#/$defs/number"}]
+        }}).to_string()).unwrap();
+        for input in [&data, &json!({})] {
+            for name in ["word_", "123", "True", "1.5"] {
+                assert!(
+                    matches!(
+                        store
+                            .get_schema_from_path("test", &[name.into()], input, None)
+                            .unwrap(),
+                        Some(SchemaView::Bool(_))
+                    ),
+                    "{name}"
+                );
+                assert!(
+                    matches!(
+                        store
+                            .get_schema_from_path("test", &[format!("{name}value")], input, None)
+                            .unwrap(),
+                        Some(SchemaView::Int(_))
+                    ),
+                    "{name}"
+                );
+            }
+        }
     }
 
     #[test]

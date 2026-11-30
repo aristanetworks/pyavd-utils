@@ -74,14 +74,19 @@ An empty suffix is treated as an undeclared target key when suffix selection is 
 Use `prefixes: ["custom_"]` for static prefixes. Static prefixes take precedence over
 `prefixes_key`; otherwise an explicitly supplied input value overrides the sibling field's
 schema default, including an empty list. At least one prefix source is required.
+Dynamic and prefix declarations are normalized into a shared key lookup before validation.
+Input names and prefixes use the same scalar-to-string coercion as string validation.
 Static keys take precedence over dynamic keys, which take precedence over prefix keys.
 All matching prefixes are considered until a declared target key is found, in declaration
 order. An undeclared suffix follows the target dictionary's `allow_other_keys` setting.
 
 `relaxed_validation` defaults to false. Enable it for configuration patches merged into
-existing data: it suppresses required-field checks for the matched value and its descendants,
-while type checks and list primary-key validation still apply. Coerced output retains the
-original prefixed key, and diagnostics point to that key in the input.
+existing data: it suppresses required-field and deprecated/replacement conflict checks for the
+matched value and its descendants, while type checks, list primary-key validation, and
+deprecation warnings still apply. Full validation of the final merged configuration enforces
+the deferred checks. Coerced output retains the original prefixed key, and diagnostics point
+to that key in the input. With suffix selection, replacement-key diagnostics and strict
+conflict checks use the same prefix as the deprecated key.
 
 AVD must add the declaration to its schema sources and regenerate its metaschema and compiled
 archives to enable this behavior. Compiled archives from before this feature must be rebuilt.

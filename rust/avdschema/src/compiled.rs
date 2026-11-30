@@ -889,7 +889,8 @@ impl<'a> Compiler<'a> {
                                 value.as_array().map(|items| {
                                     items
                                         .iter()
-                                        .filter_map(|item| item.as_str().map(ToOwned::to_owned))
+                                        .filter_map(schema_data::SchemaDataValue::as_string)
+                                        .map(std::borrow::Cow::into_owned)
                                         .collect()
                                 })
                             })
@@ -1210,15 +1211,7 @@ fn values_at_path<'a>(
     Some(
         current
             .into_iter()
-            .flat_map(|current_value| match current_value {
-                Value::String(value) => vec![value.clone()],
-                Value::Array(values) => values
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .map(ToOwned::to_owned)
-                    .collect(),
-                _ => Vec::new(),
-            })
+            .flat_map(schema_data::string_values)
             .collect(),
     )
 }
@@ -1684,8 +1677,17 @@ mod tests {
         use serde_json::json;
 
         assert_eq!(
-            super::values_at_path(&json!({"names": ["one", "two"]}), ["names"].into_iter()),
-            Some(vec!["one".to_owned(), "two".to_owned()])
+            super::values_at_path(
+                &json!({"names": ["one", "two", 123, true, 1.5]}),
+                ["names"].into_iter()
+            ),
+            Some(vec![
+                "one".to_owned(),
+                "two".to_owned(),
+                "123".to_owned(),
+                "True".to_owned(),
+                "1.5".to_owned()
+            ])
         );
         assert_eq!(
             super::values_at_path(

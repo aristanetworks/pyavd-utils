@@ -20,8 +20,8 @@
 //! immutable; only derived regular expressions are cached per process.
 //!
 //! Schema defaults remain borrowed metadata and are never inserted into validated input data.
-//! Concrete dynamic keys depend on input data, so [`resolve_dynamic_keys`] resolves them per
-//! operation instead of storing them in the archive.
+//! Concrete dynamic and prefix keys depend on input data, so [`resolve_keys`] normalizes them
+//! per operation instead of storing them in the archive.
 //!
 //! [`SchemaPath`] addresses source declarations and effective occurrences using typed
 //! [`SchemaPathElement`] edges. It is distinct from a path through validated input data:
@@ -109,11 +109,12 @@ pub use self::generation::generate_schema_explorer_rows;
 pub use self::inherit::Inherit;
 #[cfg(feature = "metaschema")]
 pub use self::metaschema::generate_metaschema_json;
-pub use self::navigation::PrefixKeyResolution;
+pub use self::navigation::KeyResolution;
+pub use self::navigation::ResolvedKeys;
 pub use self::navigation::SchemaInfo;
 pub use self::navigation::SchemaPathError;
 pub use self::navigation::resolve_dynamic_keys;
-pub use self::navigation::resolve_prefix_key;
+pub use self::navigation::resolve_keys;
 pub use self::resolve::errors::SchemaResolverError;
 pub use self::resolve::walker::SchemaWalkError;
 pub use self::schema::any;

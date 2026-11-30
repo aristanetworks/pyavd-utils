@@ -27,7 +27,7 @@ pub struct SourcePrefixKey {
     pub prefixes: Option<Vec<String>>,
     /// Whether the suffix after the prefix selects a key in the referenced dictionary schema.
     pub include_suffix_in_data: bool,
-    /// Disable required-key checks below matching values, for partial configuration patches.
+    /// Disable required-key and deprecated/replacement conflict checks below matching values.
     #[serde(default)]
     pub relaxed_validation: bool,
     /// Reference to the schema applied to matching input keys.

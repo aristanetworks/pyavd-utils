@@ -12,9 +12,11 @@
 use std::borrow::Borrow as _;
 
 use avdschema::DictView;
+use avdschema::KeyResolution;
 use avdschema::ListView;
 use avdschema::SchemaView;
 use avdschema::Store;
+use schema_data::SchemaDataMapping as _;
 
 use crate::context::Context;
 use crate::context::ValidationState;
@@ -258,10 +260,12 @@ impl<'context, 'store> Validator<'context, 'store> {
         } else {
             None
         };
-        let resolved_dynamic_keys = avdschema::resolve_dynamic_keys(
+        let schema_input = input.as_schema_data_mapping();
+        let resolved_keys = avdschema::resolve_keys(
             schema,
-            input.as_schema_data_mapping(),
+            schema_input,
             self.context.configuration.dynamic_key_overrides.as_deref(),
+            schema_input.keys(),
         );
 
         for pair in input.iter() {
@@ -274,56 +278,58 @@ impl<'context, 'store> Validator<'context, 'store> {
             let key_source = pair.key_source();
             state.path.push(path_key.to_owned());
 
-            let Some(input_schema_key) = schema_key.as_deref() else {
-                if !schema.allow_other_keys() {
+            let resolution = if let Some(key) = schema_key.as_deref() {
+                resolved_keys.get(key)
+            } else if schema.allow_other_keys() {
+                Some(KeyResolution::Allowed)
+            } else {
+                Some(KeyResolution::Invalid)
+            };
+            let coerced_value = match resolution {
+                Some(KeyResolution::Schema {
+                    schema: key_schema,
+                    relaxed_validation,
+                    prefix_length,
+                }) => {
+                    let previous_relaxed_validation = state.relaxed_validation;
+                    state.relaxed_validation |= relaxed_validation;
+                    let coerced = if dict::check_deprecation(
+                        key_schema,
+                        key_span,
+                        key_source,
+                        input,
+                        self.context,
+                        state,
+                        path_key.get(..prefix_length).unwrap_or_default(),
+                    ) {
+                        None
+                    } else {
+                        self.visit(key_schema, input_value, state)
+                    };
+                    state.relaxed_validation = previous_relaxed_validation;
+                    coerced
+                }
+                Some(KeyResolution::Invalid) => {
                     self.context.add_error_with_span(
                         state,
                         key_span,
                         key_source,
                         Violation::UnexpectedKey(),
                     );
-                }
-                if let Some(ref mut items) = coerced_items {
-                    items.push(pair.coerced_item(input_value.clone_to_coerced()));
-                }
-                state.path.pop();
-                continue;
-            };
-
-            let (key_schema, prefix_relaxed_validation) = if let Some(key_schema) =
-                schema.key(input_schema_key)
-            {
-                (Some(key_schema), false)
-            } else if let Some(key_schema) = resolved_dynamic_keys.get(input_schema_key).copied() {
-                (Some(key_schema), false)
-            } else {
-                self.resolve_prefix_key_or_report_unknown(
-                    schema,
-                    input,
-                    state,
-                    input_schema_key,
-                    (key_span.clone(), key_source),
-                    eos_config_schema,
-                )
-            };
-            let coerced_value = key_schema.and_then(|key_schema| {
-                if dict::check_deprecation(
-                    key_schema,
-                    key_span,
-                    key_source,
-                    input,
-                    self.context,
-                    state,
-                ) {
                     None
-                } else {
-                    let previous_relaxed_validation = state.relaxed_validation;
-                    state.relaxed_validation |= prefix_relaxed_validation;
-                    let coerced = self.visit(key_schema, input_value, state);
-                    state.relaxed_validation = previous_relaxed_validation;
-                    coerced
                 }
-            });
+                Some(KeyResolution::Allowed) => None,
+                None => {
+                    self.report_unknown_key(
+                        schema,
+                        state,
+                        path_key,
+                        (key_span, key_source),
+                        eos_config_schema,
+                    );
+                    None
+                }
+            };
 
             if let Some(ref mut items) = coerced_items {
                 let coerced_value = coerced_value.unwrap_or_else(|| input_value.clone_to_coerced());
@@ -334,56 +340,31 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items
     }
 
-    fn resolve_prefix_key_or_report_unknown<'data, M>(
+    fn report_unknown_key(
         &mut self,
         schema: DictView<'store>,
-        input: &M,
         state: &ValidationState,
         input_key: &str,
         key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
         eos_config_schema: Option<DictView<'store>>,
-    ) -> (Option<SchemaView<'store>>, bool)
-    where
-        M: crate::validatable::ValidatableMapping<'data>,
-    {
+    ) {
+        if input_key.starts_with('_') {
+            return;
+        }
         let (key_span, key_source) = key_location;
-        match avdschema::resolve_prefix_key(schema, input.as_schema_data_mapping(), input_key) {
-            Some(avdschema::PrefixKeyResolution::Schema {
-                schema: child_schema,
-                relaxed_validation,
-            }) => (Some(child_schema), relaxed_validation),
-            Some(avdschema::PrefixKeyResolution::InvalidSuffix) => {
-                self.context.add_error_with_span(
-                    state,
-                    key_span,
-                    key_source,
-                    Violation::UnexpectedKey(),
-                );
-                (None, false)
-            }
-            Some(avdschema::PrefixKeyResolution::AllowedOtherSuffix) => (None, false),
-            None if input_key.starts_with('_') => (None, false),
-            None => {
-                if !schema.allow_other_keys() {
-                    self.context.add_error_with_span(
-                        state,
-                        key_span,
-                        key_source,
-                        Violation::UnexpectedKey(),
-                    );
-                } else if let Some(eos_config_schema) = eos_config_schema
-                    && eos_config_schema.key(input_key).is_some()
-                    && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_key)
-                {
-                    self.context.add_warning_with_span(
-                        state,
-                        key_span,
-                        key_source,
-                        IgnoredEosConfigKey {},
-                    );
-                }
-                (None, false)
-            }
+        if !schema.allow_other_keys() {
+            self.context.add_error_with_span(
+                state,
+                key_span,
+                key_source,
+                Violation::UnexpectedKey(),
+            );
+        } else if let Some(eos_config_schema) = eos_config_schema
+            && eos_config_schema.key(input_key).is_some()
+            && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_key)
+        {
+            self.context
+                .add_warning_with_span(state, key_span, key_source, IgnoredEosConfigKey {});
         }
     }
 }
