@@ -19,9 +19,11 @@ use schema_data::SchemaDataValue;
 use crate::DeprecationView;
 use crate::DictView;
 use crate::DynamicKeyOverrides;
-use crate::PrefixKeyView;
+use crate::SchemaValueView;
 use crate::SchemaView;
 use crate::Store;
+
+const CUSTOM_STRUCTURED_CONFIGURATION_PREFIX: &str = "custom_structured_configuration_prefix";
 
 /// Minimal metadata for a resolved schema node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +35,28 @@ pub struct SchemaInfo<'a> {
 }
 
 impl Store {
+    /// Return the EOS Config target for custom structured configuration on `avd_design`.
+    ///
+    /// The existing prefix field enables this association. Stores declaring that field must
+    /// include `eos_config`; other schema roots do not enable custom-prefix handling.
+    pub fn custom_structured_configuration_schema(
+        &self,
+        schema_name: &str,
+    ) -> Result<Option<DictView<'_>>, crate::SchemaStoreError> {
+        if schema_name != "avd_design"
+            || !matches!(self.get(schema_name), Some(SchemaView::Dict(schema))
+                if schema.key(CUSTOM_STRUCTURED_CONFIGURATION_PREFIX).is_some())
+        {
+            return Ok(None);
+        }
+        match self.get("eos_config") {
+            Some(SchemaView::Dict(schema)) => Ok(Some(schema)),
+            _ => Err(crate::SchemaStoreError::InvalidSchemaName(
+                "eos_config".to_owned(),
+            )),
+        }
+    }
+
     /// Return minimal schema metadata at a data path.
     ///
     /// Path resolution is performed without caller-provided data or dynamic-key overrides.
@@ -102,7 +126,18 @@ impl Store {
         view = if let Some(static_schema) = root_schema.key(root_key) {
             static_schema
         } else {
-            let resolved = resolve_keys(root_schema, input, dynamic_key_overrides, [root_key]);
+            let custom_schema = self
+                .custom_structured_configuration_schema(schema_name)
+                .map_err(|crate::SchemaStoreError::InvalidSchemaName(name)| {
+                    SchemaPathError::InvalidSchemaName(name)
+                })?;
+            let resolved = resolve_keys(
+                root_schema,
+                input,
+                dynamic_key_overrides,
+                [root_key],
+                custom_schema,
+            );
             let Some(KeyResolution::Schema { schema, .. }) = resolved.get(root_key) else {
                 return Ok(None);
             };
@@ -214,7 +249,7 @@ pub enum KeyResolution<'store> {
     Allowed,
 }
 
-/// Dictionary keys normalized from dynamic declarations and prefix declarations.
+/// Dictionary keys normalized from dynamic declarations and custom structured configuration.
 /// Static keys retain precedence without copying the dictionary's static key table.
 #[derive(Debug)]
 pub struct ResolvedKeys<'store> {
@@ -240,13 +275,15 @@ impl<'store> ResolvedKeys<'store> {
 ///
 /// `keys` supplies the concrete input keys to consider for prefix matching, or a requested
 /// key for schema navigation. Dynamic names remain available even when absent from input.
-/// Prefix sources are read once. Input values, including invalid or empty values, suppress
-/// defaults; statically configured prefixes take precedence over input values.
+/// When supplied, `custom_schema` is the `eos_config` target for custom structured configuration
+/// on the `avd_design` root. Matching values always use relaxed validation. The prefix source
+/// is read once; an explicit input value, including an invalid or empty value, suppresses defaults.
 pub fn resolve_keys<'store, 'input, M>(
     schema: DictView<'store>,
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
     keys: impl IntoIterator<Item = impl AsRef<str>>,
+    custom_schema: Option<DictView<'store>>,
 ) -> ResolvedKeys<'store>
 where
     M: SchemaDataMapping<'input>,
@@ -264,30 +301,15 @@ where
             )
         })
         .collect::<OrderMap<_, _>>();
-    let prefixes = schema
-        .prefix_keys()
-        .map(|config| {
-            let values = if let Some(values) = config.prefixes() {
-                values.map(Cow::Borrowed).collect()
-            } else if let Some(value) = config.prefixes_key().and_then(|key| input.get(key)) {
-                value
-                    .as_sequence()
-                    .into_iter()
-                    .flat_map(|items| items.iter())
-                    .filter_map(SchemaDataValue::as_string)
-                    .collect()
-            } else {
-                config.default_prefixes().map(Cow::Borrowed).collect()
-            };
-            (config, values)
-        })
-        .collect::<Vec<(PrefixKeyView<'store>, Vec<Cow<'_, str>>)>>();
-    if !prefixes.is_empty() {
+    if let Some(target) = custom_schema {
+        let prefixes = custom_structured_configuration_prefixes(schema, input);
         for key in keys {
             let key = key.as_ref();
-            if schema.key(key).is_none()
+            if key != CUSTOM_STRUCTURED_CONFIGURATION_PREFIX
+                && schema.key(key).is_none()
                 && !resolved.contains_key(key)
-                && let Some(resolution) = resolve_prefix_key(&prefixes, key)
+                && let Some(resolution) =
+                    resolve_custom_structured_configuration_key(target, &prefixes, key)
             {
                 resolved.insert(key.to_owned(), resolution);
             }
@@ -299,51 +321,66 @@ where
     }
 }
 
-fn resolve_prefix_key<'store>(
-    configs: &[(PrefixKeyView<'store>, Vec<Cow<'_, str>>)],
+fn custom_structured_configuration_prefixes<'prefix, 'store: 'prefix, 'input: 'prefix, M>(
+    schema: DictView<'store>,
+    input: M,
+) -> Vec<Cow<'prefix, str>>
+where
+    M: SchemaDataMapping<'input>,
+{
+    if let Some(value) = input.get(CUSTOM_STRUCTURED_CONFIGURATION_PREFIX) {
+        return value
+            .as_sequence()
+            .into_iter()
+            .flat_map(|items| items.iter())
+            .filter_map(SchemaDataValue::as_string)
+            .collect();
+    }
+    match schema
+        .key(CUSTOM_STRUCTURED_CONFIGURATION_PREFIX)
+        .and_then(SchemaView::default)
+    {
+        Some(SchemaValueView::List(values)) => values
+            .iter()
+            .filter_map(|value| match value {
+                SchemaValueView::String(value) => Some(Cow::Borrowed(value)),
+                SchemaValueView::I64(value) => Some(Cow::Owned(value.to_string())),
+                SchemaValueView::U64(value) => Some(Cow::Owned(value.to_string())),
+                SchemaValueView::Bool(value) => {
+                    Some(Cow::Borrowed(if value { "True" } else { "False" }))
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn resolve_custom_structured_configuration_key<'store>(
+    target: DictView<'store>,
+    prefixes: &[Cow<'_, str>],
     key: &str,
 ) -> Option<KeyResolution<'store>> {
-    let mut fallback = None;
-    for (config, prefixes) in configs {
-        if config.prefixes_key() == Some(key) {
-            continue;
-        }
-        for prefix in prefixes {
-            let Some(suffix) = key.strip_prefix(prefix.as_ref()) else {
-                continue;
-            };
-            let resolution = if config.include_suffix_in_data() {
-                match config.schema() {
-                    SchemaView::Dict(target) => target.key(suffix).map_or_else(
-                        || {
-                            if target.allow_other_keys() {
-                                KeyResolution::Allowed
-                            } else {
-                                KeyResolution::Invalid
-                            }
-                        },
-                        |schema| KeyResolution::Schema {
-                            schema,
-                            relaxed_validation: config.relaxed_validation(),
-                            prefix_length: prefix.len(),
-                        },
-                    ),
-                    _ => KeyResolution::Invalid,
-                }
-            } else {
-                KeyResolution::Schema {
-                    schema: config.schema(),
-                    relaxed_validation: config.relaxed_validation(),
-                    prefix_length: 0,
-                }
-            };
-            if matches!(resolution, KeyResolution::Schema { .. }) {
-                return Some(resolution);
+    let mut matched = false;
+    for prefix in prefixes {
+        if let Some(suffix) = key.strip_prefix(prefix.as_ref()) {
+            matched = true;
+            if let Some(schema) = target.key(suffix) {
+                return Some(KeyResolution::Schema {
+                    schema,
+                    relaxed_validation: true,
+                    prefix_length: prefix.len(),
+                });
             }
-            fallback.get_or_insert(resolution);
         }
     }
-    fallback
+    matched.then(|| {
+        if target.allow_other_keys() {
+            KeyResolution::Allowed
+        } else {
+            KeyResolution::Invalid
+        }
+    })
 }
 
 fn dynamic_values_at_path<'input, M>(key_path: &str, input: M) -> Option<Vec<String>>
@@ -374,9 +411,7 @@ mod tests {
                 "test": {
                     "type": "dict",
                     "keys": {"name": {"type": "str"}},
-                    "dynamic_keys": {"network_services_keys.name": {"type": "bool"}},
-                    "$defs": {"number": {"type": "int"}},
-                    "prefix_keys": [{"prefixes": [""], "include_suffix_in_data": false, "schema_ref": "test#/$defs/number"}]
+                    "dynamic_keys": {"network_services_keys.name": {"type": "bool"}}
                 }
             })
             .to_string(),
@@ -553,7 +588,7 @@ mod tests {
     }
 
     #[test]
-    fn path_navigation_resolves_keys_in_static_dynamic_prefix_order() {
+    fn path_navigation_resolves_dynamic_keys_and_static_precedence() {
         let store = navigation_store();
         let data = json!({
             "network_services_keys": [{"name": "dynamic_name"}],
@@ -580,64 +615,6 @@ mod tests {
                 .get_schema_from_path("test", &["forced".into()], &data, Some(&overrides))
                 .unwrap(),
             Some(SchemaView::Bool(_))
-        ));
-    }
-
-    #[test]
-    fn dynamic_and_prefix_keys_share_scalar_coercion_for_input_and_defaults() {
-        let names = json!(["word_", 123, true, 1.5]);
-        let data = json!({
-            "prefixes": names,
-            "network_services_keys": [{"name": "word_"}, {"name": 123}, {"name": true}, {"name": 1.5}]
-        });
-        let store = Store::from_json(&json!({"test": {
-            "type": "dict",
-            "keys": {
-                "prefixes": {"type": "list", "items": {"type": "str"}, "default": ["word_", 123, true, "1.5"]},
-                "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}, "default": [{"name": "word_"}, {"name": 123}, {"name": true}, {"name": "1.5"}]}
-            },
-            "$defs": {"number": {"type": "int"}},
-            "dynamic_keys": {"network_services_keys.name": {"type": "bool"}},
-            "prefix_keys": [{"prefixes_key": "prefixes", "include_suffix_in_data": false, "schema_ref": "test#/$defs/number"}]
-        }}).to_string()).unwrap();
-        for input in [&data, &json!({})] {
-            for name in ["word_", "123", "True", "1.5"] {
-                assert!(
-                    matches!(
-                        store
-                            .get_schema_from_path("test", &[name.into()], input, None)
-                            .unwrap(),
-                        Some(SchemaView::Bool(_))
-                    ),
-                    "{name}"
-                );
-                assert!(
-                    matches!(
-                        store
-                            .get_schema_from_path("test", &[format!("{name}value")], input, None)
-                            .unwrap(),
-                        Some(SchemaView::Int(_))
-                    ),
-                    "{name}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn path_navigation_prefers_a_valid_prefix_configuration() {
-        let store = Store::from_json(&json!({"test": {
-            "type": "dict", "keys": {"suffixes": {"type": "dict", "keys": {"name": {"type": "str"}}}, "number": {"type": "int"}},
-            "prefix_keys": [
-                {"prefixes": ["shared_"], "include_suffix_in_data": true, "schema_ref": "test#/keys/suffixes"},
-                {"prefixes": ["shared_"], "include_suffix_in_data": false, "schema_ref": "test#/keys/number"}
-            ]
-        }}).to_string()).unwrap();
-        assert!(matches!(
-            store
-                .get_schema_from_path("test", &["shared_unknown".into()], &json!({}), None)
-                .unwrap(),
-            Some(SchemaView::Int(_))
         ));
     }
 
@@ -736,82 +713,111 @@ mod tests {
         );
     }
 
+    fn custom_structured_configuration_store() -> Store {
+        Store::from_json(&json!({
+            "avd_design": {
+                "type": "dict",
+                "$defs": {"prefixes": {"type": "list", "items": {"type": "str"}, "default": ["custom_", "custom_long_", 123, true]}},
+                "keys": {
+                    "custom_structured_configuration_prefix": {"type": "list", "$ref": "avd_design#/$defs/prefixes"},
+                    "custom_number": {"type": "bool"}
+                },
+                "dynamic_keys": {"network_services_keys.name": {"type": "str"}}
+            },
+            "other": {"type": "dict", "$ref": "avd_design#"},
+            "eos_config": {"type": "dict", "keys": {"number": {"type": "int"}, "other": {"type": "int"}}}
+        }).to_string()).unwrap()
+    }
+
     #[test]
-    fn overlapping_prefixes_consider_all_suffixes_from_every_source() {
-        for source in ["static", "input", "default"] {
-            let mut config = json!({"prefixes_key": "prefixes", "include_suffix_in_data": true, "schema_ref": "target#"});
-            if source == "static" {
-                config["prefixes"] = json!(["custom_", "custom_long_"]);
-            }
-            let store = Store::from_json(&json!({
-                "test": {"type": "dict", "keys": {"prefixes": {"type": "list", "items": {"type": "str"}, "default": ["custom_", "custom_long_"]}}, "prefix_keys": [config]},
-                "target": {"type": "dict", "keys": {"number": {"type": "int"}}}
-            }).to_string()).unwrap();
-            let data = if source == "static" {
-                json!({"prefixes": ["input_"]})
-            } else if source == "input" {
-                json!({"prefixes": ["custom_", "custom_long_"]})
-            } else {
-                json!({})
-            };
-            assert!(
-                matches!(
-                    store
-                        .get_schema_from_path("test", &["custom_long_number".into()], &data, None)
-                        .unwrap(),
-                    Some(SchemaView::Int(_))
-                ),
-                "{source}"
+    fn custom_structured_configuration_navigation_uses_defaults_coercion_and_precedence() {
+        let store = custom_structured_configuration_store();
+        for (input, key, expected_type) in [
+            (json!({}), "custom_number", "bool"),
+            (json!({}), "custom_other", "int"),
+            (json!({}), "custom_long_other", "int"),
+            (json!({}), "123other", "int"),
+            (json!({}), "Trueother", "int"),
+            (
+                json!({"custom_structured_configuration_prefix": [77]}),
+                "77other",
+                "int",
+            ),
+            (
+                json!({"custom_structured_configuration_prefix": [1.5]}),
+                "1.5other",
+                "int",
+            ),
+            (
+                json!({"network_services_keys": [{"name": "custom_other"}]}),
+                "custom_other",
+                "str",
+            ),
+        ] {
+            let schema = store
+                .get_schema_from_path("avd_design", &[key.into()], &input, None)
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                match schema {
+                    SchemaView::Bool(_) => "bool",
+                    SchemaView::Int(_) => "int",
+                    SchemaView::Str(_) => "str",
+                    _ => "unexpected",
+                },
+                expected_type
             );
-            if source == "static" {
-                assert!(
-                    store
-                        .get_schema_from_path("test", &["input_number".into()], &data, None)
-                        .unwrap()
-                        .is_none()
-                );
-            } else {
-                for prefixes in [json!([]), json!(null), json!("custom_")] {
-                    assert!(
-                        store
-                            .get_schema_from_path(
-                                "test",
-                                &["custom_long_number".into()],
-                                &json!({"prefixes": prefixes}),
-                                None
-                            )
-                            .unwrap()
-                            .is_none()
-                    );
-                }
-            }
+        }
+        assert_eq!(
+            store
+                .get_schema_info("avd_design", &["123other".into()])
+                .unwrap(),
+            Some(SchemaInfo {
+                schema_type: "int",
+                primary_key: None
+            })
+        );
+        let overrides = DynamicKeyOverrides::from_iter([(
+            "custom_other".into(),
+            "network_services_keys.name".into(),
+        )]);
+        assert!(matches!(
+            store
+                .get_schema_from_path(
+                    "avd_design",
+                    &["custom_other".into()],
+                    &json!({}),
+                    Some(&overrides)
+                )
+                .unwrap(),
+            Some(SchemaView::Str(_))
+        ));
+    }
+
+    #[test]
+    fn custom_structured_configuration_navigation_is_scoped_and_respects_empty_sources() {
+        let store = custom_structured_configuration_store();
+        for prefixes in [json!([]), json!(null), json!("custom_"), json!([77])] {
+            let input = json!({"custom_structured_configuration_prefix": prefixes});
             assert!(
                 store
-                    .get_schema_from_path("test", &["custom_".into()], &json!({}), None)
+                    .get_schema_from_path("avd_design", &["custom_other".into()], &input, None)
                     .unwrap()
                     .is_none()
             );
         }
-    }
-
-    #[test]
-    fn prefix_defaults_follow_references_and_static_keys_take_precedence() {
-        let store = Store::from_json(&json!({"test": {
-            "type": "dict", "$defs": {"prefixes": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]}},
-            "keys": {"prefixes": {"type": "list", "$ref": "test#/$defs/prefixes"}, "custom_name": {"type": "str"}, "number": {"type": "int"}},
-            "prefix_keys": [{"prefixes_key": "prefixes", "include_suffix_in_data": false, "schema_ref": "test#/keys/number"}]
-        }}).to_string()).unwrap();
-        assert!(matches!(
-            store
-                .get_schema_from_path("test", &["custom_name".into()], &json!({}), None)
-                .unwrap(),
-            Some(SchemaView::Str(_))
-        ));
-        assert!(matches!(
-            store
-                .get_schema_from_path("test", &["custom_other".into()], &json!({}), None)
-                .unwrap(),
-            Some(SchemaView::Int(_))
-        ));
+        for (root, key) in [
+            ("other", "custom_other"),
+            ("eos_config", "custom_other"),
+            ("avd_design", "custom_unknown"),
+            ("avd_design", "custom_"),
+        ] {
+            assert!(
+                store
+                    .get_schema_from_path(root, &[key.into()], &json!({}), None)
+                    .unwrap()
+                    .is_none()
+            );
+        }
     }
 }

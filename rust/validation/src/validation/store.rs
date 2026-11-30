@@ -95,7 +95,12 @@ where
         let schema = self.get(schema_name).ok_or_else(|| {
             avdschema::SchemaStoreError::InvalidSchemaName(schema_name.to_owned())
         })?;
-        let coerced = Validator::new(self, &mut ctx).validate(schema, value);
+        let coerced = Validator::new(
+            self,
+            &mut ctx,
+            self.custom_structured_configuration_schema(schema_name)?,
+        )
+        .validate(schema, value);
         debug!("Validating value done");
         Ok(ValidationOutput {
             result: ctx.result,
@@ -629,9 +634,10 @@ mod tests {
         let store = Store::from_json(
             r#"{
             "base": {"type": "dict", "keys": {"key3": {"type": "str"}}},
-            "avd_design": {"type": "dict", "$ref": "base#", "prefix_keys": [
-                {"prefixes": ["custom_"], "include_suffix_in_data": true, "schema_ref": "base#"}
-            ]}
+            "avd_design": {"type": "dict", "$ref": "base#", "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]}
+            }},
+            "eos_config": {"type": "dict", "$ref": "base#"}
         }"#,
         )
         .unwrap();
@@ -707,11 +713,12 @@ mod tests {
     #[test]
     fn uniqueness_feedback_preserves_both_sources() {
         let store = Store::from_json(
-            r#"{"test": {"type": "dict", "keys": {
+            r#"{"avd_design": {"type": "dict", "keys": {
+            "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]},
             "items": {"type": "list", "primary_key": "name", "items": {
                 "type": "dict", "keys": {"name": {"type": "str"}}
             }}
-        }, "prefix_keys": [{"prefixes": ["custom_"], "include_suffix_in_data": false, "schema_ref": "test#/keys/items"}]}}"#,
+        }}, "eos_config": {"type": "dict", "keys": {"items": {"type": "list", "$ref": "avd_design#/keys/items"}}}}"#,
         )
         .unwrap();
         for key in ["items", "custom_items"] {
@@ -731,7 +738,7 @@ mod tests {
                 panic!("expected mapping");
             };
             second[0].value.source = Some("fixture-b".into());
-            let output = store.validate_value(document, "test", None).unwrap();
+            let output = store.validate_value(document, "avd_design", None).unwrap();
             assert_eq!(output.result.errors.len(), 2);
             for (index, (feedback, (source, other))) in output
                 .result

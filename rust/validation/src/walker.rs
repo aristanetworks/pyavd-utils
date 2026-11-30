@@ -49,13 +49,19 @@ const EOS_CLI_CONFIG_GEN_ROLE_KEYS: [&str; 8] = [
 pub(crate) struct Validator<'context, 'store> {
     context: &'context mut Context,
     schema_store: &'store Store,
+    custom_schema: Option<DictView<'store>>,
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
-    pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
+    pub(crate) fn new(
+        schema_store: &'store Store,
+        context: &'context mut Context,
+        custom_schema: Option<DictView<'store>>,
+    ) -> Self {
         Self {
             context,
             schema_store,
+            custom_schema,
         }
     }
 
@@ -266,6 +272,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             schema_input,
             self.context.configuration.dynamic_key_overrides.as_deref(),
             schema_input.keys(),
+            self.custom_schema.filter(|_| state.path.is_empty()),
         );
 
         for pair in input.iter() {

@@ -151,7 +151,6 @@ pub use self::views::DictView;
 pub use self::views::DocumentationOptionsView;
 pub use self::views::IntView;
 pub use self::views::ListView;
-pub use self::views::PrefixKeyView;
 pub use self::views::SchemaListValueView;
 pub use self::views::SchemaObjectValueView;
 pub use self::views::SchemaValueView;

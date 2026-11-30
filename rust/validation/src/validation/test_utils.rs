@@ -113,8 +113,8 @@ fn validate_compiled_test_schema_with_state<V: ValidatableValue>(
     state: &mut ValidationState,
 ) -> Option<V::Coerced> {
     let mut archived_context = Context::new(Some(&context.configuration));
-    let coerced =
-        Validator::new(archive, &mut archived_context).validate_with_state(schema, value, state);
+    let coerced = Validator::new(archive, &mut archived_context, None)
+        .validate_with_state(schema, value, state);
     context.result.errors.extend(archived_context.result.errors);
     context
         .result

@@ -46,50 +46,27 @@ We welcome contributions to the `pyavd-utils` project. As this is a performance-
 
 Please refer to the main [AVD GitHub repository](https://github.com/aristanetworks/avd) for general contribution guidelines.
 
-### Prefix-based schema keys
+### Custom structured configuration
 
-Named schema roots can declare `prefix_keys` so validation and schema navigation recognize
-keys such as `custom_structured_configuration_router_bgp`:
+Validation and schema navigation recognize custom structured configuration on the `avd_design`
+root. Prefixes come from `custom_structured_configuration_prefix`, falling back to that field's
+schema default only when the input field is absent. An explicit empty list disables matching.
+Numeric prefix values are accepted using the same scalar-to-string coercion as string validation.
 
-```yaml
-type: dict
-keys:
-  custom_structured_configuration_prefix:
-    type: list
-    items:
-      type: str
-    default: ["custom_structured_configuration_"]
-prefix_keys:
-  - prefixes_key: custom_structured_configuration_prefix
-    include_suffix_in_data: true
-    relaxed_validation: true
-    schema_ref: "eos_config#"
-```
+For example, `custom_structured_configuration_router_bgp` uses the schema for
+`eos_config#/keys/router_bgp` with the default prefix. A numeric prefix `123` similarly lets
+`123router_bgp` use that schema. The store must include `eos_config` when the input schema
+declares the prefix field. No additional schema declarations or archive format changes are needed.
 
-With `include_suffix_in_data: true`, the suffix selects a static key in the referenced
-dictionary, so the example validates the value against `eos_config#/keys/router_bgp`.
-With `false`, the complete value is validated against `schema_ref` directly.
-An empty suffix is treated as an undeclared target key when suffix selection is enabled.
+Custom keys normalize into the same lookup as dynamic keys before validation. Static keys take
+precedence over exact dynamic names, which take precedence over custom prefix matches. Overlapping
+prefixes are considered in input order until a declared EOS Config key is found. An undeclared
+suffix follows the EOS Config dictionary's `allow_other_keys` setting.
 
-Use `prefixes: ["custom_"]` for static prefixes. Static prefixes take precedence over
-`prefixes_key`; otherwise an explicitly supplied input value overrides the sibling field's
-schema default, including an empty list. At least one prefix source is required.
-Dynamic and prefix declarations are normalized into a shared key lookup before validation.
-Input names and prefixes use the same scalar-to-string coercion as string validation.
-Static keys take precedence over dynamic keys, which take precedence over prefix keys.
-All matching prefixes are considered until a declared target key is found, in declaration
-order. An undeclared suffix follows the target dictionary's `allow_other_keys` setting.
-
-`relaxed_validation` defaults to false. Enable it for configuration patches merged into
-existing data: it suppresses required-field and deprecated/replacement conflict checks for the
-matched value and its descendants, while type checks, list primary-key validation, and
-deprecation warnings still apply. Full validation of the final merged configuration enforces
-the deferred checks. Coerced output retains the original prefixed key, and diagnostics point
-to that key in the input. With suffix selection, replacement-key diagnostics and strict
-conflict checks use the same prefix as the deprecated key.
-
-AVD must add the declaration to its schema sources and regenerate its metaschema and compiled
-archives to enable this behavior. Compiled archives from before this feature must be rebuilt.
+Custom structured configuration always uses relaxed validation: required-field and
+deprecated/replacement conflict checks are deferred until full validation of the final merged
+configuration. Types, constraints, list primary-key validation, and deprecation warnings still
+apply. Coerced output and diagnostics retain the original prefixed input key.
 
 ### Merge queue
 

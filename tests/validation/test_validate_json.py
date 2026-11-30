@@ -15,10 +15,11 @@ from pyavd_utils.validation import validate_json, validate_json_with_adhoc_schem
     [
         ("eos_config", "ethernet_interfaces", None),
         ("avd_design", "custom_structured_configuration_ethernet_interfaces", None),
+        ("avd_design", "123ethernet_interfaces", [123]),
         ("avd_design", "custom_structured_configuration_ethernet_interfaces", ["custom_", "custom_structured_configuration_"]),
     ],
 )
-def test_validate_json(schema_name: Literal["eos_config", "avd_design"], key: str, prefixes: list[str] | None) -> None:
+def test_validate_json(schema_name: Literal["eos_config", "avd_design"], key: str, prefixes: list[str | int] | None) -> None:
     expected_violations: list[tuple[list[str], str]] = [
         ([key, "2"], "Missing the required key 'name'."),
         ([key, "0", "name"], f"The value is not unique among similar items. Conflicting item: {key}[1].name"),

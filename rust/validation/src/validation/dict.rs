@@ -135,8 +135,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                 schema_new_key.split(" or ").for_each(|new_key| {
                     let mut path_parts = new_key.split('.');
                     if let Some(root_key) = path_parts.next()
-                        && let Some(root_value) =
-                            parent_dict_input.get(&format!("{key_prefix}{root_key}"))
+                        && let Some(root_value) = parent_dict_input.get(root_key)
                     {
                         // Check if the rest of the path exists
                         let rest_of_path: Vec<_> = path_parts.collect();
@@ -151,10 +150,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                                 key_span.clone(),
                                 key_source,
                                 Violation::DeprecatedConflict {
-                                    other_path: std::iter::once(format!("{key_prefix}{root_key}"))
-                                        .chain(rest_of_path.iter().map(|part| (*part).to_owned()))
-                                        .collect::<Vec<_>>()
-                                        .into(),
+                                    other_path: new_key.into(),
                                     url: deprecation.url().map(ToOwned::to_owned).into(),
                                 },
                             );
@@ -1855,171 +1851,88 @@ mod tests {
             }]
         );
     }
-    fn prefix_validation_store() -> avdschema::Store {
-        avdschema::Store::from_json(
-            r#"{
-                "test": {
-                    "type": "dict",
-                    "keys": {
-                        "prefixes": {
-                            "type": "list",
-                            "items": {"type": "str"},
-                            "default": ["default_"]
-                        },
-                        "number": {"type": "int", "max": 100},
-                        "closed_suffixes": {
-                            "type": "dict",
-                            "keys": {"name": {"type": "str", "required": true}}
-                        },
-                        "open_suffixes": {"type": "dict", "allow_other_keys": true}
-                    },
-                    "prefix_keys": [
-                        {"prefixes": ["patch_"], "include_suffix_in_data": false, "relaxed_validation": true, "schema_ref": "test#/keys/closed_suffixes"},
-                        {"prefixes": ["strict_"], "include_suffix_in_data": false, "schema_ref": "test#/keys/closed_suffixes"},
-                        {
-                            "prefixes_key": "prefixes",
-                            "include_suffix_in_data": false,
-                            "schema_ref": "test#/keys/number"
-                        },
-                        {
-                            "prefixes": ["closed_"],
-                            "include_suffix_in_data": true,
-                            "schema_ref": "test#/keys/closed_suffixes"
-                        },
-                        {
-                            "prefixes": ["open_"],
-                            "include_suffix_in_data": true,
-                            "schema_ref": "test#/keys/open_suffixes"
-                        }
-                    ],
-                    "allow_other_keys": false
-                }
-            }"#,
-        )
-        .unwrap()
+
+    fn custom_structured_configuration_store() -> avdschema::Store {
+        avdschema::Store::from_json(r#"{
+            "avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]},
+                "normal": {"type": "dict", "$ref": "eos_config#"},
+                "patch": {"type": "dict", "$ref": "eos_config#", "relaxed_validation": true},
+                "nested": {"type": "dict", "keys": {"custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}}},
+                "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
+            }, "dynamic_keys": {"network_services_keys.name": {"type": "int"}}},
+            "eos_config": {"type": "dict", "keys": {
+                "number": {"type": "int", "max": 100},
+                "settings": {"type": "dict", "keys": {"name": {"type": "str", "required": true}}},
+                "old": {"type": "str", "deprecation": {"warning": true, "new_key": "new"}},
+                "new": {"type": "str"}
+            }}
+        }"#).unwrap()
     }
 
     #[test]
-    fn validate_prefix_keys_from_input_and_defaults() {
-        let store = prefix_validation_store();
-        let input = serde_json::json!({
-            "prefixes": ["custom_"],
-            "custom_high": 101,
-            "custom_wrong": "not an integer",
-            "custom_coerced": "42"
-        });
+    fn custom_structured_configuration_uses_input_and_default_prefixes() {
+        let store = custom_structured_configuration_store();
         let configuration = Configuration {
             return_coerced_data: true,
             return_coercion_infos: true,
             ..Default::default()
         };
-        let result = store
-            .validate_value(&input, "test", Some(&configuration))
+        for input in [
+            serde_json::json!({"custom_number": "42"}),
+            serde_json::json!({"custom_structured_configuration_prefix": [123], "123number": "42"}),
+        ] {
+            let mut expected = input.clone();
+            let key = if input.get("custom_number").is_some() {
+                "custom_number"
+            } else {
+                "123number"
+            };
+            expected[key] = 42.into();
+            if expected
+                .get("custom_structured_configuration_prefix")
+                .is_some()
+            {
+                expected["custom_structured_configuration_prefix"] = serde_json::json!(["123"]);
+            }
+            let output = store
+                .validate_value(&input, "avd_design", Some(&configuration))
+                .unwrap();
+            assert_eq!(output.result.errors.as_slice(), []);
+            assert_eq!(output.coerced, Some(expected));
+        }
+        let output = store
+            .validate_value(
+                &serde_json::json!({"custom_number": 101, "custom_unknown": 1, "custom_": 1}),
+                "avd_design",
+                None,
+            )
             .unwrap();
-        let mut expected = input;
-        expected["custom_coerced"] = 42.into();
-        assert_eq!(result.coerced, Some(expected));
-        assert_eq!(result.result.infos.len(), 1);
-
+        assert_eq!(output.result.errors.len(), 3);
         assert_eq!(
-            result.result.errors,
-            vec![
-                Feedback {
-                    path: vec!["custom_high".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::ValueAboveMaximum {
-                        maximum: 100,
-                        found: 101,
-                    }
-                    .into(),
-                },
-                Feedback {
-                    path: vec!["custom_wrong".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::InvalidType {
-                        expected: Type::Int,
-                        found: Type::Str,
-                    }
-                    .into(),
-                },
-            ]
+            output.result.errors[0].issue,
+            Violation::ValueAboveMaximum {
+                maximum: 100,
+                found: 101
+            }
+            .into()
         );
-
-        let default_input = serde_json::json!({"default_value": 101});
-        let default_result = store.validate_value(&default_input, "test", None).unwrap();
-        assert_eq!(
-            default_result.result.errors,
-            vec![Feedback {
-                path: vec!["default_value".into()].into(),
-                span: None,
-                source: None,
-                issue: Violation::ValueAboveMaximum {
-                    maximum: 100,
-                    found: 101,
-                }
-                .into(),
-            }]
-        );
+        for error in &output.result.errors[1..] {
+            assert_eq!(error.issue, Violation::UnexpectedKey().into());
+        }
     }
 
     #[test]
-    fn validate_prefix_key_suffix_contract() {
-        let store = prefix_validation_store();
-        let invalid_value = serde_json::json!({"closed_name": []});
-        let invalid_value_result = store.validate_value(&invalid_value, "test", None).unwrap();
-        assert_eq!(
-            invalid_value_result.result.errors,
-            vec![Feedback {
-                path: vec!["closed_name".into()].into(),
-                span: None,
-                source: None,
-                issue: Violation::InvalidType {
-                    expected: Type::Str,
-                    found: Type::List,
-                }
-                .into(),
-            }]
-        );
-
-        let invalid_suffix = serde_json::json!({"closed_unknown": "value"});
-        let invalid_suffix_result = store.validate_value(&invalid_suffix, "test", None).unwrap();
-        assert_eq!(
-            invalid_suffix_result.result.errors,
-            vec![Feedback {
-                path: vec!["closed_unknown".into()].into(),
-                span: None,
-                source: None,
-                issue: Violation::UnexpectedKey().into(),
-            }]
-        );
-
-        let allowed_suffix = serde_json::json!({"open_unknown": "value"});
-        let allowed_suffix_result = store.validate_value(&allowed_suffix, "test", None).unwrap();
-        assert_eq!(allowed_suffix_result.result.errors.as_slice(), []);
-    }
-
-    #[test]
-    fn dynamic_and_prefix_keys_validate_coercible_names_in_json_and_yaml() {
-        let store = avdschema::Store::from_json(&serde_json::json!({"test": {
-            "type": "dict",
-            "keys": {
-                "prefixes": {"type": "list", "items": {"type": "str"}},
-                "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
-            },
-            "$defs": {"number": {"type": "int"}},
-            "dynamic_keys": {"network_services_keys.name": {"type": "int"}},
-            "prefix_keys": [{"prefixes_key": "prefixes", "include_suffix_in_data": false, "schema_ref": "test#/$defs/number"}]
-        }}).to_string()).unwrap();
+    fn dynamic_and_custom_keys_validate_coercible_names_in_json_and_yaml() {
+        let store = custom_structured_configuration_store();
         let input = serde_json::json!({
-            "prefixes": [123, true, 1.5],
+            "custom_structured_configuration_prefix": [123, true, 1.5],
             "network_services_keys": [{"name": 123}, {"name": true}, {"name": 1.5}],
             "123": [], "True": [], "1.5": [],
-            "123_value": [], "True_value": [], "1.5_value": [], "1234": []
+            "123number": [], "Truenumber": [], "1.5number": []
         });
         let json_errors = store
-            .validate_value(&input, "test", None)
+            .validate_value(&input, "avd_design", None)
             .unwrap()
             .result
             .errors;
@@ -2027,21 +1940,17 @@ mod tests {
         let (yaml, parse_errors) = parse(&input_text);
         assert_eq!(parse_errors.as_slice(), []);
         let yaml_errors = store
-            .validate_value(&yaml[0], "test", None)
+            .validate_value(&yaml[0], "avd_design", None)
             .unwrap()
             .result
             .errors;
         for errors in [json_errors, yaml_errors] {
-            assert_eq!(errors.len(), 7);
-            for (error, key) in errors.iter().zip([
-                "123",
-                "True",
-                "1.5",
-                "123_value",
-                "True_value",
-                "1.5_value",
-                "1234",
-            ]) {
+            assert_eq!(errors.len(), 6);
+            for (error, key) in
+                errors
+                    .iter()
+                    .zip(["123", "True", "1.5", "123number", "Truenumber", "1.5number"])
+            {
                 assert_eq!(error.path, vec![key.to_owned()].into());
                 assert_eq!(
                     error.issue,
@@ -2056,125 +1965,74 @@ mod tests {
     }
 
     #[test]
-    fn relaxed_validation_defers_deprecation_conflicts_but_keeps_warnings() {
-        let store = avdschema::Store::from_json(r#"{
-            "target": {"type": "dict", "keys": {
-                "old": {"type": "str", "deprecation": {"warning": true, "new_key": "new"}},
-                "new": {"type": "str"}
-            }},
-            "test": {"type": "dict", "keys": {
-                "normal": {"type": "dict", "$ref": "target#"},
-                "patch": {"type": "dict", "$ref": "target#", "relaxed_validation": true}
-            }, "prefix_keys": [
-                {"prefixes": ["patch_"], "include_suffix_in_data": true, "relaxed_validation": true, "schema_ref": "target#"},
-                {"prefixes": ["strict.λ_"], "include_suffix_in_data": true, "schema_ref": "target#"}
-            ]}
-        }"#).unwrap();
+    fn custom_structured_configuration_is_relaxed_and_scoped_to_the_input_root() {
+        let store = custom_structured_configuration_store();
         let input = serde_json::json!({
-            "normal": {"old": "x", "new": "y"},
-            "patch": {"old": "x", "new": "y"},
-            "patch_old": "x", "patch_new": "y",
-            "strict.λ_old": "x", "strict.λ_new": "y"
+            "custom_settings": {},
+            "custom_number": [],
+            "normal": {"settings": {}, "old": "x", "new": "y"},
+            "patch": {"settings": {}, "old": "x", "new": "y"},
+            "custom_old": "x", "custom_new": "y",
+            "nested": {"custom_structured_configuration_prefix": ["custom_"], "custom_number": 1}
         });
-        let result = store.validate_value(&input, "test", None).unwrap().result;
+        let result = store
+            .validate_value(&input, "avd_design", None)
+            .unwrap()
+            .result;
         assert_eq!(
-            result.errors,
+            result
+                .errors
+                .iter()
+                .map(|error| error.path.clone())
+                .collect::<Vec<_>>(),
             vec![
-                Feedback {
-                    path: vec!["normal".into(), "old".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::DeprecatedConflict {
-                        other_path: "new".into(),
-                        url: None.into()
-                    }
-                    .into()
-                },
-                Feedback {
-                    path: vec!["strict.λ_old".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::DeprecatedConflict {
-                        other_path: vec!["strict.λ_new".into()].into(),
-                        url: None.into()
-                    }
-                    .into()
-                },
+                vec!["custom_number".into()].into(),
+                vec!["normal".into(), "settings".into()].into(),
+                vec!["normal".into(), "old".into()].into(),
+                vec!["nested".into(), "custom_number".into()].into(),
             ]
         );
-        assert_eq!(result.warnings.len(), 4);
-        for (warning, path, replacement) in [
-            (
-                &result.warnings[0],
-                vec!["normal".to_owned(), "old".to_owned()],
-                "new",
-            ),
-            (
-                &result.warnings[1],
-                vec!["patch".to_owned(), "old".to_owned()],
-                "new",
-            ),
-            (
-                &result.warnings[2],
-                vec!["patch_old".to_owned()],
-                "patch_new",
-            ),
-            (
-                &result.warnings[3],
-                vec!["strict.λ_old".to_owned()],
-                "strict.λ_new",
-            ),
-        ] {
-            assert_eq!(warning.path, path.into());
-            let WarningIssue::Deprecated(deprecated) = &warning.issue else {
-                panic!("expected deprecation warning")
-            };
-            assert_eq!(deprecated.replacement, Some(replacement.to_owned()).into());
-        }
-        // Full validation of the assembled target still enforces the deferred check.
-        let final_result = store
-            .validate_value(&input["patch"], "target", None)
-            .unwrap();
-        assert_eq!(final_result.result.errors.len(), 1);
+        assert_eq!(
+            result.errors[0].issue,
+            Violation::InvalidType {
+                expected: Type::Int,
+                found: Type::List
+            }
+            .into()
+        );
+        assert_eq!(
+            result.errors[1].issue,
+            Violation::MissingRequiredKey { key: "name".into() }.into()
+        );
         assert!(matches!(
-            final_result.result.errors[0].issue,
+            result.errors[2].issue,
             crate::feedback::ErrorIssue::Violation(Violation::DeprecatedConflict { .. })
         ));
+        assert_eq!(result.errors[3].issue, Violation::UnexpectedKey().into());
+        assert_eq!(result.warnings.len(), 3);
+        let WarningIssue::Deprecated(deprecated) = &result.warnings[2].issue else {
+            panic!("expected deprecation warning")
+        };
+        assert_eq!(deprecated.replacement, Some("custom_new".to_owned()).into());
+        // Full validation of the final configuration still enforces the deferred checks.
+        let final_result = store
+            .validate_value(&input["patch"], "eos_config", None)
+            .unwrap()
+            .result;
+        assert_eq!(final_result.errors.len(), 2);
     }
 
     #[test]
-    fn prefix_relaxed_validation_is_scoped_and_preserves_type_checks() {
-        let store = prefix_validation_store();
-        let input = serde_json::json!({
-            "patch_missing": {}, "patch_value": {"name": []}, "closed_suffixes": {}, "strict_value": {}
-        });
-        let result = store.validate_value(&input, "test", None).unwrap();
-        assert_eq!(
-            result.result.errors,
-            vec![
-                Feedback {
-                    path: vec!["patch_value".into(), "name".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::InvalidType {
-                        expected: Type::Str,
-                        found: Type::List
-                    }
-                    .into()
-                },
-                Feedback {
-                    path: vec!["closed_suffixes".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::MissingRequiredKey { key: "name".into() }.into()
-                },
-                Feedback {
-                    path: vec!["strict_value".into()].into(),
-                    span: None,
-                    source: None,
-                    issue: Violation::MissingRequiredKey { key: "name".into() }.into()
-                },
-            ]
+    fn custom_structured_configuration_requires_its_target_schema() {
+        let store = avdschema::Store::from_json(
+            r#"{"avd_design": {"type": "dict", "keys": {
+            "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}
+        }}}"#,
+        )
+        .unwrap();
+        assert!(
+            matches!(store.validate_value(&serde_json::json!({}), "avd_design", None),
+            Err(crate::validation::store::StoreValidateError::SchemaStore(avdschema::SchemaStoreError::InvalidSchemaName(name))) if name == "eos_config")
         );
     }
 }
