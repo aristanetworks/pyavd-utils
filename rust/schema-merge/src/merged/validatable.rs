@@ -78,20 +78,14 @@ impl<'input, V: MergeBackend> ValidatableValue for MergedValue<'input, V> {
         self.original().source_span()
     }
 
-    fn contributing_locations(&self) -> &[SourceLocation] {
+    fn contributing_locations(&self) -> Option<&Arc<Vec<SourceLocation>>> {
         match &self.inner {
-            Repr::Mapping(data) => data
-                .contributing_locations
-                .as_deref()
-                .map_or(&[], Vec::as_slice),
-            Repr::Sequence(data) => data
-                .contributing_locations
-                .as_deref()
-                .map_or(&[], Vec::as_slice),
+            Repr::Mapping(data) => data.contributing_locations.as_ref(),
+            Repr::Sequence(data) => data.contributing_locations.as_ref(),
             Repr::Borrowed(value) if value.is_mapping() || value.is_sequence() => {
                 value.contributing_locations()
             }
-            _ => &[],
+            _ => None,
         }
     }
 
@@ -175,7 +169,7 @@ impl<'input, V: MergeBackend> ValidatableValue for MergedValue<'input, V> {
         Self {
             inner: Repr::Sequence(Arc::new(SequenceData {
                 original: self.sequence_origin(),
-                contributing_locations: self.shared_contributing_locations(),
+                contributing_locations: self.contributing_locations().cloned(),
                 items,
             })),
         }
@@ -184,7 +178,7 @@ impl<'input, V: MergeBackend> ValidatableValue for MergedValue<'input, V> {
         Self {
             inner: Repr::Mapping(Arc::new(MappingData {
                 original: self.mapping_origin(),
-                contributing_locations: self.shared_contributing_locations(),
+                contributing_locations: self.contributing_locations().cloned(),
                 entries: items,
             })),
         }

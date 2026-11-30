@@ -42,7 +42,10 @@ impl Context {
             path: state.path.clone(),
             span: value.source_span(),
             source: value.source().map(ToString::to_string),
-            contributing_locations: value.contributing_locations().to_vec(),
+            contributing_locations: value
+                .contributing_locations()
+                .map(|locations| locations.as_ref().clone())
+                .unwrap_or_default(),
             issue: error.into(),
         });
     }
@@ -86,7 +89,10 @@ impl Context {
         info: impl Into<InfoIssue>,
     ) {
         self.result.infos.push(Feedback {
-            contributing_locations: value.contributing_locations().to_vec(),
+            contributing_locations: value
+                .contributing_locations()
+                .map(|locations| locations.as_ref().clone())
+                .unwrap_or_default(),
             path: state.path.clone(),
             span: value.source_span(),
             source: value.source().map(ToString::to_string),
@@ -139,7 +145,11 @@ impl Context {
     ) {
         for (location, other) in [(location_a, location_b), (location_b, location_a)] {
             self.result.errors.push(Feedback {
-                contributing_locations: location.contributing_locations.clone(),
+                contributing_locations: location
+                    .contributing_locations
+                    .as_deref()
+                    .cloned()
+                    .unwrap_or_default(),
                 path: state.path.clone_with_slice(&location.trail),
                 span: location.span.clone(),
                 source: location.source.as_deref().map(str::to_owned),
@@ -160,7 +170,7 @@ pub(crate) struct ValueLocation {
     trail: Vec<String>,
     span: Option<SourceSpan>,
     source: Option<Arc<str>>,
-    contributing_locations: Vec<SourceLocation>,
+    contributing_locations: Option<Arc<Vec<SourceLocation>>>,
 }
 
 impl ValueLocation {
@@ -169,7 +179,7 @@ impl ValueLocation {
             trail,
             span: value.source_span(),
             source: value.source().cloned(),
-            contributing_locations: value.contributing_locations().to_vec(),
+            contributing_locations: value.contributing_locations().cloned(),
         }
     }
 }

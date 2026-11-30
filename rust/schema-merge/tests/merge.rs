@@ -1553,10 +1553,24 @@ mod tests {
         use validation::feedback::SourceLocation;
         let store = Store::from_json(&json!({"test": {"type": "dict", "keys": {
             "items": {"type": "list", "max_length": 3, "items": {"type": "int"}},
-            "settings": {"type": "dict", "keys": {"required": {"type": "str", "required": true}}}
+            "settings": {"type": "dict", "keys": {"required": {"type": "str", "required": true}}},
+            "records": {"type": "list", "primary_key": "name", "unique_keys": ["settings"],
+                "items": {"type": "dict", "keys": {
+                    "name": {"type": "str"},
+                    "settings": {"type": "dict", "keys": {
+                        "old": {"type": "int"}, "new": {"type": "int"}
+                    }}
+                }}
+            }
         }}}).to_string()).unwrap();
-        let base = yaml("items: [1, 2]\nsettings: {old: 1}\n", "base");
-        let next = yaml("items: ['3', 4]\nsettings: {new: 2}\n", "next");
+        let base = yaml(
+            "items: [1, 2]\nsettings: {old: 1}\nrecords:\n  - {name: a, settings: {old: 1}}\n  - {name: b, settings: {old: 1}}\n",
+            "base",
+        );
+        let next = yaml(
+            "items: ['3', 4]\nsettings: {new: 2}\nrecords:\n  - {name: a, settings: {new: 2}}\n  - {name: b, settings: {new: 2}}\n",
+            "next",
+        );
         let schema = StoreSchema::new(&store, "test").unwrap();
         let merged = merge_borrowed(&base, [&next], &schema, MergeOptions::default()).unwrap();
         let location = |node: &Node<'_>| SourceLocation {
@@ -1568,7 +1582,7 @@ mod tests {
             assert_eq!(value.source_span(), base.get(key).unwrap().source_span());
             assert_eq!(value.source().unwrap().as_ref(), "base");
             assert_eq!(
-                value.contributing_locations(),
+                value.contributing_locations().unwrap().as_slice(),
                 &[location(next.get(key).unwrap())]
             );
         }
@@ -1596,20 +1610,37 @@ mod tests {
                 [location(next.get(path).unwrap())]
             );
         }
+        // Uniqueness checking retains locations after temporary child views have
+        // gone away, including contributions on the collection being compared.
+        for index in 0..2 {
+            let error = result
+                .result
+                .errors
+                .iter()
+                .find(|error| error.path.to_string() == format!("records[{index}].settings"))
+                .unwrap();
+            let records = next.get("records").unwrap().as_sequence().unwrap();
+            let record = records[index].as_node();
+            assert_eq!(error.source.as_deref(), Some("base"));
+            assert_eq!(
+                error.contributing_locations,
+                [location(record.get("settings").unwrap())]
+            );
+        }
         let coerced = result.coerced.unwrap();
         for key in ["items", "settings"] {
             let before = merged.get(key).unwrap();
             let after = coerced.get(key).unwrap();
-            assert!(std::ptr::eq(
-                before.contributing_locations(),
-                after.contributing_locations()
+            assert!(Arc::ptr_eq(
+                before.contributing_locations().unwrap(),
+                after.contributing_locations().unwrap()
             ));
         }
         let items = coerced.get("items").unwrap();
         let scalar = items.as_sequence().unwrap().iter().nth(2).unwrap().value();
         assert_eq!(scalar.as_i64(), Some(3));
         assert_eq!(scalar.source().unwrap().as_ref(), "next");
-        assert_eq!(scalar.contributing_locations(), []);
+        assert!(scalar.contributing_locations().is_none());
         let json = serde_json::to_value(&result.result.errors).unwrap();
         assert_eq!(json[0]["contributing_locations"][0]["source"], "next");
     }
@@ -1637,7 +1668,7 @@ mod tests {
         .unwrap();
         for root in [&retained, &again] {
             let items = root.get("items").unwrap();
-            let locations = items.contributing_locations();
+            let locations = items.contributing_locations().unwrap();
             assert_eq!(locations.len(), 2);
             assert_eq!(locations[0].source.as_deref(), Some("same-source"));
             assert_eq!(locations[1].source.as_deref(), Some("same-source"));
@@ -1676,7 +1707,7 @@ mod tests {
             let replaced =
                 merge(again.clone(), [MergedValue::new(&last)], &NoSchema, options).unwrap();
             let items = replaced.get("items").unwrap();
-            assert_eq!(items.contributing_locations(), []);
+            assert!(items.contributing_locations().is_none());
             assert_eq!(
                 items.source_span(),
                 last.get("items").unwrap().source_span()
@@ -1690,7 +1721,13 @@ mod tests {
             MergeOptions::default(),
         )
         .unwrap();
-        assert_eq!(replaced.get("items").unwrap().contributing_locations(), []);
+        assert!(
+            replaced
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .is_none()
+        );
     }
 
     #[test]
@@ -1751,18 +1788,24 @@ mod tests {
             ..MergeOptions::default()
         };
         let ignored = merge_borrowed(&base, [&unmatched], &schema, options).unwrap();
-        assert_eq!(ignored.get("items").unwrap().contributing_locations(), []);
+        assert!(
+            ignored
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .is_none()
+        );
         let merged = merge_borrowed(&base, [&matched], &schema, options).unwrap();
         let items = merged.get("items").unwrap();
-        assert_eq!(items.contributing_locations().len(), 1);
+        assert_eq!(items.contributing_locations().unwrap().len(), 1);
         assert_eq!(
-            items.contributing_locations()[0].source.as_deref(),
+            items.contributing_locations().unwrap()[0].source.as_deref(),
             Some("matched")
         );
         let item = items.as_sequence().unwrap().iter().next().unwrap().value();
-        assert_eq!(item.contributing_locations().len(), 1);
+        assert_eq!(item.contributing_locations().unwrap().len(), 1);
         assert_eq!(
-            item.contributing_locations()[0].source.as_deref(),
+            item.contributing_locations().unwrap()[0].source.as_deref(),
             Some("matched")
         );
 
@@ -1777,6 +1820,12 @@ mod tests {
             },
         )
         .unwrap();
-        assert_eq!(duplicate.get("items").unwrap().contributing_locations(), []);
+        assert!(
+            duplicate
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .is_none()
+        );
     }
 }
