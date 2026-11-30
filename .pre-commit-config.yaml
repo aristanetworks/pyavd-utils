@@ -66,16 +66,20 @@ repos:
           - --
           - --config
           - unstable_features=true,group_imports=StdExternalCrate,imports_granularity=Item
-        files: ^rust/
+        # Override the hook's Rust-only type filter so configuration changes also select it.
+        types_or: [file]
+        files: ^rust/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^rustfmt\.toml$|^\.cargo/
       - id: cargo-check
         args: ["--locked"]
-        files: ^rust/
+        types_or: [file]
+        files: ^rust/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^\.cargo/
       - id: cargo-clippy
         args:
           - --locked
           - --all-targets
           - --all-features
-        files: ^rust/
+        types_or: [file]
+        files: ^rust/|^Cargo\.(toml|lock)$|^rust-toolchain\.toml$|^clippy\.toml$|^\.cargo/
       # Check security and source policy for all Rust dependencies, including dev dependencies.
       - id: cargo-deny
         name: Check Rust dependency advisories, bans, and sources
@@ -86,7 +90,7 @@ repos:
           - advisories
           - bans
           - sources
-        files: ^rust/
+        files: ^rust/|^Cargo\.(toml|lock)$|^deny\.toml$|^rust-toolchain\.toml$|^\.cargo/
       # Check licenses for dependencies included in the release product.
       - id: cargo-deny
         name: Check release Rust dependency licenses
@@ -96,7 +100,7 @@ repos:
           - --exclude-dev
           - check
           - licenses
-        files: ^rust/
+        files: ^rust/|^Cargo\.(toml|lock)$|^deny\.toml$|^rust-toolchain\.toml$|^\.cargo/
       - id: cargo-about
         name: Generate pyavd-utils third-party Rust licenses
         args:
