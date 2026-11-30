@@ -17,7 +17,8 @@
 //! archive bytes for consumers such as language servers. Compiled archives are generated runtime
 //! artifacts, not a stable interchange format between arbitrary library versions. They remain
 //! uncompressed so memory-mapped pages can be shared by the operating system. The schema data is
-//! immutable; only derived regular expressions are cached per process.
+//! immutable; fixed root associations are resolved when the store loads, and regular expressions
+//! are cached per process.
 //!
 //! Schema defaults remain borrowed metadata and are never inserted into validated input data.
 //! Concrete dynamic and prefix keys depend on input data, so [`resolve_keys`] normalizes them

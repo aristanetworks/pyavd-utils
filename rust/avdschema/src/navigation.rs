@@ -22,8 +22,7 @@ use crate::DynamicKeyOverrides;
 use crate::SchemaValueView;
 use crate::SchemaView;
 use crate::Store;
-
-const CUSTOM_STRUCTURED_CONFIGURATION_PREFIX: &str = "custom_structured_configuration_prefix";
+use crate::store::CUSTOM_STRUCTURED_CONFIGURATION_PREFIX;
 
 /// Minimal metadata for a resolved schema node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,28 +34,6 @@ pub struct SchemaInfo<'a> {
 }
 
 impl Store {
-    /// Return the EOS Config target for custom structured configuration on `avd_design`.
-    ///
-    /// The existing prefix field enables this association. Stores declaring that field must
-    /// include `eos_config`; other schema roots do not enable custom-prefix handling.
-    pub fn custom_structured_configuration_schema(
-        &self,
-        schema_name: &str,
-    ) -> Result<Option<DictView<'_>>, crate::SchemaStoreError> {
-        if schema_name != "avd_design"
-            || !matches!(self.get(schema_name), Some(SchemaView::Dict(schema))
-                if schema.key(CUSTOM_STRUCTURED_CONFIGURATION_PREFIX).is_some())
-        {
-            return Ok(None);
-        }
-        match self.get("eos_config") {
-            Some(SchemaView::Dict(schema)) => Ok(Some(schema)),
-            _ => Err(crate::SchemaStoreError::InvalidSchemaName(
-                "eos_config".to_owned(),
-            )),
-        }
-    }
-
     /// Return minimal schema metadata at a data path.
     ///
     /// Path resolution is performed without caller-provided data or dynamic-key overrides.
@@ -302,16 +279,20 @@ where
         })
         .collect::<OrderMap<_, _>>();
     if let Some(target) = custom_schema {
-        let prefixes = custom_structured_configuration_prefixes(schema, input);
+        let mut prefixes = None;
         for key in keys {
             let key = key.as_ref();
             if key != CUSTOM_STRUCTURED_CONFIGURATION_PREFIX
                 && schema.key(key).is_none()
                 && !resolved.contains_key(key)
-                && let Some(resolution) =
-                    resolve_custom_structured_configuration_key(target, &prefixes, key)
             {
-                resolved.insert(key.to_owned(), resolution);
+                let prefixes = prefixes
+                    .get_or_insert_with(|| custom_structured_configuration_prefixes(schema, input));
+                if let Some(resolution) =
+                    resolve_custom_structured_configuration_key(target, prefixes, key)
+                {
+                    resolved.insert(key.to_owned(), resolution);
+                }
             }
         }
     }
