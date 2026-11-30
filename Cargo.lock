@@ -1514,7 +1514,7 @@ name = "schema-merge"
 version = "0.0.14"
 dependencies = [
  "avdschema",
- "criterion",
+ "codspeed-criterion-compat",
  "derive_more",
  "schema-data",
  "serde_json",
