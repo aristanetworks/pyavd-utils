@@ -256,14 +256,6 @@ impl<'input, V: MergeBackend> MergedValue<'input, V> {
         }
     }
 
-    fn shared_contributing_locations(&self) -> Option<Arc<Vec<SourceLocation>>> {
-        match &self.inner {
-            Repr::Mapping(data) => data.contributing_locations.clone(),
-            Repr::Sequence(data) => data.contributing_locations.clone(),
-            _ => None,
-        }
-    }
-
     fn original(&self) -> &V {
         match &self.inner {
             Repr::Borrowed(value) => value,
@@ -430,10 +422,17 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
             source: other.source().cloned(),
             span: other.source_span(),
         };
-        for location in std::iter::once(&incoming).chain(other.contributing_locations()) {
+        for location in std::iter::once(&incoming).chain(
+            other
+                .contributing_locations()
+                .into_iter()
+                .flat_map(|locations| locations.iter()),
+        ) {
             if (location.source.is_none() && location.span.is_none())
                 || *location == primary
-                || self.contributing_locations().contains(location)
+                || self
+                    .contributing_locations()
+                    .is_some_and(|locations| locations.contains(location))
             {
                 continue;
             }

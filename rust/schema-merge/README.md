@@ -153,10 +153,11 @@ that collection do not erase its merge history. An ignored list input adds no
 location. Full replacements adopt only the incoming value's provenance, including
 any collection contributions it already carries. Scalars have no contributions.
 
-Contribution storage is shared across result clones and coercion. The default
-`ValidatableValue::contributing_locations` accessor is empty for ordinary JSON/YAML
-values. Collection diagnostics expose the additional locations in the matching
-`Feedback::contributing_locations` field, while scalar diagnostics remain local
+Contribution storage is shared across result clones and coercion. The
+`ValidatableValue::contributing_locations` accessor returns an optional shared handle;
+ordinary JSON/YAML values return `None`. Temporary uniqueness-check records retain
+the handle without copying its locations. Collection diagnostics expose the additional
+locations in the matching `Feedback::contributing_locations` field, while scalar diagnostics remain local
 to the scalar. Empty contribution fields are omitted from serialized feedback.
 For example, a maximum-length failure after appending `[3, 4]` from `next.yml`
 to `[1, 2]` from `base.yml` keeps the base list as its primary location and includes

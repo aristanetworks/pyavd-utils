@@ -164,10 +164,11 @@ pub trait ValidatableValue: Sized {
     }
 
     /// Additional declarations participating in a merged mapping or sequence.
-    /// Scalars and unmerged backends return an empty slice. The primary location
-    /// is exposed separately by `source` and `source_span`.
-    fn contributing_locations(&self) -> &[SourceLocation] {
-        &[]
+    /// Scalars and unmerged backends return `None`. Clone the shared handle to
+    /// retain contributions beyond a temporary value view without copying them.
+    /// The primary location is exposed separately by `source` and `source_span`.
+    fn contributing_locations(&self) -> Option<&Arc<Vec<SourceLocation>>> {
+        None
     }
 
     // === Path navigation ===
