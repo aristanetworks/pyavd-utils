@@ -90,6 +90,14 @@ classes are `EosDesigns`, `EosCliConfigGen`, `EosDesignsFactsProtocol`, and `CvD
 `AVDDesign` and `EOSConfig` select the same schemas as `EosDesigns` and `EosCliConfigGen`.
 The requested class name is used in the output; schema names are selected internally.
 
+### Root dictionary output
+
+Validation preserves unknown input keys by default. Set
+`Configuration(omit_unknown_keys_on_root_dict=True)` to omit unmatched root keys
+from the data returned by `get_validated_data`. Static keys, resolved dynamic keys,
+and custom-prefix keys are retained. Nested dictionaries and validation diagnostics
+are unchanged; omitting a key does not suppress an unexpected-key violation.
+
 ### Merge queue
 
 Once the merge queue is enabled for `main`, maintainers can enqueue a pull request after its required reviews and checks pass.
