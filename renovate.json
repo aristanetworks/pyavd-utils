@@ -46,13 +46,14 @@
       "commitMessagePrefix": "Bump(requirements): "
     },
     {
-      "description": "Maintain development dependencies for Python",
+      "description": "Preserve Python development dependency minimums and widen supported ranges when needed. Exact pins continue to update.",
       "matchManagers": [
         "pep621"
       ],
       "matchDepTypes": [
         "dependency-groups"
       ],
+      "rangeStrategy": "widen",
       "semanticCommitType": "ci",
       "commitMessagePrefix": "CI(requirements): "
     },
