@@ -46,14 +46,9 @@ impl ValidatableValue for Value {
         matches!(self, Value::Bool(_))
     }
 
+    /// Use the scalar coercion shared with dynamic-name discovery and custom prefixes.
     fn as_str(&self) -> Option<Cow<'_, str>> {
-        match self {
-            Value::String(string) => Some(Cow::Borrowed(string.as_str())),
-            Value::Number(number) => Some(Cow::Owned(number.to_string())),
-            // Using Title case to match Python behavior
-            Value::Bool(boolean) => Some(Cow::Borrowed(if *boolean { "True" } else { "False" })),
-            _ => None,
-        }
+        schema_data::SchemaDataValue::as_string(self)
     }
 
     fn as_i64(&self) -> Option<i64> {

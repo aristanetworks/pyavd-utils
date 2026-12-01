@@ -56,20 +56,35 @@ fn benchmark_compile_store(criterion: &mut Criterion) {
     std::fs::remove_file(&archive).expect("benchmark archive must be removed");
 }
 
+/// Measure primary-key navigation for static and custom-prefixed list schemas.
+///
+/// Compile the store and verify the expected key before timing either lookup.
 fn benchmark_get_list_primary_key(criterion: &mut Criterion) {
     let store = compiled_store();
-    let data_path = vec!["ethernet_interfaces".to_owned()];
-
-    assert!(
-        matches!(store.get_schema_info("eos_config", &data_path),
-        Ok(Some(info)) if info.primary_key == Some("name")),
-        "benchmark list must have primary key name"
-    );
-    criterion.bench_function("avdschema/get_list_primary_key", |bencher| {
-        bencher.iter(|| {
-            black_box(store.get_schema_info(black_box("eos_config"), black_box(&data_path)))
+    for (benchmark, schema_name, key) in [
+        (
+            "avdschema/get_list_primary_key",
+            "eos_config",
+            "ethernet_interfaces",
+        ),
+        (
+            "avdschema/get_custom_list_primary_key",
+            "avd_design",
+            "custom_structured_configuration_ethernet_interfaces",
+        ),
+    ] {
+        let data_path = vec![key.to_owned()];
+        assert!(
+            matches!(store.get_schema_info(schema_name, &data_path),
+            Ok(Some(info)) if info.primary_key == Some("name")),
+            "benchmark list must have primary key name"
+        );
+        criterion.bench_function(benchmark, |bencher| {
+            bencher.iter(|| {
+                black_box(store.get_schema_info(black_box(schema_name), black_box(&data_path)))
+            });
         });
-    });
+    }
 }
 
 fn run_benchmarks(criterion: &mut Criterion) {

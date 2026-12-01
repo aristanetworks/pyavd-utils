@@ -13,7 +13,7 @@ pub(crate) fn validate_node<V: ValidatableValue>(
     schema: avdschema::BoolView<'_>,
     value: &V,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> NodeValidation<bool> {
     if let Some(boolean) = value.as_bool() {
         // Boolean schemas have no constraints to validate beyond type checking.

@@ -19,7 +19,9 @@ use mmap_guard::FileData;
 use rkyv::rancor::Error as RkyvError;
 use self_cell::self_cell;
 
+use crate::DictView;
 use crate::Load as _;
+use crate::SchemaStoreError;
 use crate::SchemaView;
 use crate::StoreSource;
 use crate::compiled::ARCHIVE_FORMAT_VERSION;
@@ -28,6 +30,9 @@ use crate::compiled::ARCHIVE_MAGIC;
 use crate::compiled::ArchivedCompiledStore;
 use crate::compiled::ArchivedSchemaId;
 use crate::compiled::CompiledStore;
+
+pub(crate) const CUSTOM_STRUCTURED_CONFIGURATION_PREFIX: &str =
+    "custom_structured_configuration_prefix";
 
 enum ArchiveBytes {
     #[cfg(feature = "mmap")]
@@ -56,14 +61,22 @@ self_cell!(
     }
 );
 
+#[derive(Clone, Copy, Debug)]
+enum CustomStructuredConfiguration {
+    Disabled,
+    MissingTarget,
+    Target(ArchivedSchemaId),
+}
+
 /// Immutable compiled schema store plus process-local derived caches.
 ///
 /// A store either owns aligned archive bytes compiled in this process or retains a native
 /// memory mapping. Views borrow directly from those bytes without deserializing schema nodes into
-/// separate Rust objects. The only mutable derived state is the thread-safe regular-expression
-/// cache.
+/// separate Rust objects. The custom structured configuration target ID is resolved once at load
+/// time. The only mutable derived state is the thread-safe regular-expression cache.
 pub struct Store {
     archive: ArchiveCell,
+    custom_structured_configuration: CustomStructuredConfiguration,
     compiled_patterns: Vec<OnceLock<Result<Regex, String>>>,
 }
 
@@ -127,6 +140,11 @@ impl Store {
         Ok(())
     }
 
+    /// Validate archive bytes, retain their owner, and initialize process-local caches.
+    ///
+    /// Check the format and schema references before exposing views. Cache the fixed
+    /// custom configuration target's availability; a missing target is reported when
+    /// that association is requested, rather than preventing unrelated roots from loading.
     fn from_bytes(bytes: ArchiveBytes) -> Result<Self, StoreError> {
         let archive = ArchiveCell::try_new(bytes, |bytes| {
             validate_header(bytes.as_ref())?;
@@ -138,34 +156,88 @@ impl Store {
                 })
         })?;
         let pattern_count = archive.borrow_dependent().0.strings.len();
-        Ok(Self {
+        let mut store = Self {
             archive,
+            custom_structured_configuration: CustomStructuredConfiguration::Disabled,
             compiled_patterns: std::iter::repeat_with(OnceLock::new)
                 .take(pattern_count)
                 .collect(),
-        })
+        };
+        store.custom_structured_configuration = match store.get("avd_design") {
+            Some(SchemaView::Dict(schema))
+                if schema.key(CUSTOM_STRUCTURED_CONFIGURATION_PREFIX).is_some() =>
+            {
+                match store.root_id("eos_config") {
+                    Some(id @ ArchivedSchemaId::Dict(_)) => {
+                        CustomStructuredConfiguration::Target(id)
+                    }
+                    _ => CustomStructuredConfiguration::MissingTarget,
+                }
+            }
+            _ => CustomStructuredConfiguration::Disabled,
+        };
+        Ok(store)
     }
 
     /// Return the root schema view for a schema name, including AVD aliases.
     pub fn get(&self, schema_name: &str) -> Option<SchemaView<'_>> {
-        let archived = self.archived();
-        let id = archived.roots.get(schema_name).or_else(|| {
-            let alias = match schema_name {
-                "eos_designs" => "avd_design",
-                "eos_cli_config_gen" => "eos_config",
-                "avd_design" => "eos_designs",
-                "eos_config" => "eos_cli_config_gen",
-                _ => return None,
-            };
-            archived.roots.get(alias)
-        })?;
-        Some(crate::views::schema_view(self, *id))
+        self.root_id(schema_name)
+            .map(|id| crate::views::schema_view(self, id))
     }
 
+    /// Find an archived root ID, preferring the requested name before trying its AVD alias.
+    fn root_id(&self, schema_name: &str) -> Option<ArchivedSchemaId> {
+        let archived = self.archived();
+        archived
+            .roots
+            .get(schema_name)
+            .or_else(|| {
+                let alias = match schema_name {
+                    "eos_designs" => "avd_design",
+                    "eos_cli_config_gen" => "eos_config",
+                    "avd_design" => "eos_designs",
+                    "eos_config" => "eos_cli_config_gen",
+                    _ => return None,
+                };
+                archived.roots.get(alias)
+            })
+            .copied()
+    }
+
+    /// Return the EOS Config target for custom structured configuration on `avd_design`.
+    ///
+    /// The association is resolved once when the store loads; this only borrows a view using
+    /// its saved schema ID. Other root names and roots without the prefix field return
+    /// `None`. A declared prefix field without an EOS Config dictionary target is an error.
+    pub fn custom_structured_configuration_schema(
+        &self,
+        schema_name: &str,
+    ) -> Result<Option<DictView<'_>>, SchemaStoreError> {
+        if schema_name != "avd_design" {
+            return Ok(None);
+        }
+        match self.custom_structured_configuration {
+            CustomStructuredConfiguration::Disabled => Ok(None),
+            CustomStructuredConfiguration::Target(id) => {
+                match crate::views::schema_view(self, id) {
+                    SchemaView::Dict(schema) => Ok(Some(schema)),
+                    _ => Err(SchemaStoreError::InvalidSchemaName("eos_config".to_owned())),
+                }
+            }
+            CustomStructuredConfiguration::MissingTarget => {
+                Err(SchemaStoreError::InvalidSchemaName("eos_config".to_owned()))
+            }
+        }
+    }
+
+    /// Borrow the verified archive while its owned bytes or memory mapping remain retained.
     pub(crate) fn archived(&self) -> &ArchivedCompiledStore {
         self.archive.borrow_dependent().0
     }
 
+    /// Compile a string schema's pattern on first use and cache either the regex or its error.
+    ///
+    /// The schema's string-table index selects the cache slot shared by subsequent lookups.
     pub(crate) fn pattern(&self, index: u32, pattern: &str) -> Result<&Regex, &str> {
         let Some(cell) = usize::try_from(index)
             .ok()
@@ -355,7 +427,13 @@ mod tests {
         let archive =
             std::env::temp_dir().join(format!("archive-runtime-{}.rkyv", std::process::id()));
 
-        let source_model = StoreSource::from_json(r#"{"test":{"type":"dict"}}"#).unwrap();
+        let source_model = StoreSource::from_json(r#"{
+            "test": {"type": "dict"},
+            "eos_designs": {"type": "dict", "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]}
+            }},
+            "eos_cli_config_gen": {"type": "dict", "keys": {"value": {"type": "str"}}}
+        }"#).unwrap();
         let bytes = CompiledStore::compile(&source_model)
             .unwrap()
             .to_bytes()
@@ -366,6 +444,16 @@ mod tests {
             mapped_store.get("test"),
             Some(SchemaView::Dict(_))
         ));
+
+        assert_eq!(
+            mapped_store
+                .get_schema_info("avd_design", &["custom_value".into()])
+                .unwrap(),
+            Some(crate::SchemaInfo {
+                schema_type: "str",
+                primary_key: None
+            })
+        );
 
         std::fs::remove_file(archive).unwrap();
     }

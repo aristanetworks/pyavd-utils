@@ -83,7 +83,7 @@ pub(crate) fn validate_test_schema_with_state<V: ValidatableValue>(
     schema: &SourceSchema,
     value: &V,
     context: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> Option<V::Coerced> {
     let archive = compile_test_schema(schema);
     let compiled_schema = get_compiled_test_schema(&archive);
@@ -110,11 +110,11 @@ fn validate_compiled_test_schema_with_state<V: ValidatableValue>(
     schema: SchemaView<'_>,
     value: &V,
     context: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> Option<V::Coerced> {
     let mut archived_context = Context::new(Some(&context.configuration));
-    let coerced =
-        Validator::new(archive, &mut archived_context).validate_with_state(schema, value, state);
+    let coerced = Validator::new(archive, &mut archived_context, None)
+        .validate_with_state(schema, value, state);
     context.result.errors.extend(archived_context.result.errors);
     context
         .result

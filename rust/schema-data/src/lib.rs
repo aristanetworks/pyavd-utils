@@ -31,6 +31,13 @@ pub trait SchemaDataValue<'a>: Sized + Copy {
     /// Return the string contents, if this value is a string.
     fn as_str(self) -> Option<&'a str>;
 
+    /// Return scalar text using the same coercion as string validation.
+    ///
+    /// Numbers use their decimal representation and booleans use `True` or `False`.
+    /// Borrow text where its representation can be reused; formatting may allocate.
+    /// Nulls and containers do not have a string value.
+    fn as_string(self) -> Option<Cow<'a, str>>;
+
     /// Walk a key path, branching across lists and optionally recording each trail.
     fn walk<'s>(
         self,
@@ -118,6 +125,39 @@ impl<'a> SchemaDataValue<'a> for &'a Value {
     fn as_str(self) -> Option<&'a str> {
         self.as_str()
     }
+
+    /// Borrow JSON strings and boolean text, formatting numbers into owned text.
+    fn as_string(self) -> Option<Cow<'a, str>> {
+        match self {
+            Value::String(value) => Some(Cow::Borrowed(value)),
+            Value::Number(value) => Some(Cow::Owned(value.to_string())),
+            Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
+            _ => None,
+        }
+    }
+}
+
+/// Yield owned scalar text from a value or its immediate list items.
+///
+/// Share coercion between input key discovery and schema-default compilation. Preserve
+/// order and duplicates, skip nulls and containers, and do not recurse into nested lists.
+/// Stream the results so callers can collect directly without temporary scalar vectors.
+pub fn string_values<'a, V: SchemaDataValue<'a>>(value: V) -> impl Iterator<Item = String> {
+    let scalar = value.as_string();
+    let items = if scalar.is_none() {
+        value.as_sequence()
+    } else {
+        None
+    };
+    scalar
+        .into_iter()
+        .chain(
+            items
+                .into_iter()
+                .flat_map(|items| items.iter())
+                .filter_map(SchemaDataValue::as_string),
+        )
+        .map(Cow::into_owned)
 }
 
 impl<'a> SchemaDataMapping<'a> for &'a Map<String, Value> {
