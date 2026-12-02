@@ -73,10 +73,10 @@ def test_documentation_tables_match_markdown_grouping(tmp_path: Path, root_table
     if root_table_source == "explicit":
         model["documentation_options"] = {"table": root_table}
     elif root_table_source == "reference":
-        model["$ref"] = "shared#"
+        model["$ref"] = "cv_deploy#"
     source = tmp_path / "schemas.json"
     source.write_text(
-        json.dumps({"avd_design": model, "shared": {"type": "dict", "documentation_options": {"table": "root-table"}}}),
+        json.dumps({"avd_design": model, "cv_deploy": {"type": "dict", "documentation_options": {"table": "root-table"}}}),
         encoding="UTF-8",
     )
     output = tmp_path / "schema.jsonl"
@@ -144,7 +144,7 @@ def test_effective_reference_properties_and_hidden_links(rows: dict[str, dict]) 
     assert rows["visible.name"]["constraints"] == {"convert_types": ["int"]}
     assert rows["hidden"]["description"] == "inherited description"
     assert rows["hidden"]["doc_table"] == "shared-table"
-    assert rows["hidden"]["cross_ref"] == "shared#/keys/base"
+    assert rows["hidden"]["cross_ref"] == "cv_deploy#/keys/base"
     assert rows["visible"]["cross_ref"] is None
     assert rows["hidden_same"]["cross_ref"] is None
     assert "hidden.name" not in rows
@@ -162,11 +162,11 @@ def test_hidden_keys_only_prune_cross_schema_references(tmp_path: Path, location
         "documentation_options": {"hide_keys": True},
         "keys": {"name": {"type": "str", "required": True}},
     }
-    schemas: dict = {"shared": hidden}
+    schemas: dict = {"cv_deploy": hidden}
     if reference_kind == "inline":
         field = hidden
     else:
-        target = "avd_design#/$defs/hidden" if reference_kind == "same_schema" else "shared#"
+        target = "avd_design#/$defs/hidden" if reference_kind == "same_schema" else "cv_deploy#"
         field = {"type": "dict", "$ref": target, "documentation_options": {"hide_keys": True}}
     if location == "root":
         model = {**field}
@@ -191,7 +191,7 @@ def test_hidden_keys_only_prune_cross_schema_references(tmp_path: Path, location
     if reference_kind == "cross_schema":
         assert [row["key_path"] for row in result] == expected_paths[:-1]
         if location in {"key", "dynamic_key"}:
-            assert result[0]["cross_ref"] == "shared#"
+            assert result[0]["cross_ref"] == "cv_deploy#"
     else:
         assert [row["key_path"] for row in result] == expected_paths
         assert result[-1]["var_type"] == "str"
@@ -246,13 +246,13 @@ def test_named_paths_and_store_have_identical_jsonl(tmp_path: Path) -> None:
         sources[name] = path
     from_store = tmp_path / "store.jsonl"
     from_paths = tmp_path / "paths.jsonl"
-    names = ["avd_design", "empty", "shared"]
+    names = ["avd_design", "eos_designs_facts_protocol", "cv_deploy"]
     assert generate_schema_explorer_jsonl(SOURCE, names, from_store) == generate_schema_explorer_jsonl_from_paths(sources, names, from_paths)
     assert from_store.read_bytes() == from_paths.read_bytes()
     counts = generate_schema_explorer_jsonl(SOURCE, names, from_store)
-    assert counts == {"avd_design": 21, "empty": 0, "shared": 3}
+    assert counts == {"avd_design": 21, "eos_designs_facts_protocol": 0, "cv_deploy": 3}
     modules = [json.loads(line)["module"] for line in from_store.read_text(encoding="UTF-8").splitlines()]
-    assert modules == ["avd_design"] * 21 + ["shared"] * 3
+    assert modules == ["avd_design"] * 21 + ["cv_deploy"] * 3
 
 
 @pytest.mark.parametrize(
@@ -273,10 +273,10 @@ def test_invalid_selection_preserves_existing_output(tmp_path: Path, names: list
 
 def test_invalid_reference_preserves_existing_output(tmp_path: Path) -> None:
     source = tmp_path / "invalid.json"
-    source.write_text(json.dumps({"avd_design": {"type": "dict", "keys": {"broken": {"type": "dict", "$ref": "absent#"}}}}), encoding="UTF-8")
+    source.write_text(json.dumps({"avd_design": {"type": "dict", "keys": {"broken": {"type": "dict", "$ref": "eos_config#"}}}}), encoding="UTF-8")
     destination = tmp_path / "schema.jsonl"
     destination.write_bytes(b"existing output")
-    with pytest.raises(RuntimeError, match="absent"):
+    with pytest.raises(RuntimeError, match="eos_config"):
         generate_schema_explorer_jsonl(source, ["avd_design"], destination)
     assert destination.read_bytes() == b"existing output"
 
@@ -296,7 +296,7 @@ def test_hidden_descendants_still_receive_complete_schema_analysis(tmp_path: Pat
                 "avd_design": {
                     "type": "dict",
                     "keys": {
-                        "hidden": {"type": "dict", "documentation_options": {"hide_keys": True}, "keys": {"broken": {"type": "dict", "$ref": "absent#"}}},
+                        "hidden": {"type": "dict", "documentation_options": {"hide_keys": True}, "keys": {"broken": {"type": "dict", "$ref": "eos_config#"}}},
                     },
                 }
             }
@@ -304,7 +304,7 @@ def test_hidden_descendants_still_receive_complete_schema_analysis(tmp_path: Pat
         encoding="UTF-8",
     )
     destination = tmp_path / "schema.jsonl"
-    with pytest.raises(RuntimeError, match="absent"):
+    with pytest.raises(RuntimeError, match="eos_config"):
         generate_schema_explorer_jsonl(source, ["avd_design"], destination)
     assert not destination.exists()
 
@@ -314,11 +314,11 @@ def test_reference_chain_and_explicit_unhide(tmp_path: Path) -> None:
     source.write_text(
         json.dumps(
             {
-                "shared": {"type": "dict", "keys": {"value": {"type": "str"}}},
+                "cv_deploy": {"type": "dict", "keys": {"value": {"type": "str"}}},
                 "avd_design": {
                     "type": "dict",
                     "$defs": {
-                        "wrapper": {"type": "dict", "$ref": "shared#", "documentation_options": {"hide_keys": True}},
+                        "wrapper": {"type": "dict", "$ref": "cv_deploy#", "documentation_options": {"hide_keys": True}},
                     },
                     "keys": {
                         "hidden": {"type": "dict", "$ref": "avd_design#/$defs/wrapper"},
@@ -333,5 +333,5 @@ def test_reference_chain_and_explicit_unhide(tmp_path: Path) -> None:
     generate_schema_explorer_jsonl(source, ["avd_design"], destination)
     rows = [json.loads(line) for line in destination.read_text(encoding="UTF-8").splitlines()]
     assert [row["key_path"] for row in rows] == ["hidden", "visible", "visible.value"]
-    assert rows[0]["cross_ref"] == "shared#"
+    assert rows[0]["cross_ref"] == "cv_deploy#"
     assert rows[1]["cross_ref"] is None

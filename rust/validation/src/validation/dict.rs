@@ -1834,8 +1834,8 @@ mod tests {
             "avd_design": {"type": "dict", "keys": {
                 "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
             }, "dynamic_keys": {"node_type_keys.key": {"type": "int"}}},
-            "other": {"type": "dict", "$ref": "avd_design#"},
-            "container": {"type": "dict", "keys": {"nested": {"type": "dict", "$ref": "avd_design#"}}}
+            "cv_deploy": {"type": "dict", "$ref": "avd_design#"},
+            "eos_designs_facts_protocol": {"type": "dict", "keys": {"nested": {"type": "dict", "$ref": "avd_design#"}}}
         }"#).unwrap();
         for (root, nested, expected) in [
             (
@@ -1854,8 +1854,12 @@ mod tests {
                     found: Type::List,
                 },
             ),
-            ("other", false, Violation::UnexpectedKey()),
-            ("container", true, Violation::UnexpectedKey()),
+            ("cv_deploy", false, Violation::UnexpectedKey()),
+            (
+                "eos_designs_facts_protocol",
+                true,
+                Violation::UnexpectedKey(),
+            ),
         ] {
             let value = serde_json::json!({"node_type_keys": [{"key": "dynamic"}], "dynamic": []});
             let value = if nested {

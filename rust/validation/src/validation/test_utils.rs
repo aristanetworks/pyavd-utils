@@ -20,7 +20,7 @@ use crate::context::ValidationState;
 use crate::validatable::ValidatableValue;
 use crate::walker::Validator;
 
-const TEST_SCHEMA: &str = "__validation_test__";
+const TEST_SCHEMA: &str = "cv_deploy";
 const TEST_KEY: &str = "value";
 
 pub(crate) trait TestValidate {

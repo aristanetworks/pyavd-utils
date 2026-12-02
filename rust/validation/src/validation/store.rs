@@ -212,7 +212,7 @@ mod tests {
     fn get_null_contract_archive() -> Store {
         Store::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "boolean": {"type": "bool"},
@@ -474,7 +474,7 @@ mod tests {
         };
 
         let allowed = store
-            .validate_value(&input, "test", Some(&allow_nulls))
+            .validate_value(&input, "cv_deploy", Some(&allow_nulls))
             .unwrap();
         assert_eq!(allowed.result.errors.as_slice(), []);
         assert_eq!(allowed.coerced, Some(input.clone()));
@@ -485,7 +485,7 @@ mod tests {
             ..Default::default()
         };
         let restricted = store
-            .validate_value(&input, "test", Some(&restrict_nulls))
+            .validate_value(&input, "cv_deploy", Some(&restrict_nulls))
             .unwrap();
         let errors_by_path = restricted
             .result
@@ -519,17 +519,17 @@ mod tests {
     fn relaxed_reference_suppresses_nested_required_key_errors() {
         let store = Store::from_json(
             r#"{
-                "base": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"required": {"type": "str", "required": true}}
                 },
-                "test": {
+                "eos_designs_facts_protocol": {
                     "type": "dict",
                     "keys": {
-                        "strict": {"type": "dict", "$ref": "base#"},
+                        "strict": {"type": "dict", "$ref": "cv_deploy#"},
                         "relaxed": {
                             "type": "dict",
-                            "$ref": "base#",
+                            "$ref": "cv_deploy#",
                             "relaxed_validation": true
                         }
                     }
@@ -540,7 +540,7 @@ mod tests {
         let output = store
             .validate_value(
                 &serde_json::json!({"strict": {}, "relaxed": {}}),
-                "test",
+                "eos_designs_facts_protocol",
                 None,
             )
             .unwrap();
@@ -573,7 +573,7 @@ mod tests {
     #[test]
     fn yaml_feedback_distinguishes_key_value_and_container_sources() {
         let store = Store::from_json(
-            r#"{"test": {"type": "dict", "keys": {
+            r#"{"cv_deploy": {"type": "dict", "keys": {
             "number": {"type": "int"},
             "old": {"type": "str", "deprecation": {"warning": true}},
             "gone": {"type": "str", "deprecation": {"warning": true, "removed": true}},
@@ -595,7 +595,7 @@ mod tests {
             pair.key.source = Some("key-fixture".into());
             pair.value.source = Some("value-fixture".into());
         }
-        let output = store.validate_value(document, "test", None).unwrap();
+        let output = store.validate_value(document, "cv_deploy", None).unwrap();
         assert_eq!(output.result.errors.len(), 4);
         for error in output.result.errors {
             let expected_source = match error.issue {
@@ -671,9 +671,10 @@ mod tests {
 
     #[test]
     fn duplicate_keys_keep_each_key_source() {
-        let store =
-            Store::from_json(r#"{"test": {"type": "dict", "keys": {"number": {"type": "int"}}}}"#)
-                .unwrap();
+        let store = Store::from_json(
+            r#"{"cv_deploy": {"type": "dict", "keys": {"number": {"type": "int"}}}}"#,
+        )
+        .unwrap();
         let (mut documents, errors) = yaml_parser::parse("number: 1\nnumber: 2\n");
         assert_eq!(errors.as_slice(), []);
         let document = &mut documents[0];
@@ -682,7 +683,7 @@ mod tests {
         };
         pairs[0].key.source = Some("fixture-a".into());
         pairs[1].key.source = Some("fixture-b".into());
-        let output = store.validate_value(document, "test", None).unwrap();
+        let output = store.validate_value(document, "cv_deploy", None).unwrap();
         assert_eq!(output.result.errors.len(), 2);
         let sources: Vec<_> = output
             .result
@@ -696,7 +697,7 @@ mod tests {
     #[test]
     fn uniqueness_feedback_preserves_both_sources() {
         let store = Store::from_json(
-            r#"{"test": {"type": "dict", "keys": {
+            r#"{"cv_deploy": {"type": "dict", "keys": {
             "items": {"type": "list", "primary_key": "name", "items": {
                 "type": "dict", "keys": {"name": {"type": "str"}}
             }}
@@ -719,7 +720,7 @@ mod tests {
             panic!("expected mapping");
         };
         second[0].value.source = Some("fixture-b".into());
-        let output = store.validate_value(document, "test", None).unwrap();
+        let output = store.validate_value(document, "cv_deploy", None).unwrap();
         assert_eq!(output.result.errors.len(), 2);
         for (feedback, (source, other)) in output
             .result

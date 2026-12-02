@@ -37,7 +37,7 @@ mod tests {
                 }});
             }
             let store = Store::from_json(
-                &json!({"test": {"type": "dict", "keys": {"items": list_schema}}}).to_string(),
+                &json!({"cv_deploy": {"type": "dict", "keys": {"items": list_schema}}}).to_string(),
             )
             .expect("schema should compile");
             let input = input();
@@ -47,7 +47,7 @@ mod tests {
                 ..Default::default()
             };
             let result = store
-                .validate_value(&input, "test", Some(&configuration))
+                .validate_value(&input, "cv_deploy", Some(&configuration))
                 .expect("schema should exist");
             // Invalid items remain in the output with their original metadata.
             assert_eq!(result.result.errors.len(), usize::from(validate_items));

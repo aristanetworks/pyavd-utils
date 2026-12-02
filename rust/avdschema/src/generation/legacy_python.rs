@@ -296,8 +296,7 @@ fn retained_model_reference(
         occurrence
             .pure_references()
             .find(|reference| {
-                crate::schema_name::canonical_schema_name(reference.schema_name())
-                    != model_schema_name
+                reference.schema_name() != model_schema_name
                     && !reference
                         .elements()
                         .iter()
@@ -1392,7 +1391,7 @@ fn field_name(value: &str) -> String {
 }
 
 fn class_name_from_ref(reference: &SchemaPath) -> String {
-    let root_class = match crate::schema_name::canonical_schema_name(reference.schema_name()) {
+    let root_class = match reference.schema_name() {
         "avd_design" => "EosDesigns".to_owned(),
         "eos_config" => "EosCliConfigGen".to_owned(),
         name => class_name(name),

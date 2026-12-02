@@ -650,7 +650,7 @@ mod tests {
     fn metadata_store() -> Store {
         Store::from_json(
             &json!({
-                "base_str": {
+                "cv_deploy": {
                     "type": "dict",
                     "$defs": {
                         "value": {
@@ -679,7 +679,7 @@ mod tests {
                         }
                     }
                 },
-                "base_dict": {
+                "eos_designs_facts_protocol": {
                     "type": "dict",
                     "allow_other_keys": true,
                     "keys": {"inherited": {"type": "bool"}}
@@ -699,7 +699,7 @@ mod tests {
                     "keys": {
                         "name": {
                             "type": "str",
-                            "$ref": "base_str#/$defs/value",
+                            "$ref": "cv_deploy#/$defs/value",
                             "default": "local",
                             "display_name": "Name"
                         },
@@ -722,7 +722,7 @@ mod tests {
                         },
                         "relaxed": {
                             "type": "dict",
-                            "$ref": "base_dict#",
+                            "$ref": "eos_designs_facts_protocol#",
                             "relaxed_validation": true,
                             "keys": {"local": {"type": "bool"}}
                         }
@@ -760,7 +760,7 @@ mod tests {
     fn compiled_patterns_preserve_full_match_and_ascii_contract() {
         let store = Store::from_json(
             &json!({
-                "patterns": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "alternation": {"type": "str", "pattern": "foo|bar"},
@@ -775,7 +775,7 @@ mod tests {
         )
         .expect("pattern schemas should compile");
 
-        let Some(SchemaView::Dict(patterns)) = store.get("patterns") else {
+        let Some(SchemaView::Dict(patterns)) = store.get("cv_deploy") else {
             panic!("patterns root should compile as a dictionary")
         };
         let Some(SchemaView::Str(alternation)) = patterns.key("alternation") else {
@@ -923,8 +923,9 @@ mod tests {
             })
             .collect::<serde_json::Map<_, _>>();
         let store =
-            Store::from_json(&json!({"test": {"type": "dict", "keys": keys}}).to_string()).unwrap();
-        let Some(SchemaView::Dict(root)) = store.get("test") else {
+            Store::from_json(&json!({"cv_deploy": {"type": "dict", "keys": keys}}).to_string())
+                .unwrap();
+        let Some(SchemaView::Dict(root)) = store.get("cv_deploy") else {
             panic!("test root should be a dict")
         };
 

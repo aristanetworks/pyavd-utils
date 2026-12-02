@@ -54,10 +54,10 @@ mod tests {
             let serialized = input.to_string();
             // JSON is also YAML: the same document exercises both value adapters.
             let json = store
-                .validate_json(&serialized, "test", Some(&configuration))
+                .validate_json(&serialized, "cv_deploy", Some(&configuration))
                 .expect("valid JSON input should be accepted by the adapter");
             let yaml = store
-                .validate_yaml(&serialized, "test", Some(&configuration))
+                .validate_yaml(&serialized, "cv_deploy", Some(&configuration))
                 .expect("JSON-compatible YAML input should be accepted by the adapter");
             assert_eq!(json.input_diagnostics.as_slice(), []);
             assert_eq!(yaml.input_diagnostics.as_slice(), []);
@@ -105,7 +105,8 @@ mod tests {
             field["default"] = default;
             for required in [false, true] {
                 field["required"] = json!(required);
-                let store = compile(json!({"test": {"type": "dict", "keys": {"value": field}}}));
+                let store =
+                    compile(json!({"cv_deploy": {"type": "dict", "keys": {"value": field}}}));
                 let errors = if required {
                     vec![("value", expected.clone())]
                 } else {
@@ -125,7 +126,7 @@ mod tests {
     fn root_exemption_does_not_exempt_required_fields_in_list_items() {
         for (mut field, expected) in types() {
             field["required"] = json!(true);
-            let store = compile(json!({"test": {"type": "dict", "keys": {"items": {
+            let store = compile(json!({"cv_deploy": {"type": "dict", "keys": {"items": {
                 "type": "list", "items": {"type": "dict", "keys": {"value": field}}
             }}}}));
             check(
@@ -144,9 +145,9 @@ mod tests {
     #[test]
     fn required_relaxed_reference_cannot_null_out_its_strict_parent_field() {
         let store = compile(json!({
-            "base": {"type": "dict", "keys": {"child": {"type": "str", "required": true}}},
-            "test": {"type": "dict", "keys": {
-                "parent": {"type": "dict", "$ref": "base#", "required": true, "relaxed_validation": true}
+            "eos_designs_facts_protocol": {"type": "dict", "keys": {"child": {"type": "str", "required": true}}},
+            "cv_deploy": {"type": "dict", "keys": {
+                "parent": {"type": "dict", "$ref": "eos_designs_facts_protocol#", "required": true, "relaxed_validation": true}
             }}
         }));
         check(
@@ -175,7 +176,7 @@ mod tests {
             if let Some(required) = required {
                 field["required"] = json!(required);
             }
-            let store = compile(json!({"test": {"type": "dict", "keys": {"value": field}}}));
+            let store = compile(json!({"cv_deploy": {"type": "dict", "keys": {"value": field}}}));
             let errors = if reject {
                 vec![("value", expected)]
             } else {
@@ -230,16 +231,16 @@ mod tests {
     /// The root-key exemption does not exempt the root dictionary itself.
     #[test]
     fn root_exemption_does_not_exempt_required_null_root_dict() {
-        let store = compile(json!({"test": {"type": "dict", "required": true, "keys": {}}}));
+        let store = compile(json!({"cv_deploy": {"type": "dict", "required": true, "keys": {}}}));
         let configuration = Configuration {
             ignore_required_keys_on_root_dict: true,
             ..Default::default()
         };
         let json = store
-            .validate_json("null", "test", Some(&configuration))
+            .validate_json("null", "cv_deploy", Some(&configuration))
             .expect("valid JSON input should be accepted by the adapter");
         let yaml = store
-            .validate_yaml("null", "test", Some(&configuration))
+            .validate_yaml("null", "cv_deploy", Some(&configuration))
             .expect("valid YAML input should be accepted by the adapter");
         assert_eq!(json.input_diagnostics.as_slice(), []);
         assert_eq!(yaml.input_diagnostics.as_slice(), []);
@@ -278,7 +279,7 @@ mod tests {
     fn root_exemption_does_not_exempt_nested_required_nulls() {
         for (mut field, expected) in types() {
             field["required"] = json!(true);
-            let store = compile(json!({"test": {"type": "dict", "keys": {
+            let store = compile(json!({"cv_deploy": {"type": "dict", "keys": {
                 "parent": {"type": "dict", "keys": {"value": field}}
             }}}));
             check(
@@ -299,10 +300,10 @@ mod tests {
         for (mut field, expected) in types() {
             field["required"] = json!(true);
             let store = compile(json!({
-                "base": {"type": "dict", "keys": {"value": field}},
-                "test": {"type": "dict", "keys": {
-                    "relaxed": {"type": "dict", "$ref": "base#", "relaxed_validation": true},
-                    "strict": {"type": "dict", "$ref": "base#"}
+                "eos_designs_facts_protocol": {"type": "dict", "keys": {"value": field}},
+                "cv_deploy": {"type": "dict", "keys": {
+                    "relaxed": {"type": "dict", "$ref": "eos_designs_facts_protocol#", "relaxed_validation": true},
+                    "strict": {"type": "dict", "$ref": "eos_designs_facts_protocol#"}
                 }}
             }));
             check(
@@ -320,9 +321,9 @@ mod tests {
             for required in [false, true] {
                 field["required"] = json!(required);
                 let store = compile(json!({
-                    "base": {"type": "dict", "keys": {"value": field}},
-                    "test": {"type": "dict", "keys": {
-                        "relaxed": {"type": "dict", "$ref": "base#", "relaxed_validation": true}
+                    "eos_designs_facts_protocol": {"type": "dict", "keys": {"value": field}},
+                    "cv_deploy": {"type": "dict", "keys": {
+                        "relaxed": {"type": "dict", "$ref": "eos_designs_facts_protocol#", "relaxed_validation": true}
                     }}
                 }));
                 check(
@@ -343,18 +344,18 @@ mod tests {
         for (mut field, _) in types() {
             field["required"] = json!(true);
             let store = compile(json!({
-                "base": {"type": "dict", "keys": {"value": field}},
-                "test": {"type": "dict", "keys": {
+                "eos_designs_facts_protocol": {"type": "dict", "keys": {"value": field}},
+                "cv_deploy": {"type": "dict", "keys": {
                     "value": field,
-                    "relaxed": {"type": "dict", "$ref": "base#", "relaxed_validation": true},
-                    "nested": {"type": "dict", "$ref": "base#"}
+                    "relaxed": {"type": "dict", "$ref": "eos_designs_facts_protocol#", "relaxed_validation": true},
+                    "nested": {"type": "dict", "$ref": "eos_designs_facts_protocol#"}
                 }}
             }));
             for ignore_required_keys_on_root_dict in [false, true] {
                 let output = store
                     .validate_value(
                         &json!({"relaxed": {}, "nested": {}}),
-                        "test",
+                        "cv_deploy",
                         Some(&Configuration {
                             ignore_required_keys_on_root_dict,
                             ..Default::default()
@@ -383,7 +384,7 @@ mod tests {
 
     #[test]
     fn optional_null_parent_skips_required_descendants() {
-        let store = compile(json!({"test": {"type": "dict", "keys": {"parent": {
+        let store = compile(json!({"cv_deploy": {"type": "dict", "keys": {"parent": {
             "type": "dict", "keys": {"child": {"type": "str", "required": true}}
         }}}}));
         check(
@@ -405,7 +406,7 @@ mod tests {
 
     #[test]
     fn required_null_parent_reports_only_its_own_type_error() {
-        let store = compile(json!({"test": {"type": "dict", "keys": {"parent": {
+        let store = compile(json!({"cv_deploy": {"type": "dict", "keys": {"parent": {
             "type": "dict", "required": true, "keys": {"child": {"type": "str", "required": true}}
         }}}}));
         check(
@@ -419,7 +420,7 @@ mod tests {
     #[test]
     fn required_list_does_not_make_its_items_required() {
         for (field, expected) in types() {
-            let store = compile(json!({"test": {"type": "dict", "keys": {
+            let store = compile(json!({"cv_deploy": {"type": "dict", "keys": {
                 "items": {"type": "list", "required": true, "items": field}
             }}}));
             check(
@@ -443,19 +444,19 @@ mod tests {
     #[test]
     fn primary_keys_reject_null_despite_relaxation_and_root_exemption() {
         let store = compile(json!({
-            "base": {"type": "dict", "keys": {"items": {
+            "cv_deploy": {"type": "dict", "keys": {"items": {
                 "type": "list", "primary_key": "id", "items": {
                     "type": "dict", "keys": {"id": {"type": "str"}}
                 }
             }}},
-            "test": {"type": "dict", "keys": {
-                "relaxed": {"type": "dict", "$ref": "base#", "relaxed_validation": true}
+            "eos_designs_facts_protocol": {"type": "dict", "keys": {
+                "relaxed": {"type": "dict", "$ref": "cv_deploy#", "relaxed_validation": true}
             }}
         }));
         let output = store
             .validate_value(
                 &json!({"relaxed": {"items": [{"id": null}]}}),
-                "test",
+                "eos_designs_facts_protocol",
                 Some(&Configuration {
                     ignore_required_keys_on_root_dict: true,
                     ..Default::default()
