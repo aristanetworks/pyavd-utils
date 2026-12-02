@@ -52,7 +52,7 @@ pub enum SchemaPathElement {
 /// Deserialization checks the path grammar without resolving a schema store. Existence,
 /// node-type compatibility, and reference cycles are checked when compiling source schemas.
 /// Schema names use [`crate::SchemaName`]; key and definition names use [`crate::SchemaKey`].
-/// These types enforce the compatibility grammar during both construction and loading.
+/// Schema names normalize historical aliases; keys retain their original spelling.
 /// The authoring metaschema can impose stricter spelling conventions.
 ///
 /// ```
@@ -79,7 +79,7 @@ impl SchemaPath {
         }
     }
 
-    /// Name identifying the source schema, before store alias resolution.
+    /// Canonical name identifying the source schema.
     #[cfg_attr(
         feature = "metaschema",
         allow(
@@ -285,10 +285,10 @@ mod tests {
     #[test]
     fn schema_references_serialize_as_strings_and_deserialize_as_typed_paths() {
         for reference in [
-            "schema#",
-            "schema#/keys/keys/keys/items/items/keys/value",
-            "schema#/$defs/definition/items",
-            "schema#/dynamic_keys/node_type_keys.key/keys/name",
+            "cv_deploy#",
+            "cv_deploy#/keys/keys/keys/items/items/keys/value",
+            "cv_deploy#/$defs/definition/items",
+            "cv_deploy#/dynamic_keys/node_type_keys.key/keys/name",
         ] {
             let json = serde_json::to_string(reference).unwrap();
             let path: SchemaPath = serde_json::from_str(&json).unwrap();
@@ -297,18 +297,18 @@ mod tests {
         }
 
         let json = serde_json::json!({
-            "model": {"type": "dict", "$ref": "shared#/keys/settings"},
-            "shared": {"type": "dict", "keys": {"settings": {"type": "dict"}}}
+            "cv_deploy": {"type": "dict", "$ref": "eos_designs_facts_protocol#/keys/settings"},
+            "eos_designs_facts_protocol": {"type": "dict", "keys": {"settings": {"type": "dict"}}}
         });
         let source = StoreSource::from_json(&json.to_string()).unwrap();
         let reference = source
-            .get("model")
+            .get("cv_deploy")
             .unwrap()
             .base
             .schema_ref
             .as_ref()
             .unwrap();
-        assert_eq!(reference.schema_name(), "shared");
+        assert_eq!(reference.schema_name(), "eos_designs_facts_protocol");
         assert_eq!(
             reference.elements(),
             &[SchemaPathElement::Key {
@@ -334,20 +334,20 @@ mod tests {
                 "Invalid syntax for schema $ref 'model/keys/name'.",
             ),
             (
-                "model#/keys",
+                "cv_deploy#/keys",
                 "A schema path cannot end at the 'keys' mapping.",
             ),
             (
-                "model#/unknown/value",
+                "cv_deploy#/unknown/value",
                 "Invalid schema path element 'unknown'.",
             ),
             (
-                "model#/dynamic_keys/unknown.key",
+                "cv_deploy#/dynamic_keys/unknown.key",
                 "Unsupported dynamic-key source 'unknown.key'",
             ),
         ] {
             let json = serde_json::json!({
-                "model": {"type": "dict", "$defs": {"unused": {"type": "str", "$ref": reference}}}
+                "cv_deploy": {"type": "dict", "$defs": {"unused": {"type": "str", "$ref": reference}}}
             });
             let error = StoreSource::from_json(&json.to_string())
                 .unwrap_err()
@@ -359,7 +359,7 @@ mod tests {
 
     #[test]
     fn source_loading_rejects_non_string_reference_values() {
-        let error = StoreSource::from_json(r#"{"model":{"type":"dict","$ref":42}}"#)
+        let error = StoreSource::from_json(r#"{"cv_deploy":{"type":"dict","$ref":42}}"#)
             .unwrap_err()
             .to_string();
         assert!(
@@ -381,17 +381,21 @@ mod tests {
     #[cfg(feature = "yaml")]
     #[test]
     fn yaml_reference_loading_uses_the_same_string_contract() {
-        let yaml = "model:\n  type: dict\n  $ref: shared#/keys/settings\n";
+        let yaml = "cv_deploy:\n  type: dict\n  $ref: eos_designs_facts_protocol#/keys/settings\n";
         let source: StoreSource = yaml_parser::serde::from_str(yaml).unwrap();
         let serialized = yaml_parser::serde::to_string(&source).unwrap();
         let reloaded: StoreSource = yaml_parser::serde::from_str(&serialized).unwrap();
         assert_eq!(source, reloaded);
-        let error = yaml_parser::serde::from_str::<StoreSource>(
-            &yaml.replace("shared#/keys/settings", "shared#/keys"),
-        )
+        let error = yaml_parser::serde::from_str::<StoreSource>(&yaml.replace(
+            "eos_designs_facts_protocol#/keys/settings",
+            "eos_designs_facts_protocol#/keys",
+        ))
         .unwrap_err()
         .to_string();
-        assert!(error.contains("shared#/keys"), "{error}");
+        assert!(
+            error.contains("eos_designs_facts_protocol#/keys"),
+            "{error}"
+        );
         assert!(
             error.contains("cannot end at the 'keys' mapping"),
             "{error}"
@@ -401,16 +405,16 @@ mod tests {
     #[test]
     fn authored_references_round_trip_without_confusing_literal_and_structural_names() {
         for reference in [
-            "schema#",
-            "schema#/keys/keys/keys/items/items/keys/value",
-            "schema#/$defs/definition/items",
-            "schema#/dynamic_keys/node_type_keys.key/keys/name",
+            "cv_deploy#",
+            "cv_deploy#/keys/keys/keys/items/items/keys/value",
+            "cv_deploy#/$defs/definition/items",
+            "cv_deploy#/dynamic_keys/node_type_keys.key/keys/name",
         ] {
             let path: SchemaPath = reference.parse().unwrap();
             assert_eq!(path.to_string(), reference);
         }
-        let path: SchemaPath = "schema#/keys/keys/keys/items/items".parse().unwrap();
-        assert_eq!(path.schema_name(), "schema");
+        let path: SchemaPath = "cv_deploy#/keys/keys/keys/items/items".parse().unwrap();
+        assert_eq!(path.schema_name(), "cv_deploy");
         assert_eq!(
             path.elements(),
             &[
@@ -427,14 +431,14 @@ mod tests {
 
     #[test]
     fn programmatic_children_keep_their_parent_and_dynamic_source_identity() {
-        let root = SchemaPath::root("schema".parse().unwrap());
+        let root = SchemaPath::root("cv_deploy".parse().unwrap());
         let declaration = root.child(SchemaPathElement::DynamicKey {
             source: DynamicKeySource::NetworkServices,
         });
         assert_eq!(root.elements(), []);
         assert_eq!(
             declaration.to_string(),
-            "schema#/dynamic_keys/network_services_keys.name"
+            "cv_deploy#/dynamic_keys/network_services_keys.name"
         );
         assert_eq!(
             declaration.to_string().parse::<SchemaPath>().unwrap(),
@@ -451,7 +455,14 @@ mod tests {
 
     #[test]
     fn validated_reference_names_round_trip() {
-        for schema in ["Schema", "schema1", "shared-schema", "_schema", "123"] {
+        for schema in [
+            "avd_design",
+            "eos_designs",
+            "eos_config",
+            "eos_cli_config_gen",
+            "cv_deploy",
+            "eos_designs_facts_protocol",
+        ] {
             for name in ["Vxlan1", "MIB_family_name", "1name", "_private", "name_42"] {
                 for element in [
                     SchemaPathElement::Key {
@@ -485,12 +496,12 @@ mod tests {
     #[test]
     fn source_loading_and_compilation_accept_legacy_reference_names() {
         for reference in [
-            "SharedSchema1#/keys/Vxlan1",
-            "SharedSchema1#/$defs/SharedType",
+            "eos_cli_config_gen#/keys/Vxlan1",
+            "eos_cli_config_gen#/$defs/SharedType",
         ] {
             let json = serde_json::json!({
-                "Model1": {"type": "dict", "keys": {"copy": {"type": "str", "$ref": reference}}},
-                "SharedSchema1": {"type": "dict", "keys": {"Vxlan1": {"type": "str"}}, "$defs": {"SharedType": {"type": "str"}}}
+                "cv_deploy": {"type": "dict", "keys": {"copy": {"type": "str", "$ref": reference}}},
+                "eos_cli_config_gen": {"type": "dict", "keys": {"Vxlan1": {"type": "str"}}, "$defs": {"SharedType": {"type": "str"}}}
             });
             let source = StoreSource::from_json(&json.to_string()).unwrap();
             crate::Store::compile(&source).unwrap();
@@ -500,15 +511,15 @@ mod tests {
     #[test]
     fn malformed_reference_syntax_is_rejected_at_the_boundary() {
         for reference in [
-            "schema",
+            "cv_deploy",
             "#",
-            "schema#keys/name",
-            "schema#/",
-            "schema#/keys/",
-            "schema##",
-            "schema#/keys/name#suffix",
-            "schema#/keys//items",
-            "schema#/items/",
+            "cv_deploy#keys/name",
+            "cv_deploy#/",
+            "cv_deploy#/keys/",
+            "cv_deploy##",
+            "cv_deploy#/keys/name#suffix",
+            "cv_deploy#/keys//items",
+            "cv_deploy#/items/",
         ] {
             assert!(
                 matches!(
@@ -524,7 +535,7 @@ mod tests {
     fn reference_names_use_the_same_validation_as_source_keys_and_roots() {
         for name in ["with-dash", "with.dot", "space key", "é", "name\n"] {
             for container in ["keys", "$defs"] {
-                let reference = format!("valid#/{container}/{name}");
+                let reference = format!("cv_deploy#/{container}/{name}");
                 assert!(matches!(reference.parse::<SchemaPath>(),
                     Err(SchemaPathParseError::InvalidKey(error)) if error.value == name));
             }
@@ -539,13 +550,15 @@ mod tests {
     #[test]
     fn structural_parse_errors_keep_the_offending_component() {
         for mapping in ["keys", "dynamic_keys", "$defs"] {
-            assert!(matches!(format!("schema#/{mapping}").parse::<SchemaPath>(),
-                Err(SchemaPathParseError::IncompleteMapping { mapping: found }) if found == mapping));
+            assert!(
+                matches!(format!("cv_deploy#/{mapping}").parse::<SchemaPath>(),
+                Err(SchemaPathParseError::IncompleteMapping { mapping: found }) if found == mapping)
+            );
         }
-        assert!(matches!("schema#/unknown".parse::<SchemaPath>(),
+        assert!(matches!("cv_deploy#/unknown".parse::<SchemaPath>(),
             Err(SchemaPathParseError::InvalidElement { element }) if element == "unknown"));
         assert!(
-            matches!("schema#/dynamic_keys/unsupported.key".parse::<SchemaPath>(),
+            matches!("cv_deploy#/dynamic_keys/unsupported.key".parse::<SchemaPath>(),
             Err(SchemaPathParseError::UnsupportedDynamicSource(error)) if error.path == "unsupported.key")
         );
     }

@@ -53,7 +53,7 @@ def test_schema_documentation_rejects_invalid_table_before_filesystem_changes(tm
     source.write_text(
         dumps(
             {
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "valid": {"type": "str", "documentation_options": {"table": "valid-table"}},
@@ -74,7 +74,7 @@ def test_schema_documentation_rejects_invalid_table_before_filesystem_changes(tm
     before = {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()}
 
     with pytest.raises(ValueError, match="Invalid documentation table name"):
-        generate_schema_documentation(source, "model", destination)
+        generate_schema_documentation(source, "cv_deploy", destination)
 
     assert destination.exists() == existing_directory
     assert {path.relative_to(tmp_path): path.read_bytes() for path in tmp_path.rglob("*") if path.is_file()} == before
@@ -111,7 +111,7 @@ def test_schema_documentation_preserves_dictionary_item_tables(tmp_path: Path, h
     source.write_text(
         dumps(
             {
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "items": {
@@ -136,7 +136,7 @@ def test_schema_documentation_preserves_dictionary_item_tables(tmp_path: Path, h
     )
     destination = tmp_path / "output"
 
-    generate_schema_documentation(source, "model", destination)
+    generate_schema_documentation(source, "cv_deploy", destination)
 
     expected_tables = {"list-table", "item-table"}
     if child_table and not hide_keys:
@@ -166,7 +166,7 @@ def test_schema_documentation_preserves_nested_list_yaml(tmp_path: Path, item_ty
     source.write_text(
         dumps(
             {
-                "model": {
+                "eos_designs_facts_protocol": {
                     "type": "dict",
                     "keys": {
                         "outer": {
@@ -186,7 +186,7 @@ def test_schema_documentation_preserves_nested_list_yaml(tmp_path: Path, item_ty
     )
     destination = tmp_path / "output"
 
-    generate_schema_documentation(source, "model", destination)
+    generate_schema_documentation(source, "eos_designs_facts_protocol", destination)
 
     output = (destination / "inner-table.md").read_text(encoding="UTF-8")
     assert "\n      - None:\n" in output
@@ -213,7 +213,7 @@ def test_schema_documentation_inherits_individual_options_across_references(tmp_
                 "keys": {
                     "visible": {
                         "type": "dict",
-                        "$ref": "shared#",
+                        "$ref": "eos_designs_facts_protocol#",
                         "documentation_options": {"table": "visible"},
                     }
                 },
@@ -222,7 +222,7 @@ def test_schema_documentation_inherits_individual_options_across_references(tmp_
         encoding="UTF-8",
     )
 
-    generate_schema_documentation_from_paths({"shared": shared, "model": model}, "model", tmp_path / "output")
+    generate_schema_documentation_from_paths({"eos_designs_facts_protocol": shared, "cv_deploy": model}, "cv_deploy", tmp_path / "output")
 
     output = (tmp_path / "output/visible.md").read_text(encoding="UTF-8")
     assert "visible: <dict>" in output
@@ -355,8 +355,8 @@ def test_model_reference_preserves_literal_structural_key_names(tmp_path: Path, 
     source.write_text(
         dumps(
             {
-                "shared": {"type": "dict", "keys": {literal_key: {"type": "dict", "keys": {"value": {"type": "str"}}}}},
-                "cv_deploy": {"type": "dict", "keys": {"linked": {"type": "dict", "$ref": f"shared#/keys/{literal_key}"}}},
+                "eos_designs_facts_protocol": {"type": "dict", "keys": {literal_key: {"type": "dict", "keys": {"value": {"type": "str"}}}}},
+                "cv_deploy": {"type": "dict", "keys": {"linked": {"type": "dict", "$ref": f"eos_designs_facts_protocol#/keys/{literal_key}"}}},
             }
         ),
         encoding="UTF-8",
@@ -366,7 +366,7 @@ def test_model_reference_preserves_literal_structural_key_names(tmp_path: Path, 
     generate_python_schema_models(source, "CvDeploy", generated)
 
     output = generated.read_text(encoding="UTF-8")
-    assert f'"linked": {{"type": Shared.{literal_key.title()}}}' in output
+    assert f'"linked": {{"type": EosDesignsFactsProtocol.{literal_key.title()}}}' in output
     assert "class Linked(AvdModel):" not in output
     ast.parse(output)
 

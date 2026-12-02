@@ -42,8 +42,9 @@ impl Store {
         schema_name: &str,
         data_path: &[String],
     ) -> Result<Option<SchemaInfo<'_>>, SchemaPathError> {
-        let schema_name = crate::schema_name::canonical_schema_name(schema_name);
-        let empty_data = if schema_name == "avd_design" {
+        let name = crate::SchemaName::new(schema_name)
+            .map_err(|_error| SchemaPathError::InvalidSchemaName(schema_name.to_owned()))?;
+        let empty_data = if name == crate::SchemaName::AvdDesign {
             serde_json::json!({
                 "node_type_keys": [],
                 "connected_endpoints_keys": [],
@@ -359,7 +360,7 @@ mod tests {
     fn schema_info_reports_all_types_and_unkeyed_lists() {
         let store = Store::from_json(
             &json!({
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "enabled": {"type": "bool"},
@@ -391,7 +392,7 @@ mod tests {
         ] {
             let path = path.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>();
             assert_eq!(
-                store.get_schema_info("test", &path).unwrap(),
+                store.get_schema_info("cv_deploy", &path).unwrap(),
                 Some(SchemaInfo {
                     schema_type,
                     primary_key
@@ -401,14 +402,14 @@ mod tests {
         }
         for path in [vec!["missing"], vec!["keyed", "name"]] {
             let path = path.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>();
-            assert_eq!(store.get_schema_info("test", &path).unwrap(), None);
+            assert_eq!(store.get_schema_info("cv_deploy", &path).unwrap(), None);
         }
         assert!(matches!(
             store.get_schema_info("missing", &[]),
             Err(SchemaPathError::InvalidSchemaName(_))
         ));
         assert!(matches!(
-            store.get_schema_info("test", &["name".into(), "invalid".into()]),
+            store.get_schema_info("cv_deploy", &["name".into(), "invalid".into()]),
             Err(SchemaPathError::InvalidTraversal)
         ));
     }
@@ -512,7 +513,7 @@ mod tests {
     fn path_navigation_reports_invalid_roots_and_traversal() {
         let store = Store::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "scalar": {"type": "str"},
@@ -531,12 +532,12 @@ mod tests {
             Err(SchemaPathError::InvalidSchemaName(name)) if name == "missing"
         ));
         assert!(matches!(
-            store.get_schema_from_path("test", &["scalar".into()], &json!([]), None),
+            store.get_schema_from_path("cv_deploy", &["scalar".into()], &json!([]), None),
             Err(SchemaPathError::ValueNotADict)
         ));
         assert!(matches!(
             store.get_schema_from_path(
-                "test",
+                "cv_deploy",
                 &["nested".into(), "missing".into()],
                 &mapping,
                 None,
@@ -544,12 +545,17 @@ mod tests {
             Ok(None)
         ));
         assert!(matches!(
-            store.get_schema_from_path("test", &["empty_list".into(), "0".into()], &mapping, None,),
+            store.get_schema_from_path(
+                "cv_deploy",
+                &["empty_list".into(), "0".into()],
+                &mapping,
+                None,
+            ),
             Ok(None)
         ));
         assert!(matches!(
             store.get_schema_from_path(
-                "test",
+                "cv_deploy",
                 &["list".into(), "not_an_index".into()],
                 &mapping,
                 None,
@@ -557,7 +563,12 @@ mod tests {
             Ok(None)
         ));
         assert!(matches!(
-            store.get_schema_from_path("test", &["scalar".into(), "child".into()], &mapping, None,),
+            store.get_schema_from_path(
+                "cv_deploy",
+                &["scalar".into(), "child".into()],
+                &mapping,
+                None,
+            ),
             Err(SchemaPathError::InvalidTraversal)
         ));
     }
@@ -636,16 +647,16 @@ mod tests {
             "avd_design": {"type": "dict", "keys": {
                 "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
             }, "dynamic_keys": {"node_type_keys.key": {"type": "bool"}}},
-            "other": {"type": "dict", "$ref": "avd_design#"}
+            "cv_deploy": {"type": "dict", "$ref": "avd_design#"}
         }"#).unwrap();
         assert_eq!(
             store.archived().roots.get("avd_design"),
-            store.archived().roots.get("other")
+            store.archived().roots.get("cv_deploy")
         );
         for (root, resolves_dynamic) in [
             ("avd_design", true),
             ("eos_designs", true),
-            ("other", false),
+            ("cv_deploy", false),
         ] {
             let schema = store
                 .get_schema_from_path(

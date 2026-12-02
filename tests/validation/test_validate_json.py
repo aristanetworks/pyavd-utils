@@ -45,9 +45,9 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
         "$defs": {"value": {"type": "int", "max": 1233}},
         "keys": {
             "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}},
-            "value": {"type": "int", "$ref": "adhoc#/$defs/value"},
+            "value": {"type": "int", "$ref": "cv_deploy#/$defs/value"},
         },
-        "dynamic_keys": {"node_type_keys.key": {"type": "int", "$ref": "adhoc#/$defs/value"}},
+        "dynamic_keys": {"node_type_keys.key": {"type": "int", "$ref": "cv_deploy#/$defs/value"}},
     }
 
     result = validate_json_with_adhoc_schema(dumps({"node_type_keys": [{"key": "dynamic"}], "value": 1234, "dynamic": 1234}), dumps(schema))

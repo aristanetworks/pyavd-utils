@@ -238,7 +238,7 @@ pub struct AvdDesignRoot {
 #[derive(Archive, Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[rkyv(derive(Debug))]
 pub struct CompiledStore {
-    pub roots: IndexMap<String, SchemaId>,
+    pub roots: IndexMap<crate::SchemaName, SchemaId>,
     pub avd_design_root: Option<AvdDesignRoot>,
     pub bools: Vec<BoolSchema>,
     pub ints: Vec<IntSchema>,
@@ -256,7 +256,7 @@ impl CompiledStore {
     /// Compile one named root and only the schema nodes reachable from it.
     pub fn compile_schema(
         store: &StoreSource,
-        schema_name: &crate::SchemaName,
+        schema_name: crate::SchemaName,
     ) -> Result<Self, CompileError> {
         Compiler::new(store).compile_schema(schema_name)
     }
@@ -340,11 +340,6 @@ fn write_atomically(destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// A diagnostic describing an invalid schema encountered during compilation.
 #[derive(Debug)]
 pub enum SchemaDiagnostic {
-    /// Multiple source roots normalize to the same compiled schema name.
-    DuplicateSchemaName {
-        /// Schema name shared by the conflicting source roots.
-        schema_name: String,
-    },
     /// A schema reference could not be resolved.
     Reference {
         /// Schema path being compiled.
@@ -387,9 +382,6 @@ pub enum SchemaDiagnostic {
 impl std::fmt::Display for SchemaDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::DuplicateSchemaName { schema_name } => {
-                write!(f, "Multiple source schemas normalize to '{schema_name}'")
-            }
             Self::Reference {
                 schema_path,
                 reference,
@@ -523,42 +515,34 @@ impl<'a> Compiler<'a> {
 
     fn compile(mut self) -> Result<CompiledStore, CompileError> {
         for name in self.source.schema_names() {
-            let canonical_name = crate::schema_name::canonical_schema_name(name.as_str());
-            if self.output.roots.contains_key(canonical_name) {
-                return Err(SchemaDiagnostic::DuplicateSchemaName {
-                    schema_name: canonical_name.to_owned(),
-                }
-                .into());
-            }
             let root =
                 self.source
                     .get(name.as_str())
                     .map_err(|error| SchemaDiagnostic::Reference {
-                        schema_path: SchemaPath::root(name.clone()),
-                        reference: SchemaPath::root(name.clone()),
+                        schema_path: SchemaPath::root(*name),
+                        reference: SchemaPath::root(*name),
                         error: error.into(),
                     })?;
-            let id =
-                self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(name.clone()))?;
-            self.output.roots.insert(canonical_name.to_owned(), id);
+            let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(*name))?;
+            self.output.roots.insert(*name, id);
         }
-        if let Some(name) =
-            self.source.schema_names().into_iter().find(|name| {
-                crate::schema_name::canonical_schema_name(name.as_str()) == "avd_design"
-            })
+        if self
+            .output
+            .roots
+            .contains_key(&crate::SchemaName::AvdDesign)
         {
-            self.compile_avd_design_root(name)?;
+            self.compile_avd_design_root(crate::SchemaName::AvdDesign)?;
         }
         Ok(self.output)
     }
 
     /// Compile dynamic keys for the AVD Design root.
-    fn compile_avd_design_root(&mut self, name: &crate::SchemaName) -> Result<(), CompileError> {
+    fn compile_avd_design_root(&mut self, name: crate::SchemaName) -> Result<(), CompileError> {
         let Some(SchemaId::Dict(index)) = self.output.roots.get("avd_design") else {
             return Ok(());
         };
         let index = *index;
-        let schema_path = SchemaPath::root(name.clone());
+        let schema_path = SchemaPath::root(name);
         let root = self
             .source
             .get(name.as_str())
@@ -595,25 +579,21 @@ impl<'a> Compiler<'a> {
 
     fn compile_schema(
         mut self,
-        schema_name: &crate::SchemaName,
+        schema_name: crate::SchemaName,
     ) -> Result<CompiledStore, CompileError> {
         let root =
             self.source
                 .get(schema_name.as_str())
                 .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(schema_name.clone()),
-                    reference: SchemaPath::root(schema_name.clone()),
+                    schema_path: SchemaPath::root(schema_name),
+                    reference: SchemaPath::root(schema_name),
                     error: error.into(),
                 })?;
-        let id = self.compile_layers(
-            &[SourceLayer::root(root)],
-            &SchemaPath::root(schema_name.clone()),
-        )?;
-        self.output.roots.insert(
-            crate::schema_name::canonical_schema_name(schema_name.as_str()).to_owned(),
-            id,
-        );
-        self.compile_avd_design_root(schema_name)?;
+        let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(schema_name))?;
+        self.output.roots.insert(schema_name, id);
+        if schema_name == crate::SchemaName::AvdDesign {
+            self.compile_avd_design_root(schema_name)?;
+        }
         Ok(self.output)
     }
 
@@ -1273,8 +1253,8 @@ mod tests {
         ] {
             let source = StoreSource::from_json(
                 &serde_json::json!({
-                    "base": {"type": "dict", "keys": {"name": {"type": "str"}}},
-                    design: {"type": "dict", "$ref": "base#"},
+                    "cv_deploy": {"type": "dict", "keys": {"name": {"type": "str"}}},
+                    design: {"type": "dict", "$ref": "cv_deploy#"},
                     config: {"type": "dict", "keys": {"hostname": {"type": "str"}}}
                 })
                 .to_string(),
@@ -1292,12 +1272,12 @@ mod tests {
                     Some(crate::SchemaView::AvdDesignRoot(_))
                 ));
                 let selected =
-                    CompiledStore::compile_schema(&source, &name.parse().unwrap()).unwrap();
+                    CompiledStore::compile_schema(&source, name.parse().unwrap()).unwrap();
                 assert_eq!(
                     selected
                         .roots
                         .keys()
-                        .map(String::as_str)
+                        .map(|root_name| root_name.as_str())
                         .collect::<Vec<_>>(),
                     ["avd_design"]
                 );
@@ -1309,18 +1289,18 @@ mod tests {
                 };
                 assert!(schema.key("hostname").is_some());
                 let selected =
-                    CompiledStore::compile_schema(&source, &name.parse().unwrap()).unwrap();
+                    CompiledStore::compile_schema(&source, name.parse().unwrap()).unwrap();
                 assert_eq!(
                     selected
                         .roots
                         .keys()
-                        .map(String::as_str)
+                        .map(|root_name| root_name.as_str())
                         .collect::<Vec<_>>(),
                     ["eos_config"]
                 );
             }
         }
-        let source = StoreSource::from_json(r#"{"other": {"type": "dict"}}"#).unwrap();
+        let source = StoreSource::from_json(r#"{"cv_deploy": {"type": "dict"}}"#).unwrap();
         assert!(
             CompiledStore::compile(&source)
                 .unwrap()
@@ -1330,49 +1310,31 @@ mod tests {
     }
 
     #[test]
-    fn compilation_rejects_conflicting_schema_names() {
-        for (canonical, historic) in [
-            ("avd_design", "eos_designs"),
-            ("eos_config", "eos_cli_config_gen"),
-        ] {
-            let source = StoreSource::from_json(
-                &serde_json::json!({
-                    canonical: {"type": "dict", "keys": {"first": {"type": "str"}}},
-                    historic: {"type": "dict", "keys": {"second": {"type": "bool"}}}
-                })
-                .to_string(),
-            )
-            .unwrap();
-            let error = CompiledStore::compile(&source).unwrap_err();
-            assert!(matches!(error, CompileError::InvalidSchema(diagnostics)
-                if matches!(diagnostics.iter().next(), Some(SchemaDiagnostic::DuplicateSchemaName { schema_name })
-                    if schema_name == canonical)));
-        }
-    }
-
-    #[test]
     fn repeated_inherited_layers_share_compiled_nodes() {
         let source = StoreSource::from_json(
             r#"{
-                "base": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"shared": {"type": "str", "default": "value"}}
                 },
-                "first": {"type": "dict", "$ref": "base#"},
-                "second": {"type": "dict", "$ref": "base#"}
+                "eos_designs_facts_protocol": {"type": "dict", "$ref": "cv_deploy#"},
+                "eos_config": {"type": "dict", "$ref": "cv_deploy#"}
             }"#,
         )
         .expect("inherited source schemas should deserialize");
 
         let compiled = CompiledStore::compile(&source).expect("inherited schemas should compile");
-        let base = compiled.roots.get("base").expect("base root should exist");
+        let base = compiled
+            .roots
+            .get("cv_deploy")
+            .expect("base root should exist");
         let first = compiled
             .roots
-            .get("first")
+            .get("eos_designs_facts_protocol")
             .expect("first root should exist");
         let second = compiled
             .roots
-            .get("second")
+            .get("eos_config")
             .expect("second root should exist");
 
         assert_eq!(first, base);
@@ -1389,7 +1351,7 @@ mod tests {
                     "type": "dict",
                     "keys": {"static_value": {"type": "str"}}
                 },
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"nested": {"type": "dict", "$ref": "eos_config#"}}
                 }
@@ -1398,7 +1360,7 @@ mod tests {
         .unwrap();
 
         let compiled = CompiledStore::compile(&source).unwrap();
-        let Some(SchemaId::Dict(test_index)) = compiled.roots.get("test") else {
+        let Some(SchemaId::Dict(test_index)) = compiled.roots.get("cv_deploy") else {
             panic!("test root should be a dictionary")
         };
         let test = &compiled.dicts[usize::try_from(*test_index).unwrap()];
@@ -1415,7 +1377,7 @@ mod tests {
     fn distinct_equivalent_nodes_share_an_interned_table_entry() {
         let source = StoreSource::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "first": {"type": "str", "default": "value"},
@@ -1428,7 +1390,7 @@ mod tests {
 
         let compiled =
             CompiledStore::compile(&source).expect("equivalent source schemas should compile");
-        let Some(SchemaId::Dict(root_index)) = compiled.roots.get("test") else {
+        let Some(SchemaId::Dict(root_index)) = compiled.roots.get("cv_deploy") else {
             panic!("test root should be a dictionary")
         };
         let root = compiled
@@ -1443,7 +1405,8 @@ mod tests {
     #[test]
     fn schema_compilation_errors_expose_typed_diagnostics() {
         let invalid_reference =
-            StoreSource::from_json(r#"{"test":{"type":"dict","$ref":"missing#"}}"#).unwrap();
+            StoreSource::from_json(r#"{"cv_deploy":{"type":"dict","$ref":"eos_config#"}}"#)
+                .unwrap();
         let CompileError::InvalidSchema(invalid_reference_diagnostics) =
             CompiledStore::compile(&invalid_reference).unwrap_err()
         else {
@@ -1458,19 +1421,19 @@ mod tests {
                 error: SchemaResolverError::SchemaStore(
                     SchemaStoreError::InvalidSchemaName(name)
                 ),
-            } if schema_path == &SchemaPath::root("test".parse().unwrap()) && reference == &SchemaPath::root("missing".parse().unwrap()) && name == "missing"
+            } if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()) && reference == &SchemaPath::root("eos_config".parse().unwrap()) && name == "eos_config"
         ));
         assert_eq!(
             invalid_reference_diagnostic.to_string(),
-            "Unable to resolve schema reference 'missing#' while compiling 'test#': Schema name 'missing' not found in the schema store."
+            "Unable to resolve schema reference 'eos_config#' while compiling 'cv_deploy#': Schema name 'eos_config' not found in the schema store."
         );
 
         let type_mismatch = StoreSource::from_json(
             r#"{
-                "base": {"type":"dict"},
-                "test": {
+                "eos_designs_facts_protocol": {"type":"dict"},
+                "cv_deploy": {
                     "type":"dict",
-                    "keys": {"value": {"type":"str","$ref":"base#"}}
+                    "keys": {"value": {"type":"str","$ref":"eos_designs_facts_protocol#"}}
                 }
             }"#,
         )
@@ -1493,7 +1456,7 @@ mod tests {
         );
 
         let reference_cycle = StoreSource::from_json(
-            r#"{"a":{"type":"dict","$ref":"b#"},"b":{"type":"dict","$ref":"a#"}}"#,
+            r#"{"cv_deploy":{"type":"dict","$ref":"eos_designs_facts_protocol#"},"eos_designs_facts_protocol":{"type":"dict","$ref":"cv_deploy#"}}"#,
         )
         .unwrap();
         let CompileError::InvalidSchema(reference_cycle_diagnostics) =
@@ -1507,15 +1470,15 @@ mod tests {
             SchemaDiagnostic::ReferenceCycle {
                 schema_path,
                 reference,
-            } if schema_path == &SchemaPath::root("a".parse().unwrap()) && reference == &SchemaPath::root("a".parse().unwrap())
+            } if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()) && reference == &SchemaPath::root("cv_deploy".parse().unwrap())
         ));
         assert_eq!(
             reference_cycle_diagnostic.to_string(),
-            "Schema reference 'a#' forms a cycle while compiling 'a#'"
+            "Schema reference 'cv_deploy#' forms a cycle while compiling 'cv_deploy#'"
         );
 
         let structural_cycle = StoreSource::from_json(
-            r#"{"root":{"type":"dict","keys":{"child":{"type":"dict","$ref":"root#"}}}}"#,
+            r#"{"cv_deploy":{"type":"dict","keys":{"child":{"type":"dict","$ref":"cv_deploy#"}}}}"#,
         )
         .unwrap();
         let CompileError::InvalidSchema(structural_cycle_diagnostics) =
@@ -1527,11 +1490,11 @@ mod tests {
         assert!(matches!(
             structural_cycle_diagnostic,
             SchemaDiagnostic::StructuralCycle { schema_path }
-                if schema_path == &SchemaPath::root("root".parse().unwrap()).child(SchemaPathElement::Key { key: "child".parse().unwrap() })
+                if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()).child(SchemaPathElement::Key { key: "child".parse().unwrap() })
         ));
         assert_eq!(
             structural_cycle_diagnostic.to_string(),
-            "Schema contains a structural cycle while compiling 'root#/keys/child'"
+            "Schema contains a structural cycle while compiling 'cv_deploy#/keys/child'"
         );
     }
 
@@ -1547,7 +1510,7 @@ mod tests {
             ("1e400", "1e+400", ["nested", "0"]),
         ] {
             let source = StoreSource::from_json(&format!(
-                r#"{{"test":{{"type":"dict","default":{{"nested":[{number}]}}}}}}"#
+                r#"{{"cv_deploy":{{"type":"dict","default":{{"nested":[{number}]}}}}}}"#
             ))
             .expect("arbitrary-precision source number should deserialize");
             let CompileError::InvalidSchema(diagnostics) =
@@ -1563,13 +1526,13 @@ mod tests {
             else {
                 panic!("unsupported default number should return its typed diagnostic")
             };
-            assert_eq!(schema_path, &SchemaPath::root("test".parse().unwrap()));
+            assert_eq!(schema_path, &SchemaPath::root("cv_deploy".parse().unwrap()));
             assert_eq!(default_path, &expected_path);
             assert_eq!(value, expected_value);
             assert_eq!(
                 diagnostics.to_string(),
                 format!(
-                    "Schema default at 'test#/default/nested/0' contains unsupported number '{expected_value}'; AVD schema defaults only support integers representable as i64 or u64"
+                    "Schema default at 'cv_deploy#/default/nested/0' contains unsupported number '{expected_value}'; AVD schema defaults only support integers representable as i64 or u64"
                 )
             );
         }
@@ -1579,7 +1542,7 @@ mod tests {
     fn compilation_resolves_dynamic_keys_from_layered_defaults() {
         let source = StoreSource::from_json(
             r#"{
-                "base": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "node_type_keys": {
@@ -1610,7 +1573,7 @@ mod tests {
                 },
                 "avd_design": {
                     "type": "dict",
-                    "$ref": "base#",
+                    "$ref": "cv_deploy#",
                     "dynamic_keys": {
                         "node_type_keys.key": {"type": "bool"},
                         "custom_node_type_keys.key": {"type": "bool"},
