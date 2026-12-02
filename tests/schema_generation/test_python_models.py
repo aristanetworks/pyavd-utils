@@ -19,6 +19,7 @@ from pyavd_utils_gen.schema_store import compile_schema_archive
 
 ARTIFACTS = Path(__file__).parent / "artifacts"
 SCHEMAS = Path(__file__).parents[1] / "schemas" / "schemas.json"
+DOCUMENTATION_SCHEMAS = ARTIFACTS / "avd_design_documentation_fixture.json"
 
 
 def test_regenerate_schema_documentation_fixture() -> None:
@@ -26,7 +27,7 @@ def test_regenerate_schema_documentation_fixture() -> None:
     destination = ARTIFACTS / "schema_documentation_fixture.expected"
     expected = {path.name: path.read_bytes() for path in destination.glob("*.md")}
 
-    generate_schema_documentation(SCHEMAS, "schema_documentation_fixture", destination)
+    generate_schema_documentation(DOCUMENTATION_SCHEMAS, "avd_design", destination)
 
     assert {path.name: path.read_bytes() for path in destination.glob("*.md")} == expected
 
@@ -37,7 +38,7 @@ def test_schema_documentation_removes_obsolete_markdown(tmp_path: Path) -> None:
     obsolete.touch()
     preserved.touch()
 
-    generate_schema_documentation(SCHEMAS, "schema_documentation_fixture", tmp_path)
+    generate_schema_documentation(DOCUMENTATION_SCHEMAS, "avd_design", tmp_path)
 
     assert not obsolete.exists()
     assert preserved.exists()
@@ -85,7 +86,7 @@ def test_schema_documentation_accepts_compatible_filename_characters(tmp_path: P
     source.write_text(
         dumps(
             {
-                "model": {
+                "avd_design": {
                     "type": "dict",
                     "keys": {f"key_{index}": {"type": "str", "documentation_options": {"table": table}} for index, table in enumerate(tables)},
                     "dynamic_keys": {"custom_node_type_keys.key": {"type": "dict", "documentation_options": {"hide_keys": True}}},
@@ -96,7 +97,7 @@ def test_schema_documentation_accepts_compatible_filename_characters(tmp_path: P
     )
     destination = tmp_path / "output"
 
-    generate_schema_documentation(source, "model", destination)
+    generate_schema_documentation(source, "avd_design", destination)
 
     assert {path.stem for path in destination.glob("*.md")} == {*tables, "custom-node-type-keys.key"}
 
@@ -287,15 +288,15 @@ def test_generation_rejects_scalar_root(tmp_path: Path) -> None:
         generate_python_schema_models(source, "scalar", tmp_path / "scalar.py")
 
 
-def test_generation_rejects_unsupported_schema_feature(tmp_path: Path) -> None:
+def test_generation_ignores_dynamic_keys_outside_avd_design_root(tmp_path: Path) -> None:
     source = tmp_path / "schemas.json"
     source.write_text(
         '{"model": {"type": "dict", "dynamic_keys": {"node_type_keys.key": {"type": "str"}}}}',
         encoding="UTF-8",
     )
-
-    with pytest.raises(RuntimeError, match="does not yet support dynamic keys"):
-        generate_python_schema_models(source, "model", tmp_path / "model.py")
+    destination = tmp_path / "model.py"
+    generate_python_schema_models(source, "model", destination)
+    assert "_dynamic_keys" not in destination.read_text(encoding="UTF-8")
 
 
 def test_generate_from_individual_schema_paths_preserves_transitive_model_reference(tmp_path: Path) -> None:

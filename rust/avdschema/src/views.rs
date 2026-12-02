@@ -7,6 +7,7 @@
 use fancy_regex::Regex;
 
 use crate::Store;
+use crate::compiled::ArchivedAvdDesignRoot;
 use crate::compiled::ArchivedBoolSchema;
 use crate::compiled::ArchivedCompiledDeprecation;
 use crate::compiled::ArchivedCompiledDocumentationOptions;
@@ -51,11 +52,16 @@ impl<'a> SchemaCursor<'a> {
                 cursor: self,
                 schema: table_get(&self.store.archived().lists, index),
             }),
-            SchemaId::Dict(index) => SchemaView::Dict(DictView {
-                cursor: self,
-                schema: table_get(&self.store.archived().dicts, index),
-            }),
+            SchemaId::Dict(index) => SchemaView::Dict(dict_view(self.store, index)),
         }
+    }
+}
+
+/// Borrow a dictionary by its verified table index.
+pub(crate) fn dict_view(store: &Store, index: u32) -> DictView<'_> {
+    DictView {
+        store,
+        schema: table_get(&store.archived().dicts, index),
     }
 }
 
@@ -72,6 +78,8 @@ pub enum SchemaView<'a> {
     List(ListView<'a>),
     /// Dictionary schema.
     Dict(DictView<'a>),
+    /// AVD Design root with dynamic keys and custom structured configuration.
+    AvdDesignRoot(AvdDesignRootView<'a>),
 }
 
 impl<'a> SchemaView<'a> {
@@ -83,6 +91,7 @@ impl<'a> SchemaView<'a> {
             Self::Str(view) => view.common(),
             Self::List(view) => view.common(),
             Self::Dict(view) => view.common(),
+            Self::AvdDesignRoot(view) => view.dict().common(),
         }
     }
 
@@ -504,7 +513,7 @@ impl<'a> ListView<'a> {
 /// Borrowed view of a dictionary schema.
 #[derive(Clone, Copy, Debug)]
 pub struct DictView<'a> {
-    cursor: SchemaCursor<'a>,
+    store: &'a Store,
     schema: &'a ArchivedDictSchema,
 }
 
@@ -517,17 +526,7 @@ impl<'a> DictView<'a> {
     pub fn key(self, key: &str) -> Option<SchemaView<'a>> {
         self.schema.keys.get(key).map(|id| {
             SchemaCursor {
-                store: self.cursor.store,
-                id: native_schema_id(*id),
-            }
-            .view()
-        })
-    }
-    /// Return the schema associated with a dynamic-key source path.
-    pub fn dynamic_key(self, path: &str) -> Option<SchemaView<'a>> {
-        self.schema.dynamic_keys.get(path).map(|id| {
-            SchemaCursor {
-                store: self.cursor.store,
+                store: self.store,
                 id: native_schema_id(*id),
             }
             .view()
@@ -537,18 +536,74 @@ impl<'a> DictView<'a> {
     pub fn keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
         self.schema.keys.iter().map(|(key, id)| {
             let view = SchemaCursor {
-                store: self.cursor.store,
+                store: self.store,
                 id: native_schema_id(*id),
             }
             .view();
             (key.as_ref(), view)
         })
     }
+    /// Return whether undeclared keys are permitted.
+    pub fn allow_other_keys(self) -> bool {
+        self.schema.allow_other_keys
+    }
+    /// Return whether this node begins relaxed validation for its descendants.
+    pub fn begin_relaxed_validation(self) -> bool {
+        self.schema.begin_relaxed_validation
+    }
+    /// Return whether the dictionary declares any keys.
+    pub fn has_schema_keys(self) -> bool {
+        !self.schema.keys.is_empty()
+    }
+}
+
+/// Borrowed view of the AVD Design root.
+#[derive(Clone, Copy, Debug)]
+pub struct AvdDesignRootView<'a> {
+    schema: &'a ArchivedAvdDesignRoot,
+    structured_config_schema: DictView<'a>,
+}
+
+impl<'a> AvdDesignRootView<'a> {
+    /// Borrow the root and its verified EOS Config reference.
+    pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Option<Self> {
+        Some(Self {
+            schema,
+            structured_config_schema: dict_view(
+                store,
+                schema.structured_config_schema.as_ref()?.to_native(),
+            ),
+        })
+    }
+
+    /// Return the root's static dictionary schema.
+    pub fn dict(self) -> DictView<'a> {
+        dict_view(
+            self.structured_config_schema.store,
+            self.schema.schema.to_native(),
+        )
+    }
+
+    /// Return the EOS Config schema used by custom structured configuration.
+    pub fn structured_config_schema(self) -> DictView<'a> {
+        self.structured_config_schema
+    }
+
+    /// Return the schema associated with a dynamic-key source path.
+    pub fn dynamic_key(self, path: &str) -> Option<SchemaView<'a>> {
+        self.schema.dynamic_keys.get(path).map(|id| {
+            SchemaCursor {
+                store: self.structured_config_schema.store,
+                id: native_schema_id(*id),
+            }
+            .view()
+        })
+    }
     /// Iterate over dynamic-key source paths in schema order.
     pub fn dynamic_keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
         self.schema.dynamic_keys.iter().map(|(key, id)| {
             let view = SchemaCursor {
-                store: self.cursor.store,
+                store: self.structured_config_schema.store,
                 id: native_schema_id(*id),
             }
             .view();
@@ -562,17 +617,9 @@ impl<'a> DictView<'a> {
             .get(path)
             .map(|values| values.iter().map(AsRef::as_ref))
     }
-    /// Return whether keys without a matching static or dynamic schema are permitted.
-    pub fn allow_other_keys(self) -> bool {
-        self.schema.allow_other_keys
-    }
-    /// Return whether this node begins relaxed validation for its descendants.
-    pub fn begin_relaxed_validation(self) -> bool {
-        self.schema.begin_relaxed_validation
-    }
-    /// Return whether the dictionary declares any static or dynamic keys.
+    /// Return whether the root declares static or dynamic keys.
     pub fn has_schema_keys(self) -> bool {
-        !self.schema.keys.is_empty() || !self.schema.dynamic_keys.is_empty()
+        self.dict().has_schema_keys() || !self.schema.dynamic_keys.is_empty()
     }
 }
 
@@ -648,7 +695,8 @@ mod tests {
                     "allow_other_keys": true,
                     "keys": {"inherited": {"type": "bool"}}
                 },
-                "test": {
+                "eos_config": {"type": "dict"},
+                "avd_design": {
                     "type": "dict",
                     "default": {
                         "enabled": true,
@@ -765,7 +813,7 @@ mod tests {
     #[test]
     fn views_expose_effective_metadata() {
         let store = metadata_store();
-        let root_view = store.get("test").expect("test root should exist");
+        let root_view = store.get("avd_design").expect("test root should exist");
         assert_eq!(root_view.display_name(), Some("Test schema"));
         assert_eq!(root_view.description(), None);
         assert!(!root_view.required());
@@ -777,9 +825,10 @@ mod tests {
                 .and_then(DocumentationOptionsView::table),
             Some("root")
         );
-        let SchemaView::Dict(root) = root_view else {
+        let SchemaView::AvdDesignRoot(avd_root) = root_view else {
             panic!("test root should be a dict")
         };
+        let root = avd_root.dict();
         assert_eq!(root.common().display_name(), Some("Test schema"));
         let docs = root
             .common()

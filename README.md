@@ -46,6 +46,40 @@ We welcome contributions to the `pyavd-utils` project. As this is a performance-
 
 Please refer to the main [AVD GitHub repository](https://github.com/aristanetworks/avd) for general contribution guidelines.
 
+### AVD Design schema root
+
+Dynamic keys belong to the AVD Design root. Its compiled model and view keep dynamic
+key declarations separate from ordinary dictionary schemas. Static keys use direct lookup;
+dynamic names are resolved from input values or schema defaults when needed.
+
+Compilation normalizes `eos_designs` and `eos_cli_config_gen` to `avd_design` and `eos_config`.
+Callers may use either spelling; a source store contains only one name from each pair.
+Source references and generated Python class names retain their existing spelling.
+The dedicated root model uses archive format version 2.
+
+### Custom structured configuration
+
+Validation and schema navigation recognize custom structured configuration on the `avd_design`
+root. Prefixes come from `custom_structured_configuration_prefix`, falling back to that field's
+schema default only when the input field is absent. An explicit empty list disables matching.
+Numeric prefix values are accepted using the same scalar-to-string coercion as string validation.
+
+For example, `custom_structured_configuration_router_bgp` uses the schema for
+`eos_config#/keys/router_bgp` with the default prefix. A numeric prefix `123` similarly lets
+`123router_bgp` use that schema. Full-store compilation requires `eos_config` whenever the store
+contains `avd_design` and records its dictionary reference in archive format version 2.
+Runtime loading verifies the reference; selected-schema generation does not require it.
+The AVD Design root holds the EOS Config reference. Custom keys normalize into the same
+lookup as dynamic keys before validation.
+Static keys take precedence over exact dynamic names, which take precedence over custom prefix matches. Overlapping
+prefixes are considered in input order until a declared EOS Config key is found. An undeclared
+suffix follows the EOS Config dictionary's `allow_other_keys` setting.
+
+Custom structured configuration always uses relaxed validation: required-field and
+deprecated/replacement conflict checks are deferred until full validation of the final merged
+configuration. Types, constraints, list primary-key validation, and deprecation warnings still
+apply. Coerced output and diagnostics retain the original prefixed input key.
+
 ### Merge queue
 
 Once the merge queue is enabled for `main`, maintainers can enqueue a pull request after its required reviews and checks pass.
