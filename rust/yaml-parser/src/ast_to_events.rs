@@ -90,7 +90,10 @@ fn emit_node_events<'input>(
             }
             events.push(Event::Scalar {
                 style: ScalarStyle::Plain,
-                value: float_value.to_string().into(),
+                value: zmij::Buffer::new()
+                    .format_finite(*float_value)
+                    .to_owned()
+                    .into(),
                 properties: props.into_boxed_option(),
                 span: node.span,
             });

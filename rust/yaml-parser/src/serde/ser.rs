@@ -619,7 +619,10 @@ mod tests {
 
     #[test]
     fn ast_to_events_writer_roundtrip_preserves_values() {
-        let input = "root:\n  answer: 42\n  list:\n    - a\n    - b\n";
+        let input = concat!(
+            "root:\n  answer: 42\n  list:\n    - a\n    - b\n",
+            "  floats: [1.0, -0.0, 1.5, 1e20, 1e-8, 1e300, 1e-300]\n",
+        );
         let (docs_before, errors_before) = crate::parse(input);
         assert!(
             errors_before.is_empty(),

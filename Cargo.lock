@@ -1861,6 +1861,7 @@ dependencies = [
  "serde_json",
  "test_schema_store",
  "yaml-parser",
+ "zmij",
 ]
 
 [[package]]
@@ -2025,6 +2026,7 @@ dependencies = [
  "self_cell",
  "serde",
  "yaml_serde",
+ "zmij",
 ]
 
 [[package]]

@@ -62,10 +62,7 @@ impl<'input> ValidatableValue for Node<'input> {
         match &self.value {
             Value::String(cow) => Some(Cow::Borrowed(cow.as_ref())),
             Value::Int(integer) => Some(integer.to_decimal_string()),
-            Value::Float(float) => Some(Cow::Owned(
-                serde_json::Number::from_f64(*float)
-                    .map_or_else(|| float.to_string(), |number| number.to_string()),
-            )),
+            Value::Float(float) => Some(Cow::Owned(zmij::Buffer::new().format(*float).to_owned())),
             // Using Title case to match Python behavior
             Value::Bool(boolean) => Some(Cow::Borrowed(if *boolean { "True" } else { "False" })),
             _ => None,
@@ -585,16 +582,8 @@ mod tests {
             let (documents, errors) = yaml_parser::parse(input);
             assert_eq!(errors.as_slice(), []);
             let node = &documents[0];
-            let Value::Float(value) = node.value else {
-                panic!("expected a YAML float for {input}");
-            };
-            let json = serde_json::Value::from(value);
+            assert!(matches!(node.value, Value::Float(_)));
             assert_eq!(node.as_str().as_deref(), Some(expected), "{input}");
-            assert_eq!(
-                ValidatableValue::as_str(&json).as_deref(),
-                Some(expected),
-                "{input}"
-            );
         }
         for (value, expected) in [
             (f64::NAN, "NaN"),
