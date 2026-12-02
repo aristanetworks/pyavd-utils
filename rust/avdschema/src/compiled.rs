@@ -1106,10 +1106,7 @@ fn default_dynamic_keys(
     Ok(result)
 }
 
-/// Extract scalar names from a source default, branching through lists of dictionaries.
-///
-/// Use the same scalar coercion as runtime key discovery. A path step with no matching
-/// children returns `None`; reached leaves without coercible scalars produce an empty list.
+/// Extract string names from defaults, branching through lists of dictionaries.
 fn values_at_path<'a>(
     root_value: &'a Value,
     path: impl Iterator<Item = &'a str>,
@@ -1142,7 +1139,15 @@ fn values_at_path<'a>(
     Some(
         current
             .into_iter()
-            .flat_map(schema_data::string_values)
+            .flat_map(|current_value| match current_value {
+                Value::String(value) => vec![value.clone()],
+                Value::Array(values) => values
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .map(ToOwned::to_owned)
+                    .collect(),
+                _ => Vec::new(),
+            })
             .collect(),
     )
 }
@@ -1678,13 +1683,7 @@ mod tests {
                 &json!({"names": ["one", "two", 123, true, 1.5]}),
                 ["names"].into_iter()
             ),
-            Some(vec![
-                "one".to_owned(),
-                "two".to_owned(),
-                "123".to_owned(),
-                "True".to_owned(),
-                "1.5".to_owned()
-            ])
+            Some(vec!["one".to_owned(), "two".to_owned()])
         );
         assert_eq!(
             super::values_at_path(
@@ -1697,6 +1696,12 @@ mod tests {
             super::values_at_path(&json!({"name": "five"}), ["name"].into_iter()),
             Some(vec!["five".to_owned()])
         );
+        for value in [json!(123), json!(true), json!(1.0), json!(null), json!({})] {
+            assert_eq!(
+                super::values_at_path(&json!({"name": value}), ["name"].into_iter()),
+                Some(Vec::new())
+            );
+        }
         assert_eq!(
             super::values_at_path(&json!({}), ["missing"].into_iter()),
             None

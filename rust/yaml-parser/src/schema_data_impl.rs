@@ -50,17 +50,6 @@ impl<'a, 'input: 'a> SchemaDataValue<'a> for &'a Value<'input> {
             _ => None,
         }
     }
-
-    /// Convert YAML scalars to validation text, rendering integers in decimal regardless of radix.
-    fn as_string(self) -> Option<Cow<'a, str>> {
-        match self {
-            Value::String(value) => Some(Cow::Borrowed(value)),
-            Value::Int(value) => Some(value.to_decimal_string()),
-            Value::Float(value) => Some(Cow::Owned(value.to_string())),
-            Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
-            _ => None,
-        }
-    }
 }
 
 impl<'a, 'input: 'a> SchemaDataMapping<'a> for YamlMapping<'a, 'input> {
@@ -339,7 +328,7 @@ items:
     }
 
     #[test]
-    fn get_dynamic_keys_handles_scalars_sequences_wrong_type_and_missing_root() {
+    fn get_dynamic_keys_handles_string_sequence_wrong_type_and_missing_root() {
         let store = Store::from_json(
             r#"{"eos_config":{"type":"dict"},"avd_design":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"int"},"network_services_keys.name":{"type":"bool"},"custom_node_type_keys.key":{"type":"str"}}}}"#,
         )
@@ -357,19 +346,22 @@ items:
         );
 
         let sequence_doc = parse_single_document(
-            "network_services_keys: [{name: one}, {name: two}, {name: 7}, {name: true}, {name: 1.5}, {name: null}, {name: {}}]\n",
+            "network_services_keys: [{name: one}, {name: two}, {name: 7}, {name: true}, {name: 1.5}, {name: 1.0}, {name: 1e0}, {name: null}, {name: {}}]\n",
         );
         let sequence_dynamic_keys =
             resolve_dynamic_keys(schema, (&sequence_doc.value).as_mapping().unwrap(), None);
         assert_eq!(
             sequence_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
-            vec!["one", "two", "7", "True", "1.5"]
+            vec!["one", "two"]
         );
 
-        let wrong_type_doc = parse_single_document("custom_node_type_keys: [{key: {}}]\n");
-        let wrong_type_dynamic_keys =
-            resolve_dynamic_keys(schema, (&wrong_type_doc.value).as_mapping().unwrap(), None);
-        assert!(wrong_type_dynamic_keys.is_empty());
+        for value in ["7", "true", "1.5", "1.0", "1e0", "null", "{}"] {
+            let wrong_type_doc =
+                parse_single_document(&format!("custom_node_type_keys: [{{key: {value}}}]\n"));
+            let wrong_type_dynamic_keys =
+                resolve_dynamic_keys(schema, (&wrong_type_doc.value).as_mapping().unwrap(), None);
+            assert!(wrong_type_dynamic_keys.is_empty(), "accepted {value}");
+        }
 
         let missing_root_doc = parse_single_document("other: value\n");
         let missing_root_dynamic_keys = resolve_dynamic_keys(

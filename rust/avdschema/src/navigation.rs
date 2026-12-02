@@ -234,10 +234,10 @@ impl<'store> AvdDesignRootView<'store> {
     }
 }
 
-/// Read coercible dynamic names at a dotted path, preserving input order and duplicates.
+/// Read string dynamic names at a dotted path, preserving input order and duplicates.
 ///
 /// Return `None` only when the source root is absent, allowing schema-default fallback.
-/// A present root with no reachable coercible values returns `Some` with no names, so
+/// A present root with no reachable string values returns `Some` with no names, so
 /// missing descendants and unusable sources preserve the input's suppression of defaults.
 fn dynamic_values_at_path<'input, M>(key_path: &str, input: M) -> Option<Vec<String>>
 where
@@ -250,17 +250,23 @@ where
     Some(values)
 }
 
-/// Append scalar names from a path, branching over lists of dictionaries as needed.
-///
-/// At each leaf, use the shared scalar/list coercion rules. Traverse values directly
-/// because name discovery does not need to allocate the corresponding data paths.
+/// Collect string names and lists of strings at a path, branching over lists of dictionaries.
 fn collect_dynamic_values<'input, 'path, V: SchemaDataValue<'input>>(
     value: V,
     mut path: impl Iterator<Item = &'path str> + Clone,
     values: &mut Vec<String>,
 ) {
     let Some(component) = path.next() else {
-        values.extend(schema_data::string_values(value));
+        if let Some(name) = value.as_str() {
+            values.push(name.to_owned());
+        } else if let Some(sequence) = value.as_sequence() {
+            values.extend(
+                sequence
+                    .iter()
+                    .filter_map(SchemaDataValue::as_str)
+                    .map(ToOwned::to_owned),
+            );
+        }
         return;
     };
     if let Some(child) = value
@@ -605,15 +611,18 @@ mod tests {
             {"names": "last"},
             {"other": "ignored"},
             {"names": ["first", false, 1.5]},
-        ], "empty": [], "invalid": false}});
+        ], "empty": [], "invalid": false, "integer": 7, "float": 1.0}});
         let input = input.as_object().unwrap();
         assert_eq!(
             dynamic_values_at_path("source.groups.names", input).unwrap(),
-            ["first", "123", "True", "last", "first", "False", "1.5"]
+            ["first", "last", "first"]
         );
         for path in [
             "source.empty.names",
             "source.invalid.names",
+            "source.invalid",
+            "source.integer",
+            "source.float",
             "source.missing",
         ] {
             assert_eq!(dynamic_values_at_path(path, input), Some(Vec::new()));
