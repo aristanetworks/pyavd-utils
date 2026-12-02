@@ -17,8 +17,7 @@ The store contains:
 - `avd_design` and `eos_config`: small schemas preserving the paths and behavior
   exercised by the existing binding tests, including primary keys, integer to
   string coercion, unknown keys, and ignored EOS Config keys.
-- `eos_cli_config_gen`: the reference target used by model-generation tests.
-- `schema_generation_fixture`: representative models and cross-schema references.
+- `cv_deploy`: representative models and cross-schema references.
 - `schema_documentation_fixture`: the source for the captured Markdown outputs.
 
 These are test fixtures, not complete copies of the AVD schemas or an exhaustive

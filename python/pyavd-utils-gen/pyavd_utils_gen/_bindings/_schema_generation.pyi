@@ -4,6 +4,7 @@
 # ruff: noqa: PYI021
 from collections.abc import Mapping
 from pathlib import Path
+from typing import Literal
 
 def generate_schema_explorer_jsonl(source: Path, schema_names: list[str], destination: Path) -> dict[str, int]:
     """
@@ -51,18 +52,14 @@ def generate_schema_documentation_from_paths(sources: Mapping[str, Path], schema
 
 def generate_python_schema_models(
     source: Path,
-    schema_name: str,
+    class_name: Literal["EosDesigns", "EosCliConfigGen", "EosDesignsFactsProtocol", "CvDeploy", "AVDDesign", "EOSConfig"],
     destination: Path,
-    generated_class_name: str | None = None,
-    root_keys: list[str] | None = None,
 ) -> None:
-    """Generate nested Python schema models from a source schema-store file."""
+    """Generate a known AVD Python class, deriving the schema name from its class name."""
 
 def generate_python_schema_models_from_paths(
     sources: Mapping[str, Path],
-    schema_name: str,
+    class_name: Literal["EosDesigns", "EosCliConfigGen", "EosDesignsFactsProtocol", "CvDeploy", "AVDDesign", "EOSConfig"],
     destination: Path,
-    generated_class_name: str | None = None,
-    root_keys: list[str] | None = None,
 ) -> None:
-    """Generate nested Python schema models from individually named source schema paths."""
+    """Generate a known AVD Python class from individually named source schema paths."""

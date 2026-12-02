@@ -340,6 +340,11 @@ fn write_atomically(destination: &Path, bytes: &[u8]) -> std::io::Result<()> {
 /// A diagnostic describing an invalid schema encountered during compilation.
 #[derive(Debug)]
 pub enum SchemaDiagnostic {
+    /// Multiple source roots normalize to the same compiled schema name.
+    DuplicateSchemaName {
+        /// Schema name shared by the conflicting source roots.
+        schema_name: String,
+    },
     /// A schema reference could not be resolved.
     Reference {
         /// Schema path being compiled.
@@ -382,6 +387,9 @@ pub enum SchemaDiagnostic {
 impl std::fmt::Display for SchemaDiagnostic {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::DuplicateSchemaName { schema_name } => {
+                write!(f, "Multiple source schemas normalize to '{schema_name}'")
+            }
             Self::Reference {
                 schema_path,
                 reference,
@@ -515,6 +523,13 @@ impl<'a> Compiler<'a> {
 
     fn compile(mut self) -> Result<CompiledStore, CompileError> {
         for name in self.source.schema_names() {
+            let canonical_name = crate::schema_name::canonical_schema_name(name.as_str());
+            if self.output.roots.contains_key(canonical_name) {
+                return Err(SchemaDiagnostic::DuplicateSchemaName {
+                    schema_name: canonical_name.to_owned(),
+                }
+                .into());
+            }
             let root =
                 self.source
                     .get(name.as_str())
@@ -525,10 +540,7 @@ impl<'a> Compiler<'a> {
                     })?;
             let id =
                 self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(name.clone()))?;
-            self.output.roots.insert(
-                crate::schema_name::canonical_schema_name(name.as_str()).to_owned(),
-                id,
-            );
+            self.output.roots.insert(canonical_name.to_owned(), id);
         }
         if let Some(name) =
             self.source.schema_names().into_iter().find(|name| {
@@ -1310,6 +1322,27 @@ mod tests {
                 .avd_design_root
                 .is_none()
         );
+    }
+
+    #[test]
+    fn compilation_rejects_conflicting_schema_names() {
+        for (canonical, historic) in [
+            ("avd_design", "eos_designs"),
+            ("eos_config", "eos_cli_config_gen"),
+        ] {
+            let source = StoreSource::from_json(
+                &serde_json::json!({
+                    canonical: {"type": "dict", "keys": {"first": {"type": "str"}}},
+                    historic: {"type": "dict", "keys": {"second": {"type": "bool"}}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let error = CompiledStore::compile(&source).unwrap_err();
+            assert!(matches!(error, CompileError::InvalidSchema(diagnostics)
+                if matches!(diagnostics.iter().next(), Some(SchemaDiagnostic::DuplicateSchemaName { schema_name })
+                    if schema_name == canonical)));
+        }
     }
 
     #[test]

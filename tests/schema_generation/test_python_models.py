@@ -6,6 +6,7 @@ import subprocess
 import sys
 from json import dumps, loads
 from pathlib import Path
+from typing import Literal
 
 import pytest
 
@@ -236,66 +237,79 @@ def test_regenerate_python_model_fixture() -> None:
     expected = generated.read_bytes()
 
     compile_schema_archive(source, archive)
-    generate_python_schema_models(source, "schema_generation_fixture", generated)
+    generate_python_schema_models(source, "CvDeploy", generated)
     subprocess.run([sys.executable, "-m", "ruff", "check", "--fix", generated], check=True)  # noqa: S603
     subprocess.run([sys.executable, "-m", "ruff", "format", generated], check=True)  # noqa: S603
 
     assert generated.read_bytes() == expected
 
 
-def test_generate_root_key_projection(tmp_path: Path) -> None:
-    generated = tmp_path / "projection.py"
-    generate_python_schema_models(
-        SCHEMAS,
-        "schema_generation_fixture",
-        generated,
-        "ProjectedSchema",
-        ["interface_profiles"],
-    )
-
-    output = generated.read_text(encoding="UTF-8")
-    assert "class ProjectedSchema(AvdModel):" in output
-    assert "class InterfaceProfilesItem(AvdModel):" in output
-    assert "class Accounting(AvdModel):" not in output
+@pytest.mark.parametrize("class_name", ["avd_design", "eos_designs", "Generated", ""])
+def test_generation_rejects_unknown_class_before_writing(tmp_path: Path, class_name: str) -> None:
+    generated = tmp_path / "model.py"
+    generated.write_text("preserved", encoding="UTF-8")
+    with pytest.raises(ValueError, match="Unsupported Python model class"):
+        generate_python_schema_models(SCHEMAS, class_name, generated)  # pyright: ignore[reportArgumentType]
+    assert generated.read_text(encoding="UTF-8") == "preserved"
 
 
-def test_projection_requires_explicit_generated_class_name(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="generated_class_name is required"):
-        generate_python_schema_models(
-            SCHEMAS,
-            "schema_generation_fixture",
-            tmp_path / "projection.py",
-            root_keys=["interface_profiles"],
-        )
-
-
-def test_projection_rejects_unknown_root_key(tmp_path: Path) -> None:
-    with pytest.raises(RuntimeError, match="Root key 'missing' was not found"):
-        generate_python_schema_models(
-            SCHEMAS,
-            "schema_generation_fixture",
-            tmp_path / "projection.py",
-            "ProjectedSchema",
-            ["missing"],
-        )
+@pytest.mark.parametrize(
+    ("schema_name", "class_name", "base"),
+    [
+        ("eos_designs", "EosDesigns", "EosDesignsRootModel"),
+        ("avd_design", "EosDesigns", "EosDesignsRootModel"),
+        ("eos_designs", "AVDDesign", "EosDesignsRootModel"),
+        ("avd_design", "AVDDesign", "EosDesignsRootModel"),
+        ("eos_cli_config_gen", "EosCliConfigGen", "EosCliConfigGenRootModel"),
+        ("eos_config", "EosCliConfigGen", "EosCliConfigGenRootModel"),
+        ("eos_cli_config_gen", "EOSConfig", "EosCliConfigGenRootModel"),
+        ("eos_config", "EOSConfig", "EosCliConfigGenRootModel"),
+        ("eos_designs_facts_protocol", "EosDesignsFactsProtocol", "Protocol"),
+        ("cv_deploy", "CvDeploy", "AvdModel"),
+    ],
+)
+def test_generation_maps_class_to_schema(
+    tmp_path: Path,
+    schema_name: str,
+    class_name: Literal["EosDesigns", "AVDDesign", "EosCliConfigGen", "EOSConfig", "EosDesignsFactsProtocol", "CvDeploy"],
+    base: str,
+) -> None:
+    schema = {
+        "type": "dict",
+        "keys": {
+            "original": {"type": "dict", "keys": {"value": {"type": "str"}}},
+            "linked": {"type": "dict", "$ref": f"{schema_name}#/keys/original"},
+        },
+    }
+    source = tmp_path / "schema.json"
+    source.write_text(dumps(schema), encoding="UTF-8")
+    store = tmp_path / "store.json"
+    store.write_text(dumps({schema_name: schema}), encoding="UTF-8")
+    generated = tmp_path / "model.py"
+    generate_python_schema_models_from_paths({schema_name: source}, class_name, generated)
+    expected = generated.read_text(encoding="UTF-8")
+    assert f"class {class_name}({base}):" in expected
+    assert "class Linked(AvdModel):" in expected
+    generate_python_schema_models(store, class_name, generated)
+    assert generated.read_text(encoding="UTF-8") == expected
 
 
 def test_generation_rejects_scalar_root(tmp_path: Path) -> None:
     source = tmp_path / "schemas.json"
-    source.write_text('{"scalar": {"type": "str"}}', encoding="UTF-8")
+    source.write_text('{"cv_deploy": {"type": "str"}}', encoding="UTF-8")
 
     with pytest.raises(RuntimeError, match="requires a dictionary root"):
-        generate_python_schema_models(source, "scalar", tmp_path / "scalar.py")
+        generate_python_schema_models(source, "CvDeploy", tmp_path / "scalar.py")
 
 
 def test_generation_ignores_dynamic_keys_outside_avd_design_root(tmp_path: Path) -> None:
     source = tmp_path / "schemas.json"
     source.write_text(
-        '{"model": {"type": "dict", "dynamic_keys": {"node_type_keys.key": {"type": "str"}}}}',
+        '{"cv_deploy": {"type": "dict", "dynamic_keys": {"node_type_keys.key": {"type": "str"}}}}',
         encoding="UTF-8",
     )
     destination = tmp_path / "model.py"
-    generate_python_schema_models(source, "model", destination)
+    generate_python_schema_models(source, "CvDeploy", destination)
     assert "_dynamic_keys" not in destination.read_text(encoding="UTF-8")
 
 
@@ -321,7 +335,7 @@ def test_generate_from_individual_schema_paths_preserves_transitive_model_refere
 
     generate_python_schema_models_from_paths(
         sources,
-        "eos_designs_facts_protocol",
+        "EosDesignsFactsProtocol",
         generated,
     )
 
@@ -330,7 +344,7 @@ def test_generate_from_individual_schema_paths_preserves_transitive_model_refere
     assert '"linked": {"type": EosCliConfigGen.Target}' in output
     assert "class Linked(AvdModel):" not in output
 
-    generate_python_schema_models_from_paths(sources, "eos_cli_config_gen", generated)
+    generate_python_schema_models_from_paths(sources, "EosCliConfigGen", generated)
     assert "class EosCliConfigGen(EosCliConfigGenRootModel):" in generated.read_text(encoding="UTF-8")
 
 
@@ -342,14 +356,14 @@ def test_model_reference_preserves_literal_structural_key_names(tmp_path: Path, 
         dumps(
             {
                 "shared": {"type": "dict", "keys": {literal_key: {"type": "dict", "keys": {"value": {"type": "str"}}}}},
-                "model": {"type": "dict", "keys": {"linked": {"type": "dict", "$ref": f"shared#/keys/{literal_key}"}}},
+                "cv_deploy": {"type": "dict", "keys": {"linked": {"type": "dict", "$ref": f"shared#/keys/{literal_key}"}}},
             }
         ),
         encoding="UTF-8",
     )
     generated = tmp_path / "model.py"
 
-    generate_python_schema_models(source, "model", generated)
+    generate_python_schema_models(source, "CvDeploy", generated)
 
     output = generated.read_text(encoding="UTF-8")
     assert f'"linked": {{"type": Shared.{literal_key.title()}}}' in output
@@ -362,7 +376,7 @@ def test_generation_supports_defaults_aliases_and_duplicate_primary_keys(tmp_pat
     source.write_text(
         dumps(
             {
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "class": {"type": "str"},
@@ -386,7 +400,7 @@ def test_generation_supports_defaults_aliases_and_duplicate_primary_keys(tmp_pat
     )
     generated = tmp_path / "model.py"
 
-    generate_python_schema_models(source, "model", generated, "Generated")
+    generate_python_schema_models(source, "CvDeploy", generated)
 
     output = generated.read_text(encoding="UTF-8")
     assert "_field_to_key_map: ClassVar[dict] = {'field_class': 'class'}" in output
@@ -395,7 +409,8 @@ def test_generation_supports_defaults_aliases_and_duplicate_primary_keys(tmp_pat
     assert '"entries": {"type": Entries, "default": lambda cls: coerce_type([], target_type=cls)}' in output
 
 
-def test_eos_designs_generation_adds_dynamic_and_custom_structured_configuration_models(tmp_path: Path) -> None:
+@pytest.mark.parametrize("class_name", ["EosDesigns", "AVDDesign"])
+def test_eos_designs_generation_adds_dynamic_and_custom_structured_configuration_models(tmp_path: Path, class_name: Literal["EosDesigns", "AVDDesign"]) -> None:
     source = tmp_path / "eos_designs.json"
     source.write_text(
         dumps(
@@ -415,10 +430,10 @@ def test_eos_designs_generation_adds_dynamic_and_custom_structured_configuration
     )
     generated = tmp_path / "eos_designs.py"
 
-    generate_python_schema_models_from_paths({"eos_designs": source}, "eos_designs", generated)
+    generate_python_schema_models_from_paths({"eos_designs": source}, class_name, generated)
 
     output = generated.read_text(encoding="UTF-8")
-    assert "class EosDesigns(EosDesignsRootModel):" in output
+    assert f"class {class_name}(EosDesignsRootModel):" in output
     assert "class _CustomStructuredConfigurations(AvdIndexedList[str, _CustomStructuredConfigurationsItem]):" in output
     assert "class DynamicConnectedEndpoints(AvdIndexedList[str, DynamicConnectedEndpointsItem]):" in output
     assert "_dynamic_key_maps: ClassVar[tuple[dict, ...]]" in output
@@ -432,8 +447,8 @@ def test_eos_designs_dynamic_model_requires_display_name(tmp_path: Path) -> None
         encoding="UTF-8",
     )
 
-    with pytest.raises(RuntimeError, match=r"requires 'display_name'.*eos_designs#/dynamic_keys/node_type_keys.key"):
-        generate_python_schema_models_from_paths({"eos_designs": source}, "eos_designs", tmp_path / "eos_designs.py")
+    with pytest.raises(RuntimeError, match=r"requires 'display_name'.*avd_design#/dynamic_keys/node_type_keys.key"):
+        generate_python_schema_models_from_paths({"eos_designs": source}, "EosDesigns", tmp_path / "eos_designs.py")
 
 
 def test_generation_ignores_unsupported_removed_model(tmp_path: Path) -> None:
@@ -441,7 +456,7 @@ def test_generation_ignores_unsupported_removed_model(tmp_path: Path) -> None:
     source.write_text(
         dumps(
             {
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "removed": {
@@ -456,7 +471,7 @@ def test_generation_ignores_unsupported_removed_model(tmp_path: Path) -> None:
     )
     generated = tmp_path / "model.py"
 
-    generate_python_schema_models(source, "model", generated, "Generated")
+    generate_python_schema_models(source, "CvDeploy", generated)
 
     assert '"removed"' not in generated.read_text(encoding="UTF-8")
 
@@ -466,7 +481,7 @@ def test_generation_keeps_class_var_import_for_model_before_empty_nested_model(t
     source.write_text(
         dumps(
             {
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "value": {"type": "str"},
@@ -487,7 +502,7 @@ def test_generation_keeps_class_var_import_for_model_before_empty_nested_model(t
     )
     generated = tmp_path / "model.py"
 
-    generate_python_schema_models(source, "model", generated, "Generated")
+    generate_python_schema_models(source, "CvDeploy", generated)
 
     output = generated.read_text(encoding="UTF-8")
     assert "from typing import ClassVar" in output
@@ -501,7 +516,7 @@ def test_generation_preserves_strings_in_python_literals(tmp_path: Path) -> None
     source.write_text(
         dumps(
             {
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "value": {"type": "str", "default": value, "valid_values": [value]},
@@ -514,7 +529,7 @@ def test_generation_preserves_strings_in_python_literals(tmp_path: Path) -> None
     )
     generated = tmp_path / "model.py"
 
-    generate_python_schema_models(source, "model", generated, "Generated")
+    generate_python_schema_models(source, "CvDeploy", generated)
 
     tree = ast.parse(generated.read_text(encoding="UTF-8"))
     string_constants = [node.value for node in ast.walk(tree) if isinstance(node, ast.Constant) and isinstance(node.value, str)]

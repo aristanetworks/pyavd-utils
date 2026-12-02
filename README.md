@@ -54,8 +54,16 @@ dynamic names are resolved from input values or schema defaults when needed.
 
 Compilation normalizes `eos_designs` and `eos_cli_config_gen` to `avd_design` and `eos_config`.
 Callers may use either spelling; a source store contains only one name from each pair.
-Source references and generated Python class names retain their existing spelling.
+Source references retain their existing spelling.
 The dedicated root model uses archive format version 2.
+
+### Python model generation
+
+Python model generation selects a `class_name`. Supported
+classes are `EosDesigns`, `EosCliConfigGen`, `EosDesignsFactsProtocol`, and `CvDeploy`.
+`AVDDesign` and `EOSConfig` select the same schemas as `EosDesigns` and `EosCliConfigGen`.
+The requested class name is used in the output; schema names are selected internally.
+
 
 ### Merge queue
 

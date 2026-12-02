@@ -103,8 +103,6 @@ pub use self::generation::generate_markdown_documentation;
 #[cfg(feature = "generation")]
 pub use self::generation::generate_python_models;
 #[cfg(feature = "generation")]
-pub use self::generation::generate_python_models_projection;
-#[cfg(feature = "generation")]
 pub use self::generation::generate_schema_explorer_rows;
 pub use self::inherit::Inherit;
 #[cfg(feature = "metaschema")]

@@ -15,7 +15,7 @@ if TYPE_CHECKING:
     from pyavd._utils.undefined import Undefined, UndefinedType
 
 
-class SchemaGenerationFixture(AvdModel):
+class CvDeploy(AvdModel):
     """Subclass of AvdModel."""
 
     class Accounting(AvdModel):
@@ -159,7 +159,7 @@ class SchemaGenerationFixture(AvdModel):
             interface_profiles: InterfaceProfiles | UndefinedType = Undefined,
         ) -> None:
             """
-            SchemaGenerationFixture.
+            CvDeploy.
 
             Subclass of AvdModel.
 

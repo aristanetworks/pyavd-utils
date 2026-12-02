@@ -1,55 +1,5 @@
 {
-  "eos_cli_config_gen": {
-    "type": "dict",
-    "keys": {
-      "aaa_authentication": {
-        "type": "dict",
-        "keys": {
-          "login": {
-            "type": "dict",
-            "keys": {
-              "default": {
-                "type": "str",
-                "description": "Login authentication method(s) as a string."
-              },
-              "command_api": {
-                "type": "str",
-                "description": "Command-API authentication method(s) as a string."
-              },
-              "console": {
-                "type": "str",
-                "description": "Console authentication method(s) as a string."
-              }
-            }
-          }
-        }
-      }
-    },
-    "$defs": {
-      "methods": {
-        "type": "list",
-        "min_length": 1,
-        "items": {
-          "type": "dict",
-          "keys": {
-            "method": {
-              "type": "str",
-              "required": true,
-              "valid_values": [
-                "logging",
-                "group"
-              ]
-            },
-            "group": {
-              "type": "str",
-              "description": "Specify the server group to be used.\nThis option is applicable only when the `method` key is explicitly set to `group`."
-            }
-          }
-        }
-      }
-    }
-  },
-  "schema_generation_fixture": {
+  "cv_deploy": {
     "type": "dict",
     "allow_other_keys": true,
     "keys": {
@@ -67,7 +17,7 @@
           },
           "methods": {
             "type": "list",
-            "$ref": "eos_cli_config_gen#/$defs/methods"
+            "$ref": "eos_config#/$defs/methods"
           },
           "legacy_group": {
             "type": "str",
@@ -85,7 +35,7 @@
         "keys": {
           "login": {
             "type": "dict",
-            "$ref": "eos_cli_config_gen#/keys/aaa_authentication/keys/login"
+            "$ref": "eos_config#/keys/aaa_authentication/keys/login"
           }
         }
       },
@@ -252,6 +202,51 @@
       },
       "read_structured_config_from_file": {
         "type": "str"
+      },
+      "aaa_authentication": {
+        "type": "dict",
+        "keys": {
+          "login": {
+            "type": "dict",
+            "keys": {
+              "default": {
+                "type": "str",
+                "description": "Login authentication method(s) as a string."
+              },
+              "command_api": {
+                "type": "str",
+                "description": "Command-API authentication method(s) as a string."
+              },
+              "console": {
+                "type": "str",
+                "description": "Console authentication method(s) as a string."
+              }
+            }
+          }
+        }
+      }
+    },
+    "$defs": {
+      "methods": {
+        "type": "list",
+        "min_length": 1,
+        "items": {
+          "type": "dict",
+          "keys": {
+            "method": {
+              "type": "str",
+              "required": true,
+              "valid_values": [
+                "logging",
+                "group"
+              ]
+            },
+            "group": {
+              "type": "str",
+              "description": "Specify the server group to be used.\nThis option is applicable only when the `method` key is explicitly set to `group`."
+            }
+          }
+        }
       }
     }
   }
