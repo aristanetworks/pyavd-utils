@@ -78,7 +78,7 @@ pub enum SchemaView<'a> {
     List(ListView<'a>),
     /// Dictionary schema.
     Dict(DictView<'a>),
-    /// AVD Design root with dynamic keys.
+    /// AVD Design root with dynamic keys and custom structured configuration.
     AvdDesignRoot(AvdDesignRootView<'a>),
 }
 
@@ -524,13 +524,14 @@ impl<'a> DictView<'a> {
     }
     /// Return the schema for a statically declared key.
     pub fn key(self, key: &str) -> Option<SchemaView<'a>> {
-        self.schema.keys.get(key).map(|id| {
-            SchemaCursor {
-                store: self.store,
-                id: native_schema_id(*id),
-            }
-            .view()
-        })
+        self.key_with_id(key).map(|(_, view)| view)
+    }
+    /// Return a declared key's identifier alongside its schema.
+    pub(crate) fn key_with_id(self, key: &str) -> Option<(ArchivedSchemaId, SchemaView<'a>)> {
+        self.schema
+            .keys
+            .get(key)
+            .map(|id| (*id, schema_view(self.store, *id)))
     }
     /// Iterate over statically declared keys in schema order.
     pub fn keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
@@ -569,17 +570,26 @@ impl<'a> AvdDesignRootView<'a> {
         self.dict.store
     }
 
-    /// Borrow the root and its static dictionary schema.
-    pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Self {
-        Self {
+    /// Borrow the root and its verified EOS Config reference.
+    pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Option<Self> {
+        schema.structured_config_schema.as_ref()?;
+        Some(Self {
             schema,
             dict: dict_view(store, schema.schema.to_native()),
-        }
+        })
     }
 
     /// Return the root's static dictionary schema.
     pub fn dict(self) -> DictView<'a> {
         self.dict
+    }
+
+    /// Return the EOS Config schema used by custom structured configuration.
+    pub fn structured_config_schema(self) -> DictView<'a> {
+        let Some(index) = self.schema.structured_config_schema.as_ref() else {
+            invalid_schema_id()
+        };
+        dict_view(self.dict.store, index.to_native())
     }
 
     /// Return the identifier and schema associated with a dynamic-key source.

@@ -537,6 +537,37 @@ mod tests {
     }
 
     #[test]
+    fn generators_accept_design_schema_without_eos_config() {
+        let source = StoreSource::from_json(
+            r#"{"avd_design": {"type": "dict", "keys": {
+            "custom_structured_configuration_prefix": {
+                "type": "list", "items": {"type": "str"},
+                "documentation_options": {"table": "custom-structured-configuration"}
+            }
+        }}}"#,
+        )
+        .unwrap();
+        let docs = crate::generation::generate_markdown_documentation(
+            &source,
+            crate::SchemaName::AvdDesign,
+        )
+        .unwrap();
+        assert_eq!(docs.len(), 1);
+        assert!(docs[0].1.contains("custom_structured_configuration_prefix"));
+        let models = crate::generation::generate_python_models(&source, "EosDesigns").unwrap();
+        assert!(models.contains("custom_structured_configuration_prefix"));
+        let rows = crate::generation::generate_schema_explorer_rows(
+            &source,
+            &[crate::SchemaName::AvdDesign],
+        )
+        .unwrap();
+        assert!(
+            rows.iter()
+                .any(|row| row.key_path == "custom_structured_configuration_prefix")
+        );
+    }
+
+    #[test]
     fn traversal_preserves_occurrence_context_and_honors_skips() {
         let store = StoreSource::from_json(
             r#"{

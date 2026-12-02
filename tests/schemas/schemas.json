@@ -109,6 +109,15 @@
             }
           }
         }
+      },
+      "custom_structured_configuration_prefix": {
+        "type": "list",
+        "items": {
+          "type": "str"
+        },
+        "default": [
+          "custom_structured_configuration_"
+        ]
       }
     }
   },

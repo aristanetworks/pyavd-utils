@@ -30,6 +30,9 @@ use crate::compiled::ArchivedCompiledStore;
 use crate::compiled::ArchivedSchemaId;
 use crate::compiled::CompiledStore;
 
+pub(crate) const CUSTOM_STRUCTURED_CONFIGURATION_PREFIX: &str =
+    "custom_structured_configuration_prefix";
+
 enum ArchiveBytes {
     #[cfg(feature = "mmap")]
     Mapped(FileData),
@@ -61,8 +64,8 @@ self_cell!(
 ///
 /// A store either owns aligned archive bytes compiled in this process or retains a native
 /// memory mapping. Views borrow directly from those bytes without deserializing schema nodes into
-/// separate Rust objects. The only mutable derived state is the thread-safe regular-expression
-/// cache.
+/// separate Rust objects. The custom structured configuration schema is bound during compilation.
+/// The only mutable derived state is the thread-safe regular-expression cache.
 pub struct Store {
     archive: ArchiveCell,
     compiled_patterns: Vec<OnceLock<Result<Regex, String>>>,
@@ -156,7 +159,7 @@ impl Store {
                 .archived()
                 .avd_design_root
                 .as_ref()
-                .map(|schema| AvdDesignRootView::new(self, schema))
+                .and_then(|schema| AvdDesignRootView::new(self, schema))
                 .map(SchemaView::AvdDesignRoot);
         }
         self.archived()
@@ -262,6 +265,16 @@ fn validate_integrity(store: &ArchivedCompiledStore) -> Result<(), StoreError> {
             for id in root.dynamic_keys.values() {
                 validate_schema_id(store, *id)?;
             }
+            let expected_config = store.roots.get(&crate::SchemaName::EosConfig);
+            match (expected_config, root.structured_config_schema.as_ref()) {
+                (Some(ArchivedSchemaId::Dict(config_index)), Some(config))
+                    if config_index == config => {}
+                _ => {
+                    return Err(StoreError::InvalidArchive(
+                        "Invalid EOS Config schema reference for the AVD Design root".to_owned(),
+                    ));
+                }
+            }
         }
         _ => {
             return Err(StoreError::InvalidArchive(
@@ -351,14 +364,47 @@ mod tests {
     }
 
     #[test]
-    fn runtime_archives_require_valid_avd_design_root_metadata() {
+    fn runtime_archives_require_the_compiled_structured_config_reference() {
         let source = StoreSource::from_json(
             r#"{
-            "avd_design": {"type": "dict", "dynamic_keys": {"node_type_keys.key": {"type": "int"}}}
+            "avd_design": {"type": "dict", "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}
+            }},
+            "eos_config": {"type": "dict", "keys": {"hostname": {"type": "str"}}}
         }"#,
         )
         .unwrap();
         let compiled = CompiledStore::compile(&source).unwrap();
+        let store = Store::from_bytes(ArchiveBytes::Owned(compiled.to_bytes().unwrap())).unwrap();
+        let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
+            panic!("AVD Design root should be present")
+        };
+        assert!(matches!(
+            root.structured_config_schema().key("hostname"),
+            Some(SchemaView::Str(_))
+        ));
+        for index in [
+            None,
+            Some(u32::MAX),
+            compiled
+                .roots
+                .get(&crate::SchemaName::AvdDesign)
+                .and_then(|id| match id {
+                    SchemaId::Dict(index) => Some(*index),
+                    _ => None,
+                }),
+        ] {
+            let mut invalid = compiled.clone();
+            invalid
+                .avd_design_root
+                .as_mut()
+                .unwrap()
+                .structured_config_schema = index;
+            assert!(matches!(
+                Store::from_bytes(ArchiveBytes::Owned(invalid.to_bytes().unwrap())),
+                Err(StoreError::InvalidArchive(_))
+            ));
+        }
         for root_index in [None, Some(u32::MAX)] {
             let mut invalid = compiled.clone();
             if let Some(root_index) = root_index {
@@ -371,7 +417,7 @@ mod tests {
                 Err(StoreError::InvalidArchive(_))
             ));
         }
-        let mut invalid = compiled;
+        let mut invalid = compiled.clone();
         invalid
             .avd_design_root
             .as_mut()
@@ -380,6 +426,37 @@ mod tests {
             .insert(crate::DynamicKeySource::NodeTypes, SchemaId::Dict(u32::MAX));
         assert!(matches!(
             Store::from_bytes(ArchiveBytes::Owned(invalid.to_bytes().unwrap())),
+            Err(StoreError::InvalidArchive(_))
+        ));
+        let mut invalid_config = compiled.clone();
+        invalid_config
+            .roots
+            .insert(crate::SchemaName::EosConfig, SchemaId::Str(0));
+        assert!(matches!(
+            Store::from_bytes(ArchiveBytes::Owned(invalid_config.to_bytes().unwrap())),
+            Err(StoreError::InvalidArchive(_))
+        ));
+        let without_prefixes = StoreSource::from_json(
+            r#"{"avd_design": {"type": "dict"}, "eos_config": {"type": "dict"}}"#,
+        )
+        .unwrap();
+        let mut without_prefixes = CompiledStore::compile(&without_prefixes).unwrap();
+        assert!(
+            Store::from_bytes(ArchiveBytes::Owned(without_prefixes.to_bytes().unwrap())).is_ok()
+        );
+        without_prefixes
+            .avd_design_root
+            .as_mut()
+            .unwrap()
+            .structured_config_schema = None;
+        assert!(matches!(
+            Store::from_bytes(ArchiveBytes::Owned(without_prefixes.to_bytes().unwrap())),
+            Err(StoreError::InvalidArchive(_))
+        ));
+        let selected =
+            CompiledStore::compile_schema(&source, crate::SchemaName::AvdDesign).unwrap();
+        assert!(matches!(
+            Store::from_bytes(ArchiveBytes::Owned(selected.to_bytes().unwrap())),
             Err(StoreError::InvalidArchive(_))
         ));
     }
@@ -405,7 +482,13 @@ mod tests {
         let archive =
             std::env::temp_dir().join(format!("archive-runtime-{}.rkyv", std::process::id()));
 
-        let source_model = StoreSource::from_json(r#"{"cv_deploy":{"type":"dict"}}"#).unwrap();
+        let source_model = StoreSource::from_json(r#"{
+            "cv_deploy": {"type": "dict"},
+            "eos_designs": {"type": "dict", "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]}
+            }},
+            "eos_cli_config_gen": {"type": "dict", "keys": {"value": {"type": "str"}}}
+        }"#).unwrap();
         let bytes = CompiledStore::compile(&source_model)
             .unwrap()
             .to_bytes()
@@ -416,6 +499,16 @@ mod tests {
             mapped_store.get(crate::SchemaName::CvDeploy),
             Some(SchemaView::Dict(_))
         ));
+
+        assert_eq!(
+            mapped_store
+                .get_schema_info(crate::SchemaName::AvdDesign, &["custom_value".into()], None)
+                .unwrap(),
+            Some(crate::SchemaInfo {
+                schema_type: "str",
+                primary_key: None
+            })
+        );
 
         std::fs::remove_file(archive).unwrap();
     }

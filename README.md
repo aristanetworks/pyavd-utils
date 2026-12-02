@@ -62,6 +62,27 @@ keep string arguments, which are converted alongside source-loading boundaries.
 Store documents silently skip a top-level `avd_meta_schema` entry.
 The dedicated root model uses archive format version 2.
 
+### Custom structured configuration
+
+At the AVD Design root, configured prefixes select EOS Config keys:
+
+```yaml
+custom_structured_configuration_prefix: [custom_, 123]
+custom_router_bgp:
+  as: 65000
+123hostname: leaf1
+```
+
+Input prefixes override schema defaults; an empty list disables matching. Static and exact
+dynamic keys take precedence. Matching values use relaxed validation: types, constraints,
+primary keys, uniqueness, and deprecations are checked. Required fields and conflicts between
+deprecated and replacement keys are checked by full validation of the final merged configuration.
+Diagnostics and coerced output retain the original keys. `resolved_root_keys` includes matched keys with declared EOS Config schemas
+for subsequent schema lookup.
+
+Full-store compilation binds the EOS Config schema to the AVD Design root. Compiling an
+individual schema for documentation or Python generation does not require that dependency.
+
 ### Python model generation
 
 Python model generation selects a `class_name`. Supported

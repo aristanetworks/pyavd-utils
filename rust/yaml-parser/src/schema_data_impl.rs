@@ -50,6 +50,16 @@ impl<'a, 'input: 'a> SchemaDataValue<'a> for &'a Value<'input> {
             _ => None,
         }
     }
+
+    fn as_scalar_string(self) -> Option<Cow<'a, str>> {
+        match self {
+            Value::String(value) => Some(Cow::Borrowed(value.as_ref())),
+            Value::Int(value) => Some(Cow::Owned(value.to_string())),
+            Value::Float(value) => Some(Cow::Owned(value.to_string())),
+            Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
+            _ => None,
+        }
+    }
 }
 
 impl<'a, 'input: 'a> SchemaDataMapping<'a> for YamlMapping<'a, 'input> {

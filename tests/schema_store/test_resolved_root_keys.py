@@ -37,6 +37,7 @@ schema = {
     "type": "dict",
     "keys": {
         "node_type_keys": {"type": "list", "items": source_items},
+        "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]},
         "custom_node_type_keys": {"type": "list", "items": source_items, "default": [{"key": "default_nodes"}]},
     },
     "dynamic_keys": {
@@ -46,7 +47,7 @@ schema = {
 }
 directory = Path(sys.argv[1])
 source, archive = directory / "schemas.json", directory / "schemas.rkyv"
-source.write_text(json.dumps({"avd_design": schema}), encoding="utf-8")
+source.write_text(json.dumps({"avd_design": schema, "eos_config": {"type": "dict", "keys": {"interfaces": selected_schema}}}), encoding="utf-8")
 compile_schema_archive(source, archive)
 init_store_from_file(archive)
 document = json.dumps({
@@ -100,6 +101,24 @@ assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"]).primary_key == "
 assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"], empty_selections) is None
 static_info = get_schema_info(SchemaName.AvdDesign, ["node_type_keys"], selections)
 assert (static_info.schema_type, static_info.primary_key) == ("list", None)
+for prefix in ["custom_", 123]:
+    key = f"{prefix}interfaces"
+    custom_document = json.dumps({"custom_structured_configuration_prefix": [prefix], key: [{"name": "Ethernet1"}]})
+    custom_result = validate_json(custom_document, SchemaName.AvdDesign)
+    assert not custom_result.violations
+    custom_selections = custom_result.resolved_root_keys
+    del custom_result, custom_document
+    assert get_schema_info(SchemaName.AvdDesign, [key], custom_selections).primary_key == "name"
+    assert get_schema_info(SchemaName.AvdDesign, [key, "0", "name"], custom_selections).schema_type == "str"
+    coerced_selections = get_validated_data(
+        json.dumps({"custom_structured_configuration_prefix": [prefix], key: []}), SchemaName.AvdDesign
+    ).validation_result.resolved_root_keys
+    assert get_schema_info(SchemaName.AvdDesign, [key], coerced_selections).primary_key == "name"
+empty_selections = validate_json(
+    '{"custom_structured_configuration_prefix": [], "custom_interfaces": []}', SchemaName.AvdDesign
+).resolved_root_keys
+assert get_schema_info(SchemaName.AvdDesign, ["custom_interfaces"], empty_selections) is None
+
 del result, document
 assert get_schema_info(SchemaName.AvdDesign, ["nodes"], selections).primary_key == "name"
 

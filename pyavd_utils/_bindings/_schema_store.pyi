@@ -21,7 +21,7 @@ class SchemaName:
 
 @final
 class ResolvedRootKeys:
-    """Dynamic root keys resolved by validation, for use with `get_schema_info`."""
+    """Dynamic and custom structured configuration keys resolved by validation."""
 
 class SchemaInfo:
     """Minimal metadata for a resolved schema node."""
@@ -42,17 +42,17 @@ def get_schema_info(
     """
     Return minimal metadata for the schema at the given data path, or `None` if unresolved.
 
-    Pass a validation result's `resolved_root_keys` to resolve its dynamic root keys.
-    Static keys always take precedence.
+    Pass a validation result's `resolved_root_keys` to resolve its dynamic and custom
+    structured configuration keys. Static keys always take precedence.
 
     Args:
         schema_name: `SchemaName.EosConfig` or `SchemaName.AvdDesign`.
         data_path: Path to the data model node. Numeric strings traverse list items;
             an empty path returns metadata for the root dictionary.
-        resolved_root_keys: Dynamic keys resolved by validation against the same schema.
-            When supplied, only these dynamic keys can resolve. When omitted, lookup uses
-            schema defaults, except those for `node_type_keys`, `connected_endpoints_keys`,
-            and `network_services_keys`.
+        resolved_root_keys: Root keys resolved by validation against the same schema.
+            When supplied, lookup resolves only the dynamic and custom structured configuration
+            keys recorded by validation. When omitted, lookup uses schema defaults, except those
+            for `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
 
     Raises:
         RuntimeError: If the shared schema store has not been initialized, if the schema name is

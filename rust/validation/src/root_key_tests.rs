@@ -15,7 +15,7 @@ use crate::StoreValidate as _;
 use crate::StoreValidateInput as _;
 
 fn store() -> Store {
-    Store::from_json(&json!({"avd_design": {
+    Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {
         "type": "dict",
         "keys": {
             "node_type_keys": {"type": "list",
@@ -156,7 +156,10 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
         input[declaration] = json!([{(field): *key}]);
         input[*key] = value.clone();
     }
-    let store = Store::from_json(&json!({"avd_design": schema}).to_string()).unwrap();
+    let store = Store::from_json(
+        &json!({"eos_config": {"type": "dict"}, "avd_design": schema}).to_string(),
+    )
+    .unwrap();
     for return_coerced_data in [false, true] {
         let configuration = Configuration {
             return_coerced_data,
@@ -189,10 +192,12 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
 fn unknown_root_keys_are_not_recorded_as_schema_selections() {
     for allow_other_keys in [false, true] {
         let store = Store::from_json(
-            &json!({"avd_design": {
+            &json!({"eos_config": {"type": "dict", "allow_other_keys": allow_other_keys}, "avd_design": {
                 "type": "dict",
                 "allow_other_keys": allow_other_keys,
-                "keys": {"node_type_keys": {
+                "keys": {
+                    "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]},
+                    "node_type_keys": {
                     "type": "list", "default": [{"key": "absent"}],
                     "items": {"type": "dict", "keys": {"key": {"type": "str"}}}
                 }},
@@ -233,4 +238,105 @@ fn unsupported_sources_are_rejected_when_loading_schema() {
     )
     .unwrap_err();
     assert!(error.to_string().contains("unsupported"));
+}
+
+#[test]
+fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
+    let store = Store::from_json(r#"{
+        "avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
+            "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_", "custom_long_"]},
+            "custom_static": {"type": "bool"},
+            "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
+        }, "dynamic_keys": {"network_services_keys.name": {"type": "str"}}},
+        "eos_config": {"type": "dict", "allow_other_keys": true, "keys": {
+            "interfaces": {"type": "list", "primary_key": "name", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}},
+            "static": {"type": "int"}, "dynamic": {"type": "int"}
+        }}
+    }"#).unwrap();
+    for (input, expected) in [
+        (
+            json!({"custom_static": true, "custom_interfaces": [{"name": "Ethernet1"}], "custom_long_interfaces": null,
+            "custom_unknown": 1, "network_services_keys": [{"name": "custom_dynamic"}], "custom_dynamic": "label"}),
+            vec!["custom_interfaces", "custom_long_interfaces"],
+        ),
+        (
+            json!({"custom_structured_configuration_prefix": [123], "123interfaces": []}),
+            vec!["123interfaces"],
+        ),
+        (
+            json!({"custom_structured_configuration_prefix": ["pré_"], "pré_interfaces": []}),
+            vec!["pré_interfaces"],
+        ),
+        (
+            json!({"custom_structured_configuration_prefix": [], "custom_interfaces": []}),
+            vec![],
+        ),
+    ] {
+        if let Some(key) = expected.first() {
+            let Some(SchemaView::AvdDesignRoot(root)) = store.get(SchemaName::AvdDesign) else {
+                panic!("AVD Design root")
+            };
+            let mapping = input.as_object().unwrap();
+            assert!(root.resolve_keys(mapping, None).into_root_keys().is_empty());
+            let mut resolved = root.resolve_keys(mapping, None);
+            assert!(resolved.get(key, mapping).is_some());
+            assert!(resolved.select_non_static(key, mapping).is_some());
+            assert!(resolved.select_non_static(key, mapping).is_some());
+            let selected = resolved.into_root_keys();
+            assert_eq!(selected.len(), 1);
+            assert!(selected.contains_key(*key));
+        }
+        let json_result = store
+            .validate_value(&input, SchemaName::AvdDesign, None)
+            .unwrap()
+            .result;
+        let (documents, errors) = yaml_parser::parse(&input.to_string());
+        assert_eq!(errors.as_slice(), []);
+        let yaml_result = store
+            .validate_value(&documents[0], SchemaName::AvdDesign, None)
+            .unwrap()
+            .result;
+        drop(documents);
+        let expects_dynamic = input.get("custom_dynamic").is_some();
+        drop(input);
+        for result in [json_result, yaml_result] {
+            assert!(result.errors.is_empty(), "{:?}", result.errors);
+            let resolved = result.resolved_root_keys;
+            assert_eq!(
+                resolved.len(),
+                expected.len() + usize::from(expects_dynamic)
+            );
+            assert!(!resolved.contains_key("custom_static"));
+            assert!(!resolved.contains_key("custom_unknown"));
+            assert_eq!(resolved.contains_key("custom_dynamic"), expects_dynamic);
+            if expects_dynamic {
+                assert!(matches!(
+                    store
+                        .get_schema_from_path_with_resolved_keys(
+                            SchemaName::AvdDesign,
+                            &["custom_dynamic".into()],
+                            &resolved,
+                        )
+                        .unwrap(),
+                    Some(SchemaView::Str(_))
+                ));
+            }
+            for key in &expected {
+                let info = store
+                    .get_schema_info(SchemaName::AvdDesign, &[(*key).into()], Some(&resolved))
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(info.primary_key, Some("name"));
+                let item_info = store
+                    .get_schema_info(
+                        SchemaName::AvdDesign,
+                        &[(*key).into(), "0".into(), "name".into()],
+                        Some(&resolved),
+                    )
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(item_info.schema_type, "str");
+            }
+        }
+    }
 }
