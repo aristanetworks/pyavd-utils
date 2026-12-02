@@ -64,7 +64,6 @@ classes are `EosDesigns`, `EosCliConfigGen`, `EosDesignsFactsProtocol`, and `CvD
 `AVDDesign` and `EOSConfig` select the same schemas as `EosDesigns` and `EosCliConfigGen`.
 The requested class name is used in the output; schema names are selected internally.
 
-
 ### Merge queue
 
 Once the merge queue is enabled for `main`, maintainers can enqueue a pull request after its required reviews and checks pass.
