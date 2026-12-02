@@ -19,7 +19,7 @@ pub(crate) fn validate_node<'a, V: ValidatableValue>(
     schema: StrView<'_>,
     value: &'a V,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> NodeValidation<Cow<'a, str>> {
     // Lenient type check - accept anything coercible to string
     if let Some(string) = value.as_str() {
@@ -62,7 +62,7 @@ fn convert_to_lower_case<'a, V: ValidatableValue>(
     value: &V,
     input: Cow<'a, str>,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) -> Cow<'a, str> {
     if !schema.convert_to_lower_case() {
         return input;
@@ -80,7 +80,7 @@ fn validate_min_length<V: ValidatableValue>(
     value: &V,
     input: &str,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(min_length) = schema.min_length() {
         let length = input.chars().count() as u64;
@@ -102,7 +102,7 @@ fn validate_max_length<V: ValidatableValue>(
     value: &V,
     input: &str,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(max_length) = schema.max_length() {
         let length = input.chars().count() as u64;
@@ -124,7 +124,7 @@ fn validate_pattern<V: ValidatableValue>(
     value: &V,
     input: &str,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(pattern) = schema.pattern() {
         let Some(compiled_pattern) = schema.compiled_pattern() else {

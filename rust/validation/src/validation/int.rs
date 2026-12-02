@@ -16,7 +16,7 @@ pub(crate) fn validate_node<V: ValidatableValue>(
     schema: IntView<'_>,
     value: &V,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> NodeValidation<i64> {
     // Lenient type check - accept anything coercible to int (e.g., "123" -> 123)
     if let Some(integer) = value.as_i64() {
@@ -67,7 +67,7 @@ fn validate_min<V: ValidatableValue>(
     value: &V,
     input: i64,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(min) = schema.min()
         && min > input
@@ -88,7 +88,7 @@ fn validate_max<V: ValidatableValue>(
     value: &V,
     input: i64,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     if let Some(max) = schema.max()
         && max < input

@@ -17,10 +17,11 @@
 //! archive bytes for consumers such as language servers. Compiled archives are generated runtime
 //! artifacts, not a stable interchange format between arbitrary library versions. They remain
 //! uncompressed so memory-mapped pages can be shared by the operating system. The schema data is
-//! immutable; only derived regular expressions are cached per process.
+//! immutable; custom structured configuration references are resolved during compilation, and
+//! regular expressions are cached per process.
 //!
 //! Schema defaults remain borrowed metadata and are never inserted into validated input data.
-//! Concrete dynamic keys depend on input data, so [`AvdDesignRootView::resolve_keys`] resolves them
+//! Concrete dynamic and prefix keys depend on input data, so [`AvdDesignRootView::resolve_keys`] normalizes them
 //! per operation instead of storing them in the archive.
 //!
 //! [`SchemaPath`] addresses source declarations and effective occurrences using typed
@@ -109,6 +110,7 @@ pub use self::generation::generate_schema_explorer_rows;
 pub use self::inherit::Inherit;
 #[cfg(feature = "metaschema")]
 pub use self::metaschema::generate_metaschema_json;
+pub use self::navigation::KeyResolution;
 pub use self::navigation::ResolvedKeys;
 pub use self::navigation::SchemaInfo;
 pub use self::navigation::SchemaPathError;

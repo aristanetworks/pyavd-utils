@@ -78,7 +78,7 @@ pub enum SchemaView<'a> {
     List(ListView<'a>),
     /// Dictionary schema.
     Dict(DictView<'a>),
-    /// AVD Design root with dynamic keys.
+    /// AVD Design root with dynamic keys and custom structured configuration.
     AvdDesignRoot(AvdDesignRootView<'a>),
 }
 
@@ -561,28 +561,39 @@ impl<'a> DictView<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct AvdDesignRootView<'a> {
     schema: &'a ArchivedAvdDesignRoot,
-    dict: DictView<'a>,
+    structured_config_schema: DictView<'a>,
 }
 
 impl<'a> AvdDesignRootView<'a> {
-    /// Borrow the root and its static dictionary schema.
-    pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Self {
-        Self {
+    /// Borrow the root and its verified EOS Config reference.
+    pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Option<Self> {
+        Some(Self {
             schema,
-            dict: dict_view(store, schema.schema.to_native()),
-        }
+            structured_config_schema: dict_view(
+                store,
+                schema.structured_config_schema.as_ref()?.to_native(),
+            ),
+        })
     }
 
     /// Return the root's static dictionary schema.
     pub fn dict(self) -> DictView<'a> {
-        self.dict
+        dict_view(
+            self.structured_config_schema.store,
+            self.schema.schema.to_native(),
+        )
+    }
+
+    /// Return the EOS Config schema used by custom structured configuration.
+    pub fn structured_config_schema(self) -> DictView<'a> {
+        self.structured_config_schema
     }
 
     /// Return the schema associated with a dynamic-key source path.
     pub fn dynamic_key(self, path: &str) -> Option<SchemaView<'a>> {
         self.schema.dynamic_keys.get(path).map(|id| {
             SchemaCursor {
-                store: self.dict.store,
+                store: self.structured_config_schema.store,
                 id: native_schema_id(*id),
             }
             .view()
@@ -592,7 +603,7 @@ impl<'a> AvdDesignRootView<'a> {
     pub fn dynamic_keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
         self.schema.dynamic_keys.iter().map(|(key, id)| {
             let view = SchemaCursor {
-                store: self.dict.store,
+                store: self.structured_config_schema.store,
                 id: native_schema_id(*id),
             }
             .view();

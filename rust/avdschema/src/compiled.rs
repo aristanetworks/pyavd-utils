@@ -232,6 +232,8 @@ pub struct AvdDesignRoot {
     pub schema: u32,
     pub dynamic_keys: IndexMap<String, SchemaId>,
     pub default_dynamic_keys: IndexMap<String, Vec<String>>,
+    /// Required by runtime stores; omitted when compiling for generation.
+    pub structured_config_schema: Option<u32>,
 }
 
 /// Fully resolved schema DAG stored as typed flat tables.
@@ -368,6 +370,8 @@ pub enum SchemaDiagnostic {
         /// Schema path where the cycle was detected.
         schema_path: SchemaPath,
     },
+    /// The AVD Design root requires the EOS Config dictionary.
+    MissingStructuredConfigSchema,
     /// A schema default contains a number unsupported by AVD schema model types.
     UnsupportedDefaultNumber {
         /// Schema path whose effective default is invalid.
@@ -405,6 +409,9 @@ impl std::fmt::Display for SchemaDiagnostic {
                 f,
                 "Schema contains a structural cycle while compiling '{schema_path}'"
             ),
+            Self::MissingStructuredConfigSchema => {
+                f.write_str("The AVD Design root requires an eos_config dictionary schema")
+            }
             Self::UnsupportedDefaultNumber {
                 schema_path,
                 default_path,
@@ -535,13 +542,17 @@ impl<'a> Compiler<'a> {
                 crate::schema_name::canonical_schema_name(name.as_str()) == "avd_design"
             })
         {
-            self.compile_avd_design_root(name)?;
+            self.compile_avd_design_root(name, true)?;
         }
         Ok(self.output)
     }
 
-    /// Compile dynamic keys for the AVD Design root.
-    fn compile_avd_design_root(&mut self, name: &crate::SchemaName) -> Result<(), CompileError> {
+    /// Compile dynamic keys and bind EOS Config for the AVD Design root.
+    fn compile_avd_design_root(
+        &mut self,
+        name: &crate::SchemaName,
+        require_config: bool,
+    ) -> Result<(), CompileError> {
         let Some(SchemaId::Dict(index)) = self.output.roots.get("avd_design") else {
             return Ok(());
         };
@@ -573,10 +584,19 @@ impl<'a> Compiler<'a> {
         )?;
         let default_dynamic_keys =
             default_dynamic_keys(&dynamic_keys, self, &layers, &schema_path)?;
+        let structured_config_schema = if require_config {
+            match self.output.roots.get("eos_config") {
+                Some(SchemaId::Dict(config_index)) => Some(*config_index),
+                _ => return Err(SchemaDiagnostic::MissingStructuredConfigSchema.into()),
+            }
+        } else {
+            None
+        };
         self.output.avd_design_root = Some(AvdDesignRoot {
             schema: index,
             dynamic_keys,
             default_dynamic_keys,
+            structured_config_schema,
         });
         Ok(())
     }
@@ -601,7 +621,7 @@ impl<'a> Compiler<'a> {
             crate::schema_name::canonical_schema_name(schema_name.as_str()).to_owned(),
             id,
         );
-        self.compile_avd_design_root(schema_name)?;
+        self.compile_avd_design_root(schema_name, false)?;
         Ok(self.output)
     }
 
@@ -1247,22 +1267,20 @@ mod tests {
     }
 
     #[test]
-    fn compilation_normalizes_avd_schema_names() {
+    fn full_compilation_binds_structured_config_schema() {
         for (design, config) in [
             ("avd_design", "eos_config"),
             ("eos_designs", "eos_cli_config_gen"),
             ("avd_design", "eos_cli_config_gen"),
             ("eos_designs", "eos_config"),
         ] {
-            let source = StoreSource::from_json(
-                &serde_json::json!({
-                    "base": {"type": "dict", "keys": {"name": {"type": "str"}}},
-                    design: {"type": "dict", "$ref": "base#"},
-                    config: {"type": "dict", "keys": {"hostname": {"type": "str"}}}
-                })
-                .to_string(),
-            )
-            .unwrap();
+            let source = StoreSource::from_json(&serde_json::json!({
+                "base": {"type": "dict", "keys": {
+                    "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}
+                }},
+                design: {"type": "dict", "$ref": "base#"},
+                config: {"type": "dict", "keys": {"hostname": {"type": "str"}}}
+            }).to_string()).unwrap();
             let compiled = CompiledStore::compile(&source).unwrap();
             assert!(compiled.roots.contains_key("avd_design"));
             assert!(compiled.roots.contains_key("eos_config"));
@@ -1302,14 +1320,56 @@ mod tests {
                     ["eos_config"]
                 );
             }
+            assert_eq!(
+                compiled
+                    .avd_design_root
+                    .as_ref()
+                    .unwrap()
+                    .structured_config_schema
+                    .map(SchemaId::Dict),
+                compiled.roots.get("eos_config").copied()
+            );
         }
-        let source = StoreSource::from_json(r#"{"other": {"type": "dict"}}"#).unwrap();
-        assert!(
-            CompiledStore::compile(&source)
-                .unwrap()
-                .avd_design_root
-                .is_none()
+        let source = StoreSource::from_json(
+            r#"{"other": {"type": "dict", "keys": {
+            "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}
+        }}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            CompiledStore::compile(&source).unwrap().avd_design_root,
+            None
         );
+    }
+
+    #[test]
+    fn only_full_compilation_requires_structured_config_schema() {
+        for keys in [
+            serde_json::json!({}),
+            serde_json::json!({
+                "custom_structured_configuration_prefix": {
+                    "type": "list", "items": {"type": "str"}, "default": []
+                }
+            }),
+        ] {
+            let source = StoreSource::from_json(
+                &serde_json::json!({
+                    "avd_design": {"type": "dict", "keys": keys}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let error = CompiledStore::compile(&source).unwrap_err();
+            assert!(matches!(error, CompileError::InvalidSchema(diagnostics)
+                if matches!(diagnostics.iter().next(), Some(SchemaDiagnostic::MissingStructuredConfigSchema))));
+            let selected =
+                CompiledStore::compile_schema(&source, &"avd_design".parse().unwrap()).unwrap();
+            assert_eq!(
+                selected.avd_design_root.unwrap().structured_config_schema,
+                None
+            );
+            assert_eq!(selected.roots.len(), 1);
+        }
     }
 
     #[test]

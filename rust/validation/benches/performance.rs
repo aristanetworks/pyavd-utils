@@ -350,6 +350,9 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
         }},
         "avd_design": {"type": "dict", "keys": {
             "fabric_name": {"type": "str"},
+            "custom_structured_configuration_prefix": {
+                "type": "list", "items": {"type": "str"}, "default": ["custom_"]
+            },
             "network_services_keys": {"type": "list", "default": [{"name": "tenant"}], "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
         }, "dynamic_keys": {"network_services_keys.name": {"type": "list", "$ref": "eos_config#/keys/rows"}}}
     });
@@ -370,6 +373,12 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
         ("static_wide", "eos_config", json!({"settings": values})),
         ("static_nested", "eos_config", json!({"rows": rows})),
         ("dynamic", "avd_design", json!(dynamic)),
+        ("custom", "avd_design", json!({"custom_rows": rows})),
+        (
+            "custom_numeric",
+            "avd_design",
+            json!({"custom_structured_configuration_prefix": [123], "123rows": rows}),
+        ),
     ];
     for (case, schema_name, json_value) in cases {
         let (documents, errors) = yaml_parser::parse(&json_value.to_string());
@@ -385,12 +394,14 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
             .expect("key-path YAML validation must succeed");
         check_diagnostics(&json_result.result, 0);
         check_diagnostics(&yaml_result.result, 0);
-        // Detect a silently skipped schema before measuring it.
+        // Detect a silently skipped dynamic/custom schema before measuring it.
         let (key, invalid) = match case {
             "avd_static" => ("fabric_name", json!({})),
             "static_wide" => ("settings", json!(false)),
             "static_nested" => ("rows", json!(false)),
-            _ => ("tenant_31", json!(false)),
+            "dynamic" => ("tenant_31", json!(false)),
+            "custom" => ("custom_rows", json!([{"name": "row", "settings": false}])),
+            _ => ("123rows", json!([{"name": "row", "settings": false}])),
         };
         let mut invalid_value = json_value.clone();
         invalid_value

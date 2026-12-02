@@ -3,6 +3,7 @@
 // that can be found in the LICENSE file.
 
 use std::borrow::Borrow as _;
+use std::borrow::Cow;
 
 use avdschema::DeprecationView;
 use avdschema::DictView;
@@ -31,7 +32,7 @@ pub(crate) fn validate_node<'a, V: ValidatableValue>(
     schema: DictView<'_>,
     value: &'a V,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) -> NodeValidation<V::Mapping<'a>> {
     if let Some(mapping) = value.as_mapping() {
         validate_duplicate_keys(&mapping, ctx, state);
@@ -47,15 +48,16 @@ pub(crate) fn finish_node_validation<'a, M: ValidatableMapping<'a>>(
     value: &M::Value,
     input: &M,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
     validate_required_keys(schema, value, input, ctx, state);
 }
 
+/// Report backend-discovered duplicate mapping keys at each original source location.
 fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
     input: &M,
     ctx: &mut Context,
-    state: &mut ValidationState,
+    state: &mut ValidationState<'_>,
 ) {
     for duplicate_key in input.duplicate_keys() {
         state.path.push(duplicate_key.key.to_owned());
@@ -66,14 +68,14 @@ fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
     }
 }
 
+/// Report missing required static keys unless relaxed validation or root configuration defers them.
 fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     schema: DictView<'_>,
     value: &M::Value,
     input: &M,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) {
-    // Don't validate required keys if we are below a dict with relaxed validation or if we are at the root level.
     if state.relaxed_validation
         || (ctx.configuration.ignore_required_keys_on_root_dict && state.path.is_empty())
     {
@@ -92,14 +94,18 @@ fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     }
 }
 
-/// Check for deprecation settings in the given schema and return a bool if there was an error that should stop further validation.
+/// Emit a key's deprecation diagnostics and indicate whether value traversal must stop.
+///
+/// Return `true` only for a removed key whose warning gate is enabled. Deprecation warnings
+/// and replacement-key conflicts do not stop other validation. Relaxed validation suppresses
+/// coexistence checks; replacement messages use the current key's optional context prefix.
 pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
     key_schema: SchemaView<'_>,
     key_span: Option<crate::feedback::SourceSpan>,
     key_source: Option<&str>,
     parent_dict_input: &M,
     ctx: &mut Context,
-    state: &ValidationState,
+    state: &ValidationState<'_>,
 ) -> bool {
     if let Some(deprecation) = key_schema.deprecation() {
         if deprecation.removed() {
@@ -111,7 +117,7 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                 state,
                 key_span,
                 key_source,
-                Violation::Removed(removed_from_view(&state.path, deprecation)),
+                Violation::Removed(removed_from_view(state, deprecation)),
             );
             true
         } else {
@@ -120,10 +126,11 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
                     state,
                     key_span.clone(),
                     key_source,
-                    deprecated_from_view(&state.path, deprecation),
+                    deprecated_from_view(state, deprecation),
                 );
             }
-            if !deprecation.allow_with_new_key()
+            if !state.relaxed_validation
+                && !deprecation.allow_with_new_key()
                 && let Some(schema_new_key) = deprecation.new_key()
             {
                 // Split the new_key on ' or ' in case of multiple new keys.
@@ -163,26 +170,47 @@ pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
     }
 }
 
+/// Build a deprecation warning using the original path and the current replacement context.
 fn deprecated_from_view(
-    path: &crate::feedback::Path,
+    state: &ValidationState<'_>,
     deprecation: DeprecationView<'_>,
 ) -> Deprecated {
     Deprecated::from_parts(
-        path,
-        deprecation.new_key(),
+        &state.path,
+        replacement(deprecation, state.key_prefix.unwrap_or_default()).as_deref(),
         deprecation.remove_in_version(),
         deprecation.url(),
     )
 }
 
-fn removed_from_view(path: &crate::feedback::Path, deprecation: DeprecationView<'_>) -> Removed {
+/// Build a removed-key error with its contextual replacement and upgrade metadata.
+fn removed_from_view(state: &ValidationState<'_>, deprecation: DeprecationView<'_>) -> Removed {
     Removed::from_parts(
-        path,
-        deprecation.new_key(),
+        &state.path,
+        replacement(deprecation, state.key_prefix.unwrap_or_default()).as_deref(),
         deprecation.remove_in_version(),
         deprecation.url(),
         deprecation.upgrade_handler(),
     )
+}
+
+/// Borrow the schema's replacement text or prefix each ` or `-separated alternative.
+///
+/// Prefixes apply to replacement paths for the custom root key. Nested checks receive
+/// empty prefix context because their parent path already identifies the custom subtree.
+fn replacement<'a>(deprecation: DeprecationView<'a>, prefix: &str) -> Option<Cow<'a, str>> {
+    deprecation.new_key().map(|key| {
+        if prefix.is_empty() {
+            Cow::Borrowed(key)
+        } else {
+            Cow::Owned(
+                key.split(" or ")
+                    .map(|key| format!("{prefix}{key}"))
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+            )
+        }
+    })
 }
 
 #[cfg(test)]
@@ -210,6 +238,7 @@ mod tests {
     use crate::feedback::Feedback;
     use crate::feedback::SourceSpan;
     use crate::feedback::WarningIssue;
+    use crate::validation::store::StoreValidate as _;
     use crate::validation::test_utils::TestValidate as _;
     use crate::validation::test_utils::get_test_store;
 
@@ -1828,9 +1857,303 @@ mod tests {
         );
     }
 
+    fn custom_structured_configuration_store() -> avdschema::Store {
+        avdschema::Store::from_json(r#"{
+            "avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]},
+                "normal": {"type": "dict", "$ref": "eos_config#"},
+                "patch": {"type": "dict", "$ref": "eos_config#", "relaxed_validation": true},
+                "nested": {"type": "dict", "keys": {"custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}}},
+                "network_services_keys": {"type": "list", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
+            }, "dynamic_keys": {"network_services_keys.name": {"type": "int"}}},
+            "eos_config": {"type": "dict", "keys": {
+                "number": {"type": "int", "max": 100},
+                "settings": {"type": "dict", "keys": {
+                    "name": {"type": "str", "required": true},
+                    "old": {"type": "str", "deprecation": {"warning": true, "new_key": "name"}}
+                }},
+                "retired": {"type": "str", "deprecation": {"warning": true, "removed": true, "new_key": "new or settings.name"}},
+                "old": {"type": "str", "deprecation": {"warning": true, "new_key": "new"}},
+                "new": {"type": "str"}
+            }}
+        }"#).unwrap()
+    }
+
+    #[test]
+    fn custom_structured_configuration_uses_input_and_default_prefixes() {
+        let store = custom_structured_configuration_store();
+        let configuration = Configuration {
+            return_coerced_data: true,
+            return_coercion_infos: true,
+            ..Default::default()
+        };
+        for input in [
+            serde_json::json!({"custom_number": "42"}),
+            serde_json::json!({"custom_structured_configuration_prefix": [123], "123number": "42"}),
+        ] {
+            let mut expected = input.clone();
+            let key = if input.get("custom_number").is_some() {
+                "custom_number"
+            } else {
+                "123number"
+            };
+            expected[key] = 42.into();
+            if expected
+                .get("custom_structured_configuration_prefix")
+                .is_some()
+            {
+                expected["custom_structured_configuration_prefix"] = serde_json::json!(["123"]);
+            }
+            let output = store
+                .validate_value(&input, "avd_design", Some(&configuration))
+                .unwrap();
+            assert_eq!(output.result.errors.as_slice(), []);
+            assert_eq!(output.coerced, Some(expected));
+        }
+        let output = store
+            .validate_value(
+                &serde_json::json!({"custom_number": 101, "custom_unknown": 1, "custom_": 1}),
+                "avd_design",
+                None,
+            )
+            .unwrap();
+        assert_eq!(output.result.errors.len(), 3);
+        assert_eq!(
+            output.result.errors[0].issue,
+            Violation::ValueAboveMaximum {
+                maximum: 100,
+                found: 101
+            }
+            .into()
+        );
+        for error in &output.result.errors[1..] {
+            assert_eq!(error.issue, Violation::UnexpectedKey().into());
+        }
+    }
+
+    #[test]
+    fn dynamic_and_custom_keys_validate_coercible_names_in_json_and_yaml() {
+        let store = custom_structured_configuration_store();
+        let input = serde_json::json!({
+            "custom_structured_configuration_prefix": [123, true, 1.5],
+            "network_services_keys": [{"name": 123}, {"name": true}, {"name": 1.5}],
+            "123": [], "True": [], "1.5": [],
+            "123number": [], "Truenumber": [], "1.5number": []
+        });
+        let json_errors = store
+            .validate_value(&input, "avd_design", None)
+            .unwrap()
+            .result
+            .errors;
+        let input_text = input.to_string();
+        let (yaml, parse_errors) = parse(&input_text);
+        assert_eq!(parse_errors.as_slice(), []);
+        let yaml_errors = store
+            .validate_value(&yaml[0], "avd_design", None)
+            .unwrap()
+            .result
+            .errors;
+        for errors in [json_errors, yaml_errors] {
+            assert_eq!(errors.len(), 6);
+            for (error, key) in
+                errors
+                    .iter()
+                    .zip(["123", "True", "1.5", "123number", "Truenumber", "1.5number"])
+            {
+                assert_eq!(error.path, vec![key.to_owned()].into());
+                assert_eq!(
+                    error.issue,
+                    Violation::InvalidType {
+                        expected: Type::Int,
+                        found: Type::List
+                    }
+                    .into()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn custom_structured_configuration_is_relaxed_and_scoped_to_the_input_root() {
+        let store = custom_structured_configuration_store();
+        let input = serde_json::json!({
+            "custom_settings": {},
+            "custom_number": [],
+            "normal": {"settings": {}, "old": "x", "new": "y"},
+            "patch": {"settings": {}, "old": "x", "new": "y"},
+            "custom_old": "x", "custom_new": "y",
+            "nested": {"custom_structured_configuration_prefix": ["custom_"], "custom_number": 1}
+        });
+        let result = store
+            .validate_value(&input, "avd_design", None)
+            .unwrap()
+            .result;
+        assert_eq!(
+            result
+                .errors
+                .iter()
+                .map(|error| error.path.clone())
+                .collect::<Vec<_>>(),
+            vec![
+                vec!["custom_number".into()].into(),
+                vec!["normal".into(), "settings".into()].into(),
+                vec!["normal".into(), "old".into()].into(),
+                vec!["nested".into(), "custom_number".into()].into(),
+            ]
+        );
+        assert_eq!(
+            result.errors[0].issue,
+            Violation::InvalidType {
+                expected: Type::Int,
+                found: Type::List
+            }
+            .into()
+        );
+        assert_eq!(
+            result.errors[1].issue,
+            Violation::MissingRequiredKey { key: "name".into() }.into()
+        );
+        assert!(matches!(
+            result.errors[2].issue,
+            crate::feedback::ErrorIssue::Violation(Violation::DeprecatedConflict { .. })
+        ));
+        assert_eq!(result.errors[3].issue, Violation::UnexpectedKey().into());
+        assert_eq!(result.warnings.len(), 3);
+        let WarningIssue::Deprecated(deprecated) = &result.warnings[2].issue else {
+            panic!("expected deprecation warning")
+        };
+        assert_eq!(deprecated.replacement, Some("custom_new".to_owned()).into());
+        // Full validation of the final configuration still enforces the deferred checks.
+        let final_result = store
+            .validate_value(&input["patch"], "eos_config", None)
+            .unwrap()
+            .result;
+        assert_eq!(final_result.errors.len(), 2);
+    }
+
+    #[test]
+    fn custom_deprecation_suggestions_use_scoped_prefix_context_in_json_and_yaml() {
+        let store = custom_structured_configuration_store();
+        for (prefixes, prefix) in [
+            (serde_json::json!(["custom_"]), "custom_"),
+            (serde_json::json!([123]), "123"),
+            (serde_json::json!(["cus", "custom_"]), "custom_"),
+            (serde_json::json!(["pré_"]), "pré_"),
+            (serde_json::json!([""]), ""),
+        ] {
+            let old = format!("{prefix}old");
+            let settings = format!("{prefix}settings");
+            let retired = format!("{prefix}retired");
+            let mut input = serde_json::json!({
+                "custom_structured_configuration_prefix": prefixes,
+            });
+            input[&old] = serde_json::json!("x");
+            input[&settings] = serde_json::json!({"old": "x"});
+            input[&retired] = serde_json::json!("x");
+            // Check that the custom context does not escape into subsequent static keys.
+            input["normal"] = serde_json::json!({"old": "x"});
+            let (yaml, parse_errors) = parse(&input.to_string());
+            assert_eq!(parse_errors.as_slice(), []);
+            let json_result = store
+                .validate_value(&input, "avd_design", None)
+                .unwrap()
+                .result;
+            let yaml_result = store
+                .validate_value(&yaml[0], "avd_design", None)
+                .unwrap()
+                .result;
+            for result in [json_result, yaml_result] {
+                assert_eq!(result.warnings.len(), 3);
+                for (warning, (path, replacement)) in result.warnings.iter().zip([
+                    (vec![old.clone()], format!("{prefix}new")),
+                    (vec![settings.clone(), "old".into()], "name".to_owned()),
+                    (vec!["normal".into(), "old".into()], "new".to_owned()),
+                ]) {
+                    assert_eq!(warning.path, path.into());
+                    let WarningIssue::Deprecated(deprecated) = &warning.issue else {
+                        panic!("expected deprecation warning")
+                    };
+                    assert_eq!(deprecated.replacement, Some(replacement).into());
+                }
+                assert_eq!(result.errors.len(), 1);
+                assert_eq!(result.errors[0].path, vec![retired.clone()].into());
+                let crate::feedback::ErrorIssue::Violation(Violation::Removed(removed)) =
+                    &result.errors[0].issue
+                else {
+                    panic!("expected removed-key error")
+                };
+                assert_eq!(
+                    removed.replacement,
+                    Some(format!("{prefix}new or {prefix}settings.name")).into()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn shared_schema_nodes_do_not_enable_custom_keys_on_other_roots_or_children() {
+        let store = avdschema::Store::from_json(r#"{
+            "avd_design": {"type": "dict", "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]}
+            }},
+            "other": {"type": "dict", "$ref": "avd_design#"},
+            "container": {"type": "dict", "keys": {"nested": {"type": "dict", "$ref": "avd_design#"}}},
+            "eos_config": {"type": "dict", "keys": {"number": {"type": "int"}}}
+        }"#).unwrap();
+        for (root, input, path, expected) in [
+            (
+                "avd_design",
+                serde_json::json!({"custom_number": []}),
+                vec!["custom_number"],
+                Violation::InvalidType {
+                    expected: Type::Int,
+                    found: Type::List,
+                },
+            ),
+            (
+                "other",
+                serde_json::json!({"custom_number": []}),
+                vec!["custom_number"],
+                Violation::UnexpectedKey(),
+            ),
+            (
+                "eos_designs",
+                serde_json::json!({"custom_number": []}),
+                vec!["custom_number"],
+                Violation::InvalidType {
+                    expected: Type::Int,
+                    found: Type::List,
+                },
+            ),
+            (
+                "container",
+                serde_json::json!({"nested": {"custom_number": []}}),
+                vec!["nested", "custom_number"],
+                Violation::UnexpectedKey(),
+            ),
+        ] {
+            let (yaml, parse_errors) = parse(&input.to_string());
+            assert_eq!(parse_errors.as_slice(), []);
+            for result in [
+                store.validate_value(&input, root, None).unwrap().result,
+                store.validate_value(&yaml[0], root, None).unwrap().result,
+            ] {
+                assert_eq!(result.errors.len(), 1);
+                assert_eq!(
+                    result.errors[0].path,
+                    path.iter()
+                        .map(|key| (*key).to_owned())
+                        .collect::<Vec<_>>()
+                        .into()
+                );
+                assert_eq!(result.errors[0].issue, expected.clone().into());
+            }
+        }
+    }
     #[test]
     fn shared_schema_nodes_do_not_enable_dynamic_keys_on_other_roots_or_children() {
         let store = avdschema::Store::from_json(r#"{
+            "eos_config": {"type": "dict"},
             "avd_design": {"type": "dict", "keys": {
                 "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
             }, "dynamic_keys": {"node_type_keys.key": {"type": "int"}}},

@@ -104,7 +104,7 @@ impl From<&str> for Path {
     }
 }
 
-/// Display the path as a json path string like outer[1].inner.lst[23]
+/// Display the path using dotted keys and bracketed indices, such as `outer[1].inner.lst[23]`.
 impl Display for Path {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let mut string = String::default();
