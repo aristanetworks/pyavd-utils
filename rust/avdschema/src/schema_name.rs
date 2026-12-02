@@ -12,6 +12,15 @@ use std::borrow::Borrow;
 use std::fmt;
 use std::str::FromStr;
 
+/// Return the current name for a historic AVD schema name.
+pub(crate) fn canonical_schema_name(name: &str) -> &str {
+    match name {
+        "eos_designs" => "avd_design",
+        "eos_cli_config_gen" => "eos_config",
+        _ => name,
+    }
+}
+
 /// A nonempty schema name containing only ASCII letters, digits, underscores and dashes.
 ///
 /// The compatibility grammar permits uppercase and digit-leading names. The private

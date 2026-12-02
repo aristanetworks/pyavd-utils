@@ -13,7 +13,7 @@
       }
     }
   },
-  "model": {
+  "avd_design": {
     "type": "dict",
     "$defs": {
       "concealed": {
@@ -33,7 +33,7 @@
         "$ref": "shared#/keys/base",
         "documentation_options": {"hide_keys": true}
       },
-      "hidden_same": {"type": "dict", "$ref": "model#/$defs/concealed"},
+      "hidden_same": {"type": "dict", "$ref": "avd_design#/$defs/concealed"},
       "plain_hidden": {
         "type": "dict",
         "documentation_options": {"hide_keys": true},

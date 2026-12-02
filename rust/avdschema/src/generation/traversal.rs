@@ -165,6 +165,16 @@ impl SchemaOccurrence<'_> {
         Some(&self.compiled.lists[index as usize])
     }
 
+    /// Return whether this occurrence declares AVD Design dynamic keys.
+    pub(crate) fn has_dynamic_keys(&self) -> bool {
+        self.path.elements().is_empty()
+            && self
+                .compiled
+                .avd_design_root
+                .as_ref()
+                .is_some_and(|root| !root.dynamic_keys.is_empty())
+    }
+
     /// Effective dictionary schema when this occurrence is a dictionary.
     pub(crate) fn dict(&self) -> Option<&DictSchema> {
         let SchemaId::Dict(index) = self.schema_id else {
@@ -225,11 +235,14 @@ impl<'a> SchemaTraverser<'a> {
                     reference: SchemaPath::root(schema_name.clone()),
                     error: error.into(),
                 })?;
-        let root_id = *compiled.roots.get(schema_name.as_str()).ok_or_else(|| {
-            SchemaDiagnostic::StructuralCycle {
+        let root_id = *compiled
+            .roots
+            .get(crate::schema_name::canonical_schema_name(
+                schema_name.as_str(),
+            ))
+            .ok_or_else(|| SchemaDiagnostic::StructuralCycle {
                 schema_path: SchemaPath::root(schema_name.clone()),
-            }
-        })?;
+            })?;
         Ok(Self {
             source,
             compiled,
@@ -355,7 +368,14 @@ impl<'a> SchemaTraverser<'a> {
                     )?;
                 }
                 let dynamic_key_layers = dynamic_child_layers(layers);
-                for (name, child_id) in &dict.dynamic_keys {
+                let dynamic_keys = self
+                    .compiled
+                    .avd_design_root
+                    .as_ref()
+                    .filter(|_| path.elements().is_empty())
+                    .into_iter()
+                    .flat_map(|root| root.dynamic_keys.iter());
+                for (name, child_id) in dynamic_keys {
                     let (source, declared) =
                         dynamic_key_layers.get(name.as_str()).ok_or_else(|| {
                             CompileError::from(SchemaDiagnostic::StructuralCycle {

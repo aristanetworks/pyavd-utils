@@ -280,12 +280,9 @@ impl SchemaVisitor for PythonProjection<'_> {
                     }
                 }
                 SchemaId::Dict(_) => {
-                    let Some(dict) = occurrence.dict() else {
-                        unreachable!("SchemaId identifies a dictionary");
-                    };
                     let root_dynamic_keys = occurrence.relation().is_none()
                         && self.generated_class_name == "EosDesigns";
-                    if !dict.dynamic_keys.is_empty() && !root_dynamic_keys {
+                    if occurrence.has_dynamic_keys() && !root_dynamic_keys {
                         return Err(Self::unsupported(occurrence, "dynamic keys"));
                     }
                 }
