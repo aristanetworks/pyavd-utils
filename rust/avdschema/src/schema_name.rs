@@ -8,7 +8,8 @@
 
 use std::borrow::Borrow;
 use std::fmt;
-use std::hash::{Hash, Hasher};
+use std::hash::Hash;
+use std::hash::Hasher;
 use std::str::FromStr;
 
 /// A supported AVD schema. Historical names resolve to the same identity.
