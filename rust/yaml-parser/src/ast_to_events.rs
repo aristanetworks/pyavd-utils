@@ -86,14 +86,11 @@ fn emit_node_events<'input>(
         }
         Value::Float(float_value) => {
             if !float_value.is_finite() {
-                return Err(AstToEventsError::UnsupportedFloat(*float_value));
+                return Err(AstToEventsError::UnsupportedFloat((*float_value).into()));
             }
             events.push(Event::Scalar {
                 style: ScalarStyle::Plain,
-                value: zmij::Buffer::new()
-                    .format_finite(*float_value)
-                    .to_owned()
-                    .into(),
+                value: float_value.to_string().into(),
                 properties: props.into_boxed_option(),
                 span: node.span,
             });

@@ -1861,7 +1861,6 @@ dependencies = [
  "serde_json",
  "test_schema_store",
  "yaml-parser",
- "zmij",
 ]
 
 [[package]]

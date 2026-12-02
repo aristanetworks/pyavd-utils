@@ -19,7 +19,6 @@ serde_json = { workspace = true, features = [
     "preserve_order",
 ] }
 yaml-parser = { path = "../yaml-parser", default-features = false, features = ["schema-data"] }
-zmij = { workspace = true }
 
 [features]
 default = ["gzip", "regex-perf", "yaml"]

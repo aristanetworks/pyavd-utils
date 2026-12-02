@@ -161,7 +161,7 @@ impl Serializer for ValueSerializer {
         if !v.is_finite() {
             return Err(SerError::UnsupportedFloat(v));
         }
-        Ok(Value::Float(v))
+        Ok(Value::Float(v.into()))
     }
 
     fn serialize_char(self, v: char) -> Result<Self::Ok, Self::Error> {

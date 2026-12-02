@@ -9,10 +9,10 @@ rust-version.workspace = true
 
 [dependencies]
 schema-data = { path = "../schema-data", optional = true }
-derive_more = { workspace = true, features = ["display"] }
+derive_more = { workspace = true, features = ["display", "deref", "from", "into"] }
 serde = { workspace = true, optional = true }
 self_cell = { workspace = true }
-zmij = { workspace = true, optional = true }
+zmij = { workspace = true }
 
 [dev-dependencies]
 avdschema = { path = "../avdschema" }
@@ -24,7 +24,7 @@ yaml_serde = { workspace = true } # Reference backend for compatibility tests an
 default = []
 # Optional storage-neutral data views for schema navigation and validation.
 schema-data = ["dep:schema-data"]
-serde = ["dep:serde", "dep:zmij"]
+serde = ["dep:serde"]
 
 [[bench]]
 name = "parser_bench"
