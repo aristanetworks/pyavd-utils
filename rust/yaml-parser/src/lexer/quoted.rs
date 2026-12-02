@@ -14,7 +14,7 @@ use crate::span::Spanned;
 
 impl<'input> Lexer<'input> {
     /// Check if the current position has a forbidden document marker (`---` or `...`)
-    /// at column 0 followed by whitespace/newline/EOF (YAML spec production c-forbidden [206]).
+    /// at column 0 followed by whitespace/newline/EOF (YAML spec production `c-forbidden [206]`).
     /// Returns true if a forbidden marker was detected, and reports an error.
     fn check_forbidden_marker_in_quoted(&mut self) -> bool {
         // Only check at column 0 (indent 0, no leading spaces consumed yet)

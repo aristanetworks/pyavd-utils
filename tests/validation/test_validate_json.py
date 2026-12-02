@@ -37,7 +37,7 @@ def test_validate_json_with_adhoc_schema() -> None:
 
 
 def test_validate_json_with_adhoc_schema_root_properties() -> None:
-    """Resolve definitions and dynamic keys declared on an ad hoc schema root."""
+    """Resolve root definitions while keeping dynamic keys scoped to AVD Design."""
     schema = {
         "type": "dict",
         "$id": "adhoc",
@@ -55,7 +55,7 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
     assert len(result.violations) == 2
     assert {(tuple(violation.path), violation.message) for violation in result.violations} == {
         (("value",), "The value '1234' is above the maximum allowed '1233'."),
-        (("dynamic",), "The value '1234' is above the maximum allowed '1233'."),
+        (("dynamic",), "Invalid key."),
     }
     assert not result.deprecations
     assert not result.ignored_eos_config_keys

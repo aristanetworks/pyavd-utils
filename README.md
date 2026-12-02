@@ -46,6 +46,17 @@ We welcome contributions to the `pyavd-utils` project. As this is a performance-
 
 Please refer to the main [AVD GitHub repository](https://github.com/aristanetworks/avd) for general contribution guidelines.
 
+### AVD Design schema root
+
+Dynamic keys belong to the AVD Design root. Its compiled model and view keep dynamic
+key declarations separate from ordinary dictionary schemas. Static keys use direct lookup;
+dynamic names are resolved from input values or schema defaults when needed.
+
+Compilation normalizes `eos_designs` and `eos_cli_config_gen` to `avd_design` and `eos_config`.
+Callers may use either spelling; a source store contains only one name from each pair.
+Source references and generated Python class names retain their existing spelling.
+The dedicated root model uses archive format version 2.
+
 ### Merge queue
 
 Once the merge queue is enabled for `main`, maintainers can enqueue a pull request after its required reviews and checks pass.

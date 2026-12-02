@@ -50,6 +50,17 @@ impl<'a, 'input: 'a> SchemaDataValue<'a> for &'a Value<'input> {
             _ => None,
         }
     }
+
+    /// Convert YAML scalars to validation text, rendering integers in decimal regardless of radix.
+    fn as_string(self) -> Option<Cow<'a, str>> {
+        match self {
+            Value::String(value) => Some(Cow::Borrowed(value)),
+            Value::Int(value) => Some(value.to_decimal_string()),
+            Value::Float(value) => Some(Cow::Owned(value.to_string())),
+            Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
+            _ => None,
+        }
+    }
 }
 
 impl<'a, 'input: 'a> SchemaDataMapping<'a> for YamlMapping<'a, 'input> {
@@ -164,6 +175,8 @@ mod tests {
         let source: StoreSource = from_str(
             "
 eos_config:
+  type: dict
+avd_design:
   type: dict
   keys:
     key2:
@@ -326,12 +339,12 @@ items:
     }
 
     #[test]
-    fn get_dynamic_keys_handles_string_sequence_wrong_type_and_missing_root() {
+    fn get_dynamic_keys_handles_scalars_sequences_wrong_type_and_missing_root() {
         let store = Store::from_json(
-            r#"{"test":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"int"},"network_services_keys.name":{"type":"bool"},"custom_node_type_keys.key":{"type":"str"}}}}"#,
+            r#"{"eos_config":{"type":"dict"},"avd_design":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"int"},"network_services_keys.name":{"type":"bool"},"custom_node_type_keys.key":{"type":"str"}}}}"#,
         )
         .unwrap();
-        let Some(SchemaView::Dict(schema)) = store.get("test") else {
+        let Some(SchemaView::AvdDesignRoot(schema)) = store.get("avd_design") else {
             panic!("test schema should be a dictionary")
         };
 
@@ -343,16 +356,17 @@ items:
             vec!["single".to_owned()]
         );
 
-        let sequence_doc =
-            parse_single_document("network_services_keys: [{name: one}, {name: two}]\n");
+        let sequence_doc = parse_single_document(
+            "network_services_keys: [{name: one}, {name: two}, {name: 7}, {name: true}, {name: 1.5}, {name: null}, {name: {}}]\n",
+        );
         let sequence_dynamic_keys =
             resolve_dynamic_keys(schema, (&sequence_doc.value).as_mapping().unwrap(), None);
         assert_eq!(
             sequence_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
-            vec!["one".to_owned(), "two".to_owned()]
+            vec!["one", "two", "7", "True", "1.5"]
         );
 
-        let wrong_type_doc = parse_single_document("custom_node_type_keys: [{key: 7}]\n");
+        let wrong_type_doc = parse_single_document("custom_node_type_keys: [{key: {}}]\n");
         let wrong_type_dynamic_keys =
             resolve_dynamic_keys(schema, (&wrong_type_doc.value).as_mapping().unwrap(), None);
         assert!(wrong_type_dynamic_keys.is_empty());
@@ -369,7 +383,7 @@ items:
     #[test]
     fn schema_keys_include_dynamic_keys_for_parsed_yaml() {
         let store = test_store();
-        let Some(SchemaView::Dict(schema)) = store.get("eos_config") else {
+        let Some(SchemaView::AvdDesignRoot(schema)) = store.get("avd_design") else {
             panic!("eos_config should be a dictionary")
         };
         let doc = parse_single_document(
@@ -383,9 +397,9 @@ key2: value
 
         let dynamic_keys = resolve_dynamic_keys(schema, (&doc.value).as_mapping().unwrap(), None);
 
-        assert_eq!(schema.keys().count() + dynamic_keys.len(), 4);
-        assert!(schema.key("key2").is_some());
-        assert!(schema.key("node_type_keys").is_some());
+        assert_eq!(schema.dict().keys().count() + dynamic_keys.len(), 4);
+        assert!(schema.dict().key("key2").is_some());
+        assert!(schema.dict().key("node_type_keys").is_some());
         assert!(dynamic_keys.contains_key("one"));
         assert!(dynamic_keys.contains_key("two"));
     }
@@ -403,12 +417,12 @@ key2: value
         );
 
         let root = store
-            .get_schema_from_path("eos_config", &[], &doc.value, None)
+            .get_schema_from_path("avd_design", &[], &doc.value, None)
             .unwrap();
-        assert!(matches!(root, Some(SchemaView::Dict(_))));
+        assert!(matches!(root, Some(SchemaView::AvdDesignRoot(_))));
 
         let static_key = store
-            .get_schema_from_path("eos_config", &["key2".to_owned()], &doc.value, None)
+            .get_schema_from_path("avd_design", &["key2".to_owned()], &doc.value, None)
             .unwrap();
         let Some(SchemaView::Str(static_key)) = static_key else {
             panic!("key2 should be a string")
@@ -416,7 +430,7 @@ key2: value
         assert_eq!(static_key.common().description(), Some("this is from key2"));
 
         let dynamic_key = store
-            .get_schema_from_path("eos_config", &["two".to_owned()], &doc.value, None)
+            .get_schema_from_path("avd_design", &["two".to_owned()], &doc.value, None)
             .unwrap();
         let Some(SchemaView::Int(dynamic_key)) = dynamic_key else {
             panic!("two should be a dynamic integer key")
