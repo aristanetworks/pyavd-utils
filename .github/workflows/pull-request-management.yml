@@ -3,6 +3,8 @@ name: "Build and Test Pull Request and main branch"
 
 "on":
   pull_request:
+  merge_group:
+    types: [checks_requested]
 
   push:
     branches:
@@ -25,6 +27,52 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  benchmark_changes:
+    name: Detect benchmark changes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      benchmarks: ${{ steps.filter.outputs.benchmarks }}
+    steps:
+      # PR file detection uses the GitHub API; no checkout or PR code execution is needed.
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4.0.3
+        id: filter
+        if: github.event_name == 'pull_request'
+        with:
+          filters: |
+            benchmarks:
+              - 'rust/**/src/**'
+              - 'rust/**/benches/**'
+              - 'rust/**/build.rs'
+              - '**/Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.cargo/**'
+              - 'tests/schemas/schemas.json'
+              - '.github/workflows/codspeed.yml'
+              - '.github/workflows/pull-request-management.yml'
+
+  required-checks:
+    # Required in branch protection. Keep this name stable.
+    name: required-checks
+    needs:
+      - benchmark_changes
+      - python_coverage
+      - cargo_build_and_test
+      - cargo_wasm
+      - build_and_test_pyavd_utils_wheels
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require all build and test jobs to succeed
+        env:
+          NEEDS_JSON: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS_JSON" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
+          echo "$NEEDS_JSON" | jq -e 'to_entries | all(.value.result == "success")'
+
   python_coverage:
     name: Python coverage
     runs-on: ubuntu-latest
@@ -32,7 +80,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           python-version: "3.14"
       - name: Install Rust toolchain from rust-toolchain.toml
@@ -72,9 +120,9 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain from rust-toolchain.toml
         run: rustup show
-      # This is needed because we have pyo3 tests and our minimum python version is 3.10.
+      # This is needed because we have pyo3 tests and our minimum Python version is 3.11.
       # On some test containers (looking at you windows-latest) the included Python is 3.9.
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.14"
       - name: Install YAML test suite fixture
@@ -85,7 +133,7 @@ jobs:
       - name: Run all tests
         run: cargo test --locked --all-targets --all-features
       - name: Install uv
-        uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         if: |
           matrix.os == 'ubuntu-latest'
       - name: Generate coverage report with cargo llvm-cov
@@ -133,6 +181,19 @@ jobs:
       contents: read
       id-token: write
     uses: $/.github/workflows/codecov.yml
+
+  codspeed:
+    name: Run Rust benchmarks
+    needs: [benchmark_changes, cargo_build_and_test]
+    # Keep main baselines; filter PRs and exclude unsupported merge_group events.
+    if: >-
+      github.repository == 'aristanetworks/pyavd-utils'
+      && (github.event_name == 'push'
+          || (github.event_name == 'pull_request' && needs.benchmark_changes.outputs.benchmarks == 'true'))
+    permissions:
+      contents: read
+      id-token: write
+    uses: $/.github/workflows/codspeed.yml
 
   # --------------------------------------------------------------------- #
   # Build and test cross platform pyavd-utils wheels and upload artifacts

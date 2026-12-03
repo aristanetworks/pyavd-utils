@@ -16,13 +16,15 @@
 //! avoids allocation. Content that requires transformation (escape sequences,
 //! multiline folding) uses owned strings.
 //!
-//! Use [`Node::into_owned()`] or [`Value::into_owned()`] to convert to
-//! `'static` lifetime when you need to store values beyond the input's lifetime.
+//! Use [`Node::clone_into_owned()`] to copy a node into `'static` storage without
+//! consuming it. [`Node::into_owned()`] and [`Value::into_owned()`] consume their
+//! input and reuse existing owned allocations.
 
 use std::borrow::Cow;
 use std::fmt;
 use std::ops::Deref;
 use std::ops::DerefMut;
+use std::sync::Arc;
 
 pub use crate::event::Comment;
 pub use crate::event::Properties;
@@ -252,6 +254,7 @@ mod serde_impls {
                     properties: None,
                     value: elem,
                     span: Span::default(),
+                    source: None,
                     trailing_comment: None,
                 };
                 items.push(SequenceItem::new(Span::default(), node));
@@ -269,12 +272,14 @@ mod serde_impls {
                     properties: None,
                     value: key,
                     span: Span::default(),
+                    source: None,
                     trailing_comment: None,
                 };
                 let value_node = Node {
                     properties: None,
                     value,
                     span: Span::default(),
+                    source: None,
                     trailing_comment: None,
                 };
                 pairs.push(MappingPair::new(Span::default(), key_node, value_node));
@@ -303,12 +308,14 @@ mod serde_impls {
                 properties: None,
                 value: Value::String(std::borrow::Cow::Owned(variant)),
                 span: Span::default(),
+                source: None,
                 trailing_comment: None,
             };
             let value_node = Node {
                 properties: None,
                 value,
                 span: Span::default(),
+                source: None,
                 trailing_comment: None,
             };
             Ok(Value::Mapping(vec![MappingPair::new(
@@ -348,18 +355,21 @@ pub struct Node<'input> {
     pub value: Value<'input>,
     /// Source span covering the semantic value of this node.
     pub span: Span,
+    /// Opaque caller-provided source identifier shared by nodes from the same input.
+    pub source: Option<Arc<str>>,
     /// Same-line comment that trails this node's source representation.
     pub trailing_comment: Option<Box<Comment<'input>>>,
 }
 
 impl<'input> Node<'input> {
-    /// Create a new node with just a value and span (no properties).
+    /// Create a new node with a value, span, and optional source identifier (no properties).
     #[must_use]
-    pub fn new(value: Value<'input>, span: Span) -> Self {
+    pub fn new(value: Value<'input>, span: Span, source: Option<Arc<str>>) -> Self {
         Self {
             properties: None,
             value,
             span,
+            source,
             trailing_comment: None,
         }
     }
@@ -433,8 +443,8 @@ impl<'input> Node<'input> {
 
     /// Create a null node.
     #[must_use]
-    pub fn null(span: Span) -> Self {
-        Self::new(Value::Null, span)
+    pub fn null(span: Span, source: Option<Arc<str>>) -> Self {
+        Self::new(Value::Null, span, source)
     }
 
     /// Returns the anchor if present.
@@ -468,6 +478,64 @@ impl<'input> Node<'input> {
         self.trailing_comment.as_deref()
     }
 
+    /// Copy this node into owned storage without consuming the original.
+    ///
+    /// The result can outlive the input text. Values, keys, properties and comments
+    /// are copied directly into the final AST in one traversal, preserving all
+    /// spans and sharing source identifiers through [`Arc`]. Unlike [`Clone::clone`],
+    /// this converts borrowed strings to owned strings. Use [`Self::into_owned`]
+    /// when the original is no longer needed, to reuse its owned allocations.
+    #[must_use]
+    pub fn clone_into_owned(&self) -> Node<'static> {
+        let value = match &self.value {
+            Value::Null => Value::Null,
+            Value::Bool(value) => Value::Bool(*value),
+            Value::Int(value) => Value::Int(value.clone().into_owned()),
+            Value::Float(value) => Value::Float(*value),
+            Value::String(value) => Value::String(Cow::Owned(value.as_ref().to_owned())),
+            Value::Sequence(items) => Value::Sequence(
+                items
+                    .iter()
+                    .map(|item| SequenceItem {
+                        item_span: item.item_span,
+                        node: item.node.clone_into_owned(),
+                        header_comment: item
+                            .header_comment
+                            .as_deref()
+                            .map(|comment| Box::new(comment.clone().into_owned())),
+                    })
+                    .collect(),
+            ),
+            Value::Mapping(pairs) => Value::Mapping(
+                pairs
+                    .iter()
+                    .map(|pair| MappingPair {
+                        pair_span: pair.pair_span,
+                        key: pair.key.clone_into_owned(),
+                        value: pair.value.clone_into_owned(),
+                        header_comment: pair
+                            .header_comment
+                            .as_deref()
+                            .map(|comment| Box::new(comment.clone().into_owned())),
+                    })
+                    .collect(),
+            ),
+        };
+        Node {
+            properties: self
+                .properties
+                .as_deref()
+                .map(|properties| Box::new(properties.clone().into_owned())),
+            value,
+            span: self.span,
+            source: self.source.clone(),
+            trailing_comment: self
+                .trailing_comment
+                .as_deref()
+                .map(|comment| Box::new(comment.clone().into_owned())),
+        }
+    }
+
     /// Convert this node to an owned version with `'static` lifetime.
     ///
     /// This is useful when you need to store the node beyond the input's lifetime.
@@ -477,6 +545,7 @@ impl<'input> Node<'input> {
             properties: self.properties.map(|props| Box::new((*props).into_owned())),
             value: self.value.into_owned(),
             span: self.span,
+            source: self.source,
             trailing_comment: self
                 .trailing_comment
                 .map(|comment| Box::new((*comment).into_owned())),
@@ -752,12 +821,13 @@ mod tests {
         let span = Span::from_usize_range(0..4);
 
         // Basic node
-        let node1 = Node::new(Value::String(Cow::Borrowed("test")), span);
+        let node1 = Node::new(Value::String(Cow::Borrowed("test")), span, None);
         assert!(!node1.has_anchor());
         assert!(!node1.has_tag());
 
         // Node with anchor (now takes &str directly)
-        let node2 = Node::new(Value::String(Cow::Borrowed("test")), span).with_anchor("myanchor");
+        let node2 =
+            Node::new(Value::String(Cow::Borrowed("test")), span, None).with_anchor("myanchor");
         assert!(node2.has_anchor());
         assert_eq!(node2.anchor(), Some("myanchor"));
         assert_eq!(
@@ -766,8 +836,8 @@ mod tests {
         );
 
         // Node with tag
-        let node3 =
-            Node::new(Value::String(Cow::Borrowed("test")), span).with_tag(Cow::Borrowed("str"));
+        let node3 = Node::new(Value::String(Cow::Borrowed("test")), span, None)
+            .with_tag(Cow::Borrowed("str"));
         assert!(node3.has_tag());
         assert_eq!(
             node3.tag().map(|property| property.value.as_ref()),
@@ -779,7 +849,7 @@ mod tests {
         );
 
         // Null node
-        let node4 = Node::null(span);
+        let node4 = Node::null(span, None);
         assert!(node4.value.is_null());
     }
 
@@ -793,7 +863,7 @@ mod tests {
         assert!(matches!(owned, Value::String(Cow::Owned(str)) if str == "test"));
 
         // Test Node::into_owned - anchors and tags are converted to owned
-        let node = Node::new(Value::String(Cow::Borrowed("test")), span)
+        let node = Node::new(Value::String(Cow::Borrowed("test")), span, None)
             .with_anchor("anchor")
             .with_tag(Cow::Borrowed("tag"));
         let owned_node: Node<'static> = node.into_owned();
@@ -807,10 +877,51 @@ mod tests {
     }
 
     #[test]
+    fn test_clone_into_owned_outlives_input_and_preserves_metadata() {
+        let source: Arc<str> = "fixture.yaml".into();
+        let (copied_borrowed, copied_owned, expected) = {
+            let parsed = crate::ParsedYaml::parse_with_source(
+                String::from(
+                    "items: # mapping header\n  - # item header\n    value: &anchor !custom text # trailing\n    escaped: \"line\\nbreak\"\n    numbers: [null, true, -1, 1.5, 18446744073709551615, 340282366920938463463374607431768211456]\n",
+                ),
+                Some(Arc::clone(&source)),
+            );
+            assert!(parsed.errors().is_empty(), "{:?}", parsed.errors());
+            let node = parsed.documents().first().expect("expected a document");
+            let copied_borrowed: Node<'static> = node.clone_into_owned();
+            let expected = node.clone().into_owned();
+            // Copying must leave the borrowing AST unchanged and usable.
+            assert_eq!(node, &expected);
+            let copied_owned: Node<'static> = expected.clone_into_owned();
+            (copied_borrowed, copied_owned, expected)
+        };
+        // The ParsedYaml owner and its input text have been dropped.
+        assert_eq!(copied_borrowed, expected);
+        assert_eq!(copied_owned, expected);
+        assert!(Arc::ptr_eq(
+            copied_borrowed.source.as_ref().unwrap(),
+            &source
+        ));
+        assert!(Arc::ptr_eq(copied_owned.source.as_ref().unwrap(), &source));
+        let Value::Mapping(pairs) = &copied_borrowed.value else {
+            panic!("expected a mapping");
+        };
+        let pair = pairs.first().expect("expected items pair");
+        assert!(pair.header_comment.is_some());
+        assert!(matches!(&pair.key.value, Value::String(Cow::Owned(key)) if key == "items"));
+        let Value::Sequence(items) = &pair.value.value else {
+            panic!("expected a sequence");
+        };
+        let item = items.first().expect("expected an item");
+        assert!(item.header_comment.is_some());
+        assert_ne!(item.item_span, item.node.span);
+    }
+
+    #[test]
     fn test_into_resolved_alias_root_strips_anchor_only() {
         let span = Span::from_usize_range(0..4);
         let alias_span = Span::from_usize_range(10..12);
-        let node = Node::new(Value::String(Cow::Borrowed("test")), span)
+        let node = Node::new(Value::String(Cow::Borrowed("test")), span, None)
             .with_anchor("anchor")
             .with_tag(Cow::Borrowed("tag"))
             .with_trailing_comment(Comment {

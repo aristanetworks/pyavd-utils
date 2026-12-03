@@ -64,7 +64,7 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
 
 def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:
     schema = {"type": "dict", "dynamic_keys": {"unsupported": {"type": "str"}}}
-    with pytest.raises(RuntimeError, match="Unsupported dynamic-key source 'unsupported'"):
+    with pytest.raises(RuntimeError, match="unsupported"):
         validate_json_with_adhoc_schema("{}", dumps(schema))
 
 

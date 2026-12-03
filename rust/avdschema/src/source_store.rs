@@ -25,7 +25,7 @@ use crate::utils::load::LoadFromFragments as _;
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StoreSource {
     #[serde(flatten)]
-    schemas: HashMap<String, SourceRootSchema>,
+    schemas: HashMap<crate::SchemaName, SourceRootSchema>,
 }
 
 impl StoreSource {
@@ -40,13 +40,16 @@ impl StoreSource {
     ) -> Result<Self, serde_json::Error> {
         let schema = serde_json::from_str::<SourceRootSchema>(schema_json)?;
         Ok(Self {
-            schemas: HashMap::from([(schema_name.to_owned(), schema)]),
+            schemas: HashMap::from([(
+                crate::SchemaName::new(schema_name).map_err(serde::de::Error::custom)?,
+                schema,
+            )]),
         })
     }
 
     /// Return the schema names present in this store.
-    pub fn schema_names(&self) -> Vec<&str> {
-        let mut schema_names: Vec<_> = self.schemas.keys().map(String::as_str).collect();
+    pub fn schema_names(&self) -> Vec<&crate::SchemaName> {
+        let mut schema_names: Vec<_> = self.schemas.keys().collect();
         schema_names.sort_unstable();
         schema_names
     }
@@ -80,6 +83,7 @@ impl StoreSource {
     pub fn new_from_paths(schema_paths: HashMap<String, PathBuf>) -> Result<Self, LoadError> {
         let mut schemas = HashMap::new();
         for (schema_name, schema_path) in schema_paths {
+            let schema_name = crate::SchemaName::new(schema_name)?;
             let schema = if schema_path.is_dir() {
                 SourceRootSchema::from_fragments(&schema_path)?
             } else {
@@ -119,43 +123,57 @@ mod tests {
 
         let json_file_path = get_tmp_file("test_dump_avd_store_resolved.json");
         let json_result = store.to_file(Some(&json_file_path));
-        assert!(json_result.is_ok());
+        assert!(json_result.is_ok(), "{json_file_path:?}: {json_result:?}");
 
         // Now dump as compressed file to see the size difference
         let gzip_file_path = get_tmp_file("test_dump_avd_store_resolved.gz");
         let gzip_result = store.to_file(Some(&gzip_file_path));
-        assert!(gzip_result.is_ok());
+        assert!(gzip_result.is_ok(), "{gzip_file_path:?}: {gzip_result:?}");
 
         #[cfg(feature = "xz2")]
         {
             let xz_file_path = get_tmp_file("test_dump_avd_store_resolved.xz2");
             let xz_result = store.to_file(Some(&xz_file_path));
-            assert!(xz_result.is_ok());
+            assert!(xz_result.is_ok(), "{xz_file_path:?}: {xz_result:?}");
         }
     }
 
     #[test]
     #[cfg(feature = "dump_load_files")]
     fn load_avd_store() {
-        dump_avd_store();
         let store = get_avd_store();
 
-        // Now load the previously dumped files and compare
-        let json_file_path = get_tmp_file("test_dump_avd_store_resolved.json");
+        // Write this test's input files, then load and compare them.
+        let json_file_path = get_tmp_file("test_load_avd_store_resolved.json");
+        let json_write_result = store.to_file(Some(&json_file_path));
+        assert!(
+            json_write_result.is_ok(),
+            "{json_file_path:?}: {json_write_result:?}"
+        );
         let json_result = StoreSource::from_file(Some(&json_file_path));
-        assert!(json_result.is_ok());
+        assert!(json_result.is_ok(), "{json_file_path:?}: {json_result:?}");
         assert_eq!(json_result.unwrap(), *store);
 
-        let gzip_file_path = get_tmp_file("test_dump_avd_store_resolved.gz");
+        let gzip_file_path = get_tmp_file("test_load_avd_store_resolved.gz");
+        let gzip_write_result = store.to_file(Some(&gzip_file_path));
+        assert!(
+            gzip_write_result.is_ok(),
+            "{gzip_file_path:?}: {gzip_write_result:?}"
+        );
         let gzip_result = StoreSource::from_file(Some(&gzip_file_path));
-        assert!(gzip_result.is_ok());
+        assert!(gzip_result.is_ok(), "{gzip_file_path:?}: {gzip_result:?}");
         assert_eq!(gzip_result.unwrap(), *store);
 
         #[cfg(feature = "xz2")]
         {
-            let xz_file_path = get_tmp_file("test_dump_avd_store_resolved.xz2");
+            let xz_file_path = get_tmp_file("test_load_avd_store_resolved.xz2");
+            let xz_write_result = store.to_file(Some(&xz_file_path));
+            assert!(
+                xz_write_result.is_ok(),
+                "{xz_file_path:?}: {xz_write_result:?}"
+            );
             let xz_result = StoreSource::from_file(Some(&xz_file_path));
-            assert!(xz_result.is_ok());
+            assert!(xz_result.is_ok(), "{xz_file_path:?}: {xz_result:?}");
             assert_eq!(xz_result.unwrap(), *store);
         }
     }
@@ -195,7 +213,11 @@ mod tests {
         let store = get_test_store();
 
         assert_eq!(
-            store.schema_names(),
+            store
+                .schema_names()
+                .iter()
+                .map(|name| name.as_str())
+                .collect::<Vec<_>>(),
             ["avd_design", "cv_deploy", "eos_config"]
         );
     }
@@ -213,7 +235,7 @@ mod tests {
         for (property, value) in [
             (
                 "dynamic_keys",
-                serde_json::json!({"names": {"type": "str"}}),
+                serde_json::json!({"node_type_keys.key": {"type": "str"}}),
             ),
             ("$defs", serde_json::json!({"shared": {"type": "str"}})),
             ("$id", serde_json::json!("nested")),
@@ -243,7 +265,7 @@ mod tests {
                     "type": "dict",
                     "$id": "test",
                     "$schema": "avd_meta_schema",
-                    "dynamic_keys": {"names": {"type": "str"}},
+                    "dynamic_keys": {"node_type_keys.key": {"type": "str"}},
                     "$defs": {"shared": {"type": "int"}}
                 }
             }"#,

@@ -9,6 +9,8 @@
 //! individual nodes and edges; recursive walking, path handling, diagnostics,
 //! and output ownership stay here.
 
+use std::borrow::Borrow as _;
+
 use avdschema::DictView;
 use avdschema::ListView;
 use avdschema::SchemaView;
@@ -20,6 +22,7 @@ use crate::feedback::IgnoredEosConfigKey;
 use crate::feedback::Violation;
 use crate::validatable::ValidatableMappingPair as _;
 use crate::validatable::ValidatableSequence as _;
+use crate::validatable::ValidatableSequenceItem as _;
 use crate::validatable::ValidatableValue;
 use crate::validation::NodeValidation;
 use crate::validation::boolean;
@@ -141,7 +144,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                 .context
                 .configuration
                 .return_coerced_data
-                .then(|| value.coerce_str(value_.into_owned())),
+                .then(|| value.coerce_str(value_)),
             NodeValidation::Null => self
                 .context
                 .configuration
@@ -175,15 +178,22 @@ impl<'context, 'store> Validator<'context, 'store> {
             .then(|| Vec::with_capacity(sequence.len()));
 
         for (index, item) in sequence.iter().enumerate() {
+            // A backend may return an owned view. Keep it alive while borrowing its value.
+            let item_view = item.value();
+            let item_value = item_view.borrow();
             state.path.push(index.to_string());
-            list::validate_item_node(schema, item, self.context, state);
+            list::validate_item_node(schema, item_value, self.context, state);
             let coerced_item = if let Some(item_schema) = schema.items() {
-                self.visit(item_schema, item, state)
+                self.visit(item_schema, item_value, state)
             } else {
                 None
             };
             if let Some(ref mut items) = coerced {
-                items.push(coerced_item.unwrap_or_else(|| item.clone_to_coerced()));
+                items.push(
+                    item.coerced_item(
+                        coerced_item.unwrap_or_else(|| item_value.clone_to_coerced()),
+                    ),
+                );
             }
             state.path.pop();
         }
@@ -234,47 +244,38 @@ impl<'context, 'store> Validator<'context, 'store> {
         if !schema.has_schema_keys() {
             if let Some(ref mut items) = coerced_items {
                 for pair in input.iter() {
-                    items.push(pair.coerced_item(pair.value().clone_to_coerced()));
+                    items.push(pair.coerced_item(pair.value().borrow().clone_to_coerced()));
                 }
             }
             return coerced_items;
         }
 
-        let eos_config_schema = if state.path.is_empty()
-            && self.context.configuration.warn_eos_config_keys
-            && let Some(SchemaView::Dict(eos_config_schema)) = self.schema_store.get("eos_config")
-        {
-            Some(eos_config_schema)
-        } else {
-            None
-        };
+        let eos_config_schema = self.eos_config_schema_for_mapping(state);
         let resolved_dynamic_keys = avdschema::resolve_dynamic_keys(
             schema,
             input.as_schema_data_mapping(),
             self.context.configuration.dynamic_key_overrides.as_deref(),
         )
-        .inspect_err(|error| {
-            self.context.add_error_with_span(
-                state,
-                None,
-                crate::feedback::ErrorIssue::InternalError {
-                    message: error.to_string(),
-                },
-            );
-        })
+        .inspect_err(|error| self.record_dynamic_key_error(state, error))
         .ok()?;
         for pair in input.iter() {
             let display_key = pair.display_key();
             let schema_key = pair.schema_key();
             let path_key = schema_key.as_deref().unwrap_or(&display_key);
-            let input_value = pair.value();
+            let input_value_view = pair.value();
+            let input_value = input_value_view.borrow();
             let key_span = pair.key_span();
+            let key_source = pair.key_source();
             state.path.push(path_key.to_owned());
 
             let Some(input_schema_key) = schema_key.as_deref() else {
                 if !schema.allow_other_keys() {
-                    self.context
-                        .add_error_with_span(state, key_span, Violation::UnexpectedKey());
+                    self.context.add_error_with_span(
+                        state,
+                        key_span,
+                        key_source,
+                        Violation::UnexpectedKey(),
+                    );
                 }
                 if let Some(ref mut items) = coerced_items {
                     items.push(pair.coerced_item(input_value.clone_to_coerced()));
@@ -296,6 +297,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                     self.context.add_error_with_span(
                         state,
                         key_span.clone(),
+                        key_source,
                         Violation::UnexpectedKey(),
                     );
                 } else if let Some(eos_config_schema) = eos_config_schema
@@ -305,13 +307,21 @@ impl<'context, 'store> Validator<'context, 'store> {
                     self.context.add_warning_with_span(
                         state,
                         key_span.clone(),
+                        key_source,
                         IgnoredEosConfigKey {},
                     );
                 }
                 None
             };
             let coerced_value = key_schema.and_then(|key_schema| {
-                if dict::check_deprecation(key_schema, key_span, input, self.context, state) {
+                if dict::check_deprecation(
+                    key_schema,
+                    key_span,
+                    key_source,
+                    input,
+                    self.context,
+                    state,
+                ) {
                     None
                 } else {
                     self.visit(key_schema, input_value, state)
@@ -319,16 +329,41 @@ impl<'context, 'store> Validator<'context, 'store> {
             });
 
             if let Some(ref mut items) = coerced_items {
-                items.push(
-                    pair.coerced_item(
-                        coerced_value.unwrap_or_else(|| input_value.clone_to_coerced()),
-                    ),
-                );
+                let coerced_value = coerced_value.unwrap_or_else(|| input_value.clone_to_coerced());
+                items.push(pair.coerced_item(coerced_value));
             }
             state.path.pop();
         }
         self.record_root_dynamic_keys(schema, resolved_dynamic_keys, state);
         coerced_items
+    }
+
+    /// Select the schema used to warn about ignored EOS Config keys at the root.
+    fn eos_config_schema_for_mapping(&self, state: &ValidationState) -> Option<DictView<'store>> {
+        if state.path.is_empty()
+            && self.context.configuration.warn_eos_config_keys
+            && let Some(SchemaView::Dict(schema)) = self.schema_store.get("eos_config")
+        {
+            Some(schema)
+        } else {
+            None
+        }
+    }
+
+    /// Record a dynamic-key source error without attributing it to an input location.
+    fn record_dynamic_key_error(
+        &mut self,
+        state: &ValidationState,
+        error: &avdschema::UnsupportedDynamicKeySource,
+    ) {
+        self.context.add_error_with_span(
+            state,
+            None,
+            None,
+            crate::feedback::ErrorIssue::InternalError {
+                message: error.to_string(),
+            },
+        );
     }
 
     /// Retain root schema selections after visiting children, without borrowing their input.

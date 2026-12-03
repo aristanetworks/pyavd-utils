@@ -12,6 +12,7 @@ from ._types import DynamicKeySource
 Configuration = _validation.Configuration
 Deprecation = _validation.Deprecation
 IgnoredEosConfigKey = _validation.IgnoredEosConfigKey
+SourceSpan = _validation.SourceSpan
 ValidatedDataResult = _validation.ValidatedDataResult
 ValidationResult = _validation.ValidationResult
 Violation = _validation.Violation
@@ -24,6 +25,7 @@ __all__ = [
     "Deprecation",
     "DynamicKeySource",
     "IgnoredEosConfigKey",
+    "SourceSpan",
     "ValidatedDataResult",
     "ValidationResult",
     "Violation",

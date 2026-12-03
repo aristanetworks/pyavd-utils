@@ -3,6 +3,7 @@ name = "python-bindings"
 version.workspace = true
 edition = "2024"
 license.workspace = true
+rust-version.workspace = true
 
 [lints]
 workspace = true
@@ -12,6 +13,7 @@ pyo3-build-config = { workspace = true }
 
 [dev-dependencies]
 avdschema = { path = "../avdschema", features = ["dump_load_files"] }
+criterion = { workspace = true }
 test_schema_store = { path = "../test_schema_store" }
 
 [dependencies]
@@ -21,7 +23,7 @@ avdschema = { path = "../avdschema", default-features = false, features = [
 ] }
 log = { workspace = true }
 passwords = { path = "../passwords", default-features = false, optional = true }
-pyo3 = { workspace = true, features = ["abi3-py310"] }
+pyo3 = { workspace = true, features = ["abi3-py311"] }
 pyo3-log = { workspace = true }
 serde_json = { workspace = true, features = [
     "arbitrary_precision",
@@ -39,3 +41,7 @@ simple-7 = ["dep:passwords", "passwords/simple-7"]
 
 [lib]
 crate-type = ["cdylib", "lib"]
+
+[[bench]]
+name = "performance"
+harness = false

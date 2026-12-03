@@ -1,21 +1,23 @@
 [workspace]
-package.version = "0.0.13"
+package.version = "0.0.14"
 package.license = "Apache-2.0"
+package.rust-version = "1.95"
 
 members = ["rust/*"]
 exclude = ["rust/test_schema_store"]
 resolver = "2"
 
 [workspace.dependencies]
+criterion = { package = "codspeed-criterion-compat", version = "6.1.0" }
 derive_more = { version = "2.0.1" }
 log = { version = "0.4.26" }
 mmap-guard = { version = "0.2.2" }
 ordermap = { version = "1.2.0" }
 indexmap = { version = "2.14.0" }
-pyo3 = { version = "0.29.0" }
-pyo3-build-config = { version = "0.29.0" }
+pyo3 = { version = "0.30.0" }
+pyo3-build-config = { version = "0.30.0" }
 pyo3-log = { version = "0.13.4" }
-fancy-regex = { version = "0.19.2", default-features = false }
+fancy-regex = { version = "0.20.0", default-features = false }
 regex-automata = { version = "0.4.16", default-features = false }
 serde = { version = "1.0.217" }
 serde_json = { version = "1.0.150" }
@@ -35,6 +37,7 @@ lto = true
 unsafe_code = "forbid"
 missing_docs = "deny"
 missing_debug_implementations = "deny"
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(codspeed)"] }
 unreachable_pub = "deny"
 unused_qualifications = "deny"
 deprecated = "deny"

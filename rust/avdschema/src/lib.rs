@@ -22,9 +22,14 @@
 //! Schema defaults remain borrowed metadata and are never inserted into validated input data.
 //! Concrete dynamic keys depend on input data, so [`resolve_dynamic_keys`] resolves them per
 //! operation instead of storing them in the archive.
+//!
+//! [`SchemaPath`] addresses source declarations and effective occurrences using typed
+//! [`SchemaPathElement`] edges. It is distinct from a path through validated input data:
+//! list items have no index and dynamic edges identify a [`DynamicKeySource`], not a concrete
+//! input key. Authored `$ref` strings are parsed when source models are deserialized;
+//! compilation resolves the resulting typed addresses against the source store.
 // TODO: Reevaluate the allow
 #![allow(
-    clippy::empty_structs_with_brackets,
     clippy::empty_enum_variants_with_brackets,
     clippy::iter_over_hash_type,
     clippy::impl_trait_in_params,
@@ -32,15 +37,13 @@
     clippy::module_name_repetitions,
     clippy::multiple_inherent_impl,
     clippy::partial_pub_fields,
-    clippy::pub_underscore_fields,
-    clippy::redundant_type_annotations,
-    clippy::used_underscore_binding,
-    clippy::unwrap_used,
     clippy::tests_outside_test_module,
     reason = "Existing schema models and feature-gated shared test helpers predate workspace lint inheritance"
 )]
 #![deny(unused_crate_dependencies)]
 
+#[cfg(test)]
+use criterion as _;
 // Enable the targeted Unicode Perl tables used by fancy-regex without enabling
 // its broad Unicode property tables.
 use regex_automata as _;
@@ -68,6 +71,9 @@ mod resolve;
     reason = "Legacy source schema model API predates missing-doc enforcement."
 )]
 mod schema;
+mod schema_key;
+mod schema_name;
+mod schema_path;
 mod source_layers;
 #[allow(
     missing_docs,
@@ -91,11 +97,15 @@ pub use self::generation::DocumentationGenerationError;
 #[cfg(feature = "generation")]
 pub use self::generation::GenerationError;
 #[cfg(feature = "generation")]
+pub use self::generation::SchemaExplorerRow;
+#[cfg(feature = "generation")]
 pub use self::generation::generate_markdown_documentation;
 #[cfg(feature = "generation")]
 pub use self::generation::generate_python_models;
 #[cfg(feature = "generation")]
 pub use self::generation::generate_python_models_projection;
+#[cfg(feature = "generation")]
+pub use self::generation::generate_schema_explorer_rows;
 pub use self::inherit::Inherit;
 #[cfg(feature = "metaschema")]
 pub use self::metaschema::generate_metaschema_json;
@@ -117,6 +127,13 @@ pub use self::schema::dict::dynamic_keys::UnsupportedDynamicKeySource;
 pub use self::schema::int;
 pub use self::schema::list;
 pub use self::schema::str;
+pub use self::schema_key::InvalidSchemaKey;
+pub use self::schema_key::SchemaKey;
+pub use self::schema_name::InvalidSchemaName;
+pub use self::schema_name::SchemaName;
+pub use self::schema_path::SchemaPath;
+pub use self::schema_path::SchemaPathElement;
+pub use self::schema_path::SchemaPathParseError;
 pub use self::source_store::SchemaStoreError;
 pub use self::source_store::StoreSource;
 pub use self::store::Store;

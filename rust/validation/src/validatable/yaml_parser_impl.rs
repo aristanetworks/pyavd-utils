@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use yaml_parser::Integer;
 use yaml_parser::MappingPair;
@@ -17,6 +18,7 @@ use super::MappingDuplicateKey;
 use super::ValidatableMapping;
 use super::ValidatableMappingPair;
 use super::ValidatableSequence;
+use super::ValidatableSequenceItem;
 use super::ValidatableValue;
 use super::integral_float_to_i64;
 use crate::feedback::SourceSpan;
@@ -24,6 +26,10 @@ use crate::feedback::SourceSpan;
 // === ValidatableValue for yaml_parser::Node ===
 
 impl<'input> ValidatableValue for Node<'input> {
+    type View<'a>
+        = &'a Self
+    where
+        Self: 'a;
     type Mapping<'a>
         = NodeMapping<'a, 'input>
     where
@@ -34,6 +40,7 @@ impl<'input> ValidatableValue for Node<'input> {
         Self: 'a;
     type Coerced = Node<'static>;
     type CoercedMappingItem = MappingPair<'static>;
+    type CoercedSequenceItem = SequenceItem<'static>;
 
     fn is_null(&self) -> bool {
         matches!(self.value, Value::Null)
@@ -93,7 +100,7 @@ impl<'input> ValidatableValue for Node<'input> {
         }
     }
 
-    fn get(&self, key: &str) -> Option<&Self> {
+    fn get(&self, key: &str) -> Option<Self::View<'_>> {
         match &self.value {
             Value::Mapping(pairs) => {
                 for pair in pairs {
@@ -128,39 +135,39 @@ impl<'input> ValidatableValue for Node<'input> {
     // TODO: Consider a simpler Coerced type where we don't carry unused metadata.
 
     fn coerce_null(&self) -> Self::Coerced {
-        Node::new(Value::Null, self.span)
+        Node::new(Value::Null, self.span, self.source.clone())
     }
 
     fn coerce_bool(&self, value: bool) -> Self::Coerced {
-        Node::new(Value::Bool(value), self.span)
+        Node::new(Value::Bool(value), self.span, self.source.clone())
     }
 
     fn coerce_int(&self, value: i64) -> Self::Coerced {
-        Node::new(Value::Int(Integer::I64(value)), self.span)
-    }
-
-    fn coerce_str(&self, value: String) -> Self::Coerced {
-        Node::new(Value::String(Cow::Owned(value)), self.span)
-    }
-
-    fn coerce_sequence(&self, items: Vec<Self::Coerced>) -> Self::Coerced {
         Node::new(
-            Value::Sequence(
-                items
-                    .into_iter()
-                    .map(|node| SequenceItem::new(node.span, node))
-                    .collect(),
-            ),
+            Value::Int(Integer::I64(value)),
             self.span,
+            self.source.clone(),
         )
     }
 
+    fn coerce_str(&self, value: Cow<'_, str>) -> Self::Coerced {
+        Node::new(
+            Value::String(Cow::Owned(value.into_owned())),
+            self.span,
+            self.source.clone(),
+        )
+    }
+
+    fn coerce_sequence(&self, items: Vec<Self::CoercedSequenceItem>) -> Self::Coerced {
+        Node::new(Value::Sequence(items), self.span, self.source.clone())
+    }
+
     fn coerce_mapping(&self, items: Vec<Self::CoercedMappingItem>) -> Self::Coerced {
-        Node::new(Value::Mapping(items), self.span)
+        Node::new(Value::Mapping(items), self.span, self.source.clone())
     }
 
     fn clone_to_coerced(&self) -> Self::Coerced {
-        self.clone().into_owned()
+        self.clone_into_owned()
     }
 
     fn to_feedback_value(&self) -> crate::feedback::Value {
@@ -191,6 +198,10 @@ impl<'input> ValidatableValue for Node<'input> {
 
     fn is_float(&self) -> bool {
         matches!(self.value, Value::Float(_))
+    }
+
+    fn source(&self) -> Option<&Arc<str>> {
+        self.source.as_ref()
     }
 
     fn source_span(&self) -> Option<SourceSpan> {
@@ -242,7 +253,7 @@ impl<'a, 'input: 'a> ValidatableMapping<'a> for NodeMapping<'a, 'input> {
     type Pair = NodeMappingPair<'a, 'input>;
     type Iter = NodeMappingIter<'a, 'input>;
 
-    fn get(&self, key: &str) -> Option<&Self::Value> {
+    fn get(&self, key: &str) -> Option<<Self::Value as ValidatableValue>::View<'a>> {
         // This is intentionally a linear scan: YAML mappings preserve order
         // and may contain duplicate keys.
         for pair in self.pairs {
@@ -274,17 +285,19 @@ impl<'a, 'input: 'a> ValidatableMapping<'a> for NodeMapping<'a, 'input> {
 
             if let Some(index) = seen_keys.get(key) {
                 if let Some(duplicate_key) = duplicate_keys.get_mut(*index) {
-                    duplicate_key.spans.push(Some(span));
+                    duplicate_key
+                        .locations
+                        .push((pair.key.source.as_deref(), Some(span)));
                 }
             } else {
                 seen_keys.insert(key, duplicate_keys.len());
                 duplicate_keys.push(MappingDuplicateKey {
                     key,
-                    spans: vec![Some(span)],
+                    locations: vec![(pair.key.source.as_deref(), Some(span))],
                 });
             }
         }
-        duplicate_keys.retain(|duplicate_key| duplicate_key.spans.len() > 1);
+        duplicate_keys.retain(|duplicate_key| duplicate_key.locations.len() > 1);
         duplicate_keys
     }
 
@@ -358,20 +371,31 @@ impl<'a, 'input: 'a> ValidatableMappingPair<'a> for NodeMappingPair<'a, 'input> 
     }
 
     /// Return the YAML value associated with this pair.
-    fn value(&self) -> &'a Self::Value {
+    fn value(&self) -> <Self::Value as ValidatableValue>::View<'a> {
         &self.pair.value
     }
 
     /// Build the YAML mapping pair for coerced output.
     ///
-    /// Cheap-cloning everything as most strings are Cow<Borrow> and only replacing value.
+    /// Copy the original key and metadata without cloning the replaced value subtree.
     fn coerced_item(
         &self,
         value: <Self::Value as ValidatableValue>::Coerced,
     ) -> <Self::Value as ValidatableValue>::CoercedMappingItem {
-        let mut pair = self.pair.clone();
-        pair.value = value;
-        pair.into_owned()
+        MappingPair {
+            pair_span: self.pair.pair_span,
+            key: self.pair.key.clone_into_owned(),
+            value,
+            header_comment: self
+                .pair
+                .header_comment
+                .as_deref()
+                .map(|comment| Box::new(comment.clone().into_owned())),
+        }
+    }
+
+    fn key_source(&self) -> Option<&str> {
+        self.pair.key.source.as_deref()
     }
 
     /// Return the span for the original YAML key node.
@@ -387,12 +411,11 @@ impl<'a, 'input: 'a> ValidatableMappingPair<'a> for NodeMappingPair<'a, 'input> 
 
 impl<'a, 'input: 'a> ValidatableSequence<'a> for &'a [SequenceItem<'input>] {
     type Value = Node<'input>;
-    type Iter = SequenceIter<'a, 'input>;
+    type Item = &'a SequenceItem<'input>;
+    type Iter = std::slice::Iter<'a, SequenceItem<'input>>;
 
     fn iter(&self) -> Self::Iter {
-        SequenceIter {
-            inner: <[SequenceItem<'input>]>::iter(self),
-        }
+        <[SequenceItem<'input>]>::iter(self)
     }
 
     fn len(&self) -> usize {
@@ -400,16 +423,22 @@ impl<'a, 'input: 'a> ValidatableSequence<'a> for &'a [SequenceItem<'input>] {
     }
 }
 
-#[derive(Debug)]
-pub struct SequenceIter<'a, 'input> {
-    inner: std::slice::Iter<'a, SequenceItem<'input>>,
-}
+impl<'a, 'input: 'a> ValidatableSequenceItem<'a> for &'a SequenceItem<'input> {
+    type Value = Node<'input>;
 
-impl<'a, 'input: 'a> Iterator for SequenceIter<'a, 'input> {
-    type Item = &'a Node<'input>;
+    fn value(&self) -> &'a Node<'input> {
+        &self.node
+    }
 
-    fn next(&mut self) -> Option<Self::Item> {
-        self.inner.next().map(|item| &item.node)
+    fn coerced_item(&self, value: Node<'static>) -> SequenceItem<'static> {
+        SequenceItem {
+            item_span: self.item_span,
+            node: value,
+            header_comment: self
+                .header_comment
+                .as_deref()
+                .map(|comment| Box::new(comment.clone().into_owned())),
+        }
     }
 }
 
@@ -429,6 +458,7 @@ mod tests {
     use crate::validatable::ValidatableMapping;
     use crate::validatable::ValidatableMappingPair as _;
     use crate::validatable::ValidatableSequence;
+    use crate::validatable::ValidatableSequenceItem as _;
     use crate::validatable::ValidatableValue;
 
     fn make_span() -> yaml_parser::Span {
@@ -436,31 +466,36 @@ mod tests {
     }
 
     fn string_node(string: &str) -> Node<'static> {
-        Node::new(Value::String(Cow::Owned(string.to_owned())), make_span())
+        Node::new(
+            Value::String(Cow::Owned(string.to_owned())),
+            make_span(),
+            None,
+        )
     }
 
     fn int_node(i: i64) -> Node<'static> {
-        Node::new(Value::Int(Integer::I64(i)), make_span())
+        Node::new(Value::Int(Integer::I64(i)), make_span(), None)
     }
 
     fn bool_node(value: bool) -> Node<'static> {
-        Node::new(Value::Bool(value), make_span())
+        Node::new(Value::Bool(value), make_span(), None)
     }
 
     fn float_node(value: f64) -> Node<'static> {
-        Node::new(Value::Float(value), make_span())
+        Node::new(Value::Float(value), make_span(), None)
     }
 
     fn string_node_with_span(string: &str, span: std::ops::Range<u32>) -> Node<'static> {
         Node::new(
             Value::String(Cow::Owned(string.to_owned())),
             yaml_parser::Span::new(span),
+            None,
         )
     }
 
     #[test]
     fn test_yaml_null() {
-        let node = Node::new(Value::Null, make_span());
+        let node = Node::new(Value::Null, make_span(), None);
         assert!(node.is_null());
         assert!(node.as_str().is_none());
         assert!(node.as_mapping().is_none());
@@ -468,13 +503,13 @@ mod tests {
 
     #[test]
     fn test_yaml_scalar_type_checks() {
-        let null = Node::new(Value::Null, make_span());
+        let null = Node::new(Value::Null, make_span(), None);
         let string = string_node("hello");
         let int = int_node(42);
         let bool = bool_node(true);
         let float = float_node(42.0);
-        let sequence = Node::new(Value::Sequence(Vec::new()), make_span());
-        let mapping = Node::new(Value::Mapping(Vec::new()), make_span());
+        let sequence = Node::new(Value::Sequence(Vec::new()), make_span(), None);
+        let mapping = Node::new(Value::Mapping(Vec::new()), make_span(), None);
 
         assert!(string.is_str());
         assert!(int.is_int());
@@ -528,14 +563,14 @@ mod tests {
         ];
 
         for (integer, expected) in values {
-            let node = Node::new(Value::Int(integer), make_span());
+            let node = Node::new(Value::Int(integer), make_span(), None);
             assert_eq!(node.as_str().as_deref(), Some(expected.as_str()));
         }
     }
 
     #[test]
     fn test_yaml_float_to_str_coercion() {
-        let node = Node::new(Value::Float(1.5), make_span());
+        let node = Node::new(Value::Float(1.5), make_span(), None);
         // Float coerces to string
         assert_eq!(node.as_str().as_deref(), Some("1.5"));
     }
@@ -549,14 +584,14 @@ mod tests {
 
     #[test]
     fn test_yaml_float_value_type_is_not_int() {
-        let node = Node::new(Value::Float(1.5), make_span());
+        let node = Node::new(Value::Float(1.5), make_span(), None);
         assert_ne!(node.value_type(), crate::feedback::Type::Int);
     }
 
     #[test]
     fn test_yaml_bool() {
-        let node_true = Node::new(Value::Bool(true), make_span());
-        let node_false = Node::new(Value::Bool(false), make_span());
+        let node_true = Node::new(Value::Bool(true), make_span(), None);
+        let node_false = Node::new(Value::Bool(false), make_span(), None);
         assert_eq!(node_true.as_bool(), Some(true));
         assert_eq!(node_false.as_bool(), Some(false));
         assert_eq!(node_true.as_i64(), Some(1));
@@ -584,6 +619,7 @@ mod tests {
                 MappingPair::new(make_span(), string_node("age"), int_node(30)),
             ]),
             make_span(),
+            None,
         );
 
         let mapping = node.as_mapping().expect("should be a mapping");
@@ -629,6 +665,7 @@ mod tests {
                 ),
             ]),
             make_span(),
+            None,
         );
         let mapping = node.as_mapping().expect("should be a mapping");
 
@@ -637,11 +674,11 @@ mod tests {
         assert_eq!(duplicate_keys.len(), 1);
         assert_eq!(duplicate_keys[0].key, "name");
         assert_eq!(
-            duplicate_keys[0].spans,
+            duplicate_keys[0].locations,
             vec![
-                Some(SourceSpan { start: 0, end: 4 }),
-                Some(SourceSpan { start: 20, end: 24 }),
-                Some(SourceSpan { start: 30, end: 34 }),
+                (None, Some(SourceSpan { start: 0, end: 4 })),
+                (None, Some(SourceSpan { start: 20, end: 24 })),
+                (None, Some(SourceSpan { start: 30, end: 34 })),
             ]
         );
     }
@@ -663,6 +700,7 @@ mod tests {
                 ),
             ]),
             make_span(),
+            None,
         );
         let mapping = node.as_mapping().expect("should be a mapping");
 
@@ -671,10 +709,10 @@ mod tests {
         assert_eq!(duplicate_keys.len(), 1);
         assert_eq!(duplicate_keys[0].key, "name");
         assert_eq!(
-            duplicate_keys[0].spans,
+            duplicate_keys[0].locations,
             vec![
-                Some(SourceSpan { start: 10, end: 14 }),
-                Some(SourceSpan { start: 20, end: 24 }),
+                (None, Some(SourceSpan { start: 10, end: 14 })),
+                (None, Some(SourceSpan { start: 20, end: 24 })),
             ]
         );
     }
@@ -688,15 +726,16 @@ mod tests {
                 SequenceItem::new(make_span(), int_node(3)),
             ]),
             make_span(),
+            None,
         );
 
         let seq = node.as_sequence().expect("should be a sequence");
         assert_eq!(seq.len(), 3);
         assert_eq!(ValidatableSequence::len(&seq), 3);
-        assert!(!seq.is_empty());
+        assert!(!seq.is_empty(), "expected a nonempty sequence, got {seq:?}");
 
         let items: Vec<i64> = ValidatableSequence::iter(&seq)
-            .filter_map(ValidatableValue::as_i64)
+            .filter_map(|item| item.value().as_i64())
             .collect();
         assert_eq!(items, vec![1, 2, 3]);
     }
@@ -714,9 +753,11 @@ mod tests {
                         string_node("value"),
                     )]),
                     make_span(),
+                    None,
                 ),
             )]),
             make_span(),
+            None,
         );
 
         let nested = node.get("nested").expect("should have nested");
@@ -732,17 +773,17 @@ mod tests {
             Value::Mapping(vec![
                 MappingPair::new(
                     make_span(),
-                    Node::new(Value::Null, make_span()),
+                    Node::new(Value::Null, make_span(), None),
                     string_node("null"),
                 ),
                 MappingPair::new(
                     make_span(),
-                    Node::new(Value::Sequence(Vec::new()), make_span()),
+                    Node::new(Value::Sequence(Vec::new()), make_span(), None),
                     string_node("sequence"),
                 ),
                 MappingPair::new(
                     make_span(),
-                    Node::new(Value::Mapping(Vec::new()), make_span()),
+                    Node::new(Value::Mapping(Vec::new()), make_span(), None),
                     string_node("mapping"),
                 ),
                 MappingPair::new(make_span(), float_node(1.5), string_node("float")),
@@ -750,6 +791,7 @@ mod tests {
                 MappingPair::new(make_span(), string_node("kept"), string_node("string")),
             ]),
             make_span(),
+            None,
         );
 
         let mapping = node.as_mapping().expect("should be a mapping");
@@ -788,11 +830,12 @@ mod tests {
                 MappingPair::new(make_span(), int_node(123), string_node("int_key_value")),
                 MappingPair::new(
                     make_span(),
-                    Node::new(Value::Bool(true), make_span()),
+                    Node::new(Value::Bool(true), make_span(), None),
                     string_node("bool_key_value"),
                 ),
             ]),
             make_span(),
+            None,
         );
 
         let mapping = node.as_mapping().expect("should be a mapping");
@@ -808,19 +851,46 @@ mod tests {
     }
 
     #[test]
-    fn test_yaml_coercion_builders_preserve_span() {
-        let original = Node::new(Value::Null, yaml_parser::Span::new(10..20));
-        let item = Node::new(
-            Value::String(Cow::Borrowed("item")),
-            yaml_parser::Span::new(12..16),
+    fn test_yaml_coercion_builders_preserve_source_and_span() {
+        let source: std::sync::Arc<str> = "fixture-a".into();
+        let original = Node::new(
+            Value::Null,
+            yaml_parser::Span::new(10..20),
+            Some(source.clone()),
+        );
+        // For `- item`, the structural span includes `- ` while the node span
+        // covers only `item`. Coercion must preserve these independently.
+        let item = SequenceItem::new(
+            yaml_parser::Span::new(10..16),
+            Node::new(
+                Value::String(Cow::Borrowed("item")),
+                yaml_parser::Span::new(12..16),
+                Some(source.clone()),
+            ),
         );
 
         let coerced_null = original.coerce_null();
         let coerced_bool = original.coerce_bool(true);
         let coerced_int = original.coerce_int(42);
-        let coerced_str = original.coerce_str("value".to_owned());
-        let coerced_sequence = original.coerce_sequence(vec![item]);
+        let coerced_str = original.coerce_str(Cow::Borrowed("value"));
+        let coerced_sequence = original.coerce_sequence(vec![
+            (&item).coerced_item(item.node.coerce_str(Cow::Borrowed("converted"))),
+        ]);
 
+        let coerced_mapping = original.coerce_mapping(Vec::new());
+        for node in [
+            &coerced_null,
+            &coerced_bool,
+            &coerced_int,
+            &coerced_str,
+            &coerced_sequence,
+            &coerced_mapping,
+        ] {
+            assert!(std::sync::Arc::ptr_eq(
+                node.source.as_ref().unwrap(),
+                &source
+            ));
+        }
         assert_eq!(coerced_null.span, original.span);
         assert_eq!(coerced_bool.span, original.span);
         assert_eq!(coerced_int.span, original.span);
@@ -830,15 +900,101 @@ mod tests {
         assert!(matches!(coerced_bool.value, Value::Bool(true)));
         assert!(matches!(coerced_int.value, Value::Int(Integer::I64(42))));
         assert!(matches!(coerced_str.value, Value::String(value) if value == "value"));
-        assert!(matches!(coerced_sequence.value, Value::Sequence(items) if items.len() == 1));
+        let Value::Sequence(items) = &coerced_sequence.value else {
+            panic!("coerce_sequence should create a sequence");
+        };
+        let [coerced_item] = items.as_slice() else {
+            panic!("coerce_sequence should emit one item");
+        };
+        assert_eq!(coerced_item.item_span, yaml_parser::Span::new(10..16));
+        assert_eq!(coerced_item.node.span, yaml_parser::Span::new(12..16));
+        assert_eq!(coerced_item.node.as_str().as_deref(), Some("converted"));
+        assert!(std::sync::Arc::ptr_eq(
+            coerced_item.node.source.as_ref().unwrap(),
+            &source,
+        ));
     }
 
     #[test]
     fn test_yaml_clone_to_coerced_owns_borrowed_data() {
-        let node = Node::new(Value::String(Cow::Borrowed("borrowed")), make_span());
+        let node = Node::new(Value::String(Cow::Borrowed("borrowed")), make_span(), None);
         let coerced = node.clone_to_coerced();
 
         assert!(matches!(coerced.value, Value::String(Cow::Owned(value)) if value == "borrowed"));
+    }
+
+    #[test]
+    fn test_yaml_owned_copy_preserves_nested_ast_and_metadata() {
+        for owned_input in [false, true] {
+            let (copied, expected, key, expected_key) = {
+                let text = String::from("340282366920938463463374607431768211456");
+                let span = yaml_parser::Span::new(1..20);
+                let source: std::sync::Arc<str> = "fixture".into();
+                let comment = yaml_parser::Comment {
+                    text: Cow::Borrowed(text.as_str()),
+                    span,
+                };
+                let leaf = Node::new(
+                    Value::Sequence(
+                        [
+                            Value::Null,
+                            Value::Bool(true),
+                            Value::Float(1.5),
+                            Value::Int(Integer::I64(-1)),
+                            Value::Int(Integer::U64(u64::MAX)),
+                            Value::Int(Integer::I128(i128::MIN)),
+                            Value::Int(Integer::U128(u128::MAX)),
+                            Value::Int(Integer::BigIntStr(Cow::Borrowed(text.as_str()))),
+                            Value::String(Cow::Borrowed(text.as_str())),
+                        ]
+                        .into_iter()
+                        .map(|value| {
+                            SequenceItem::new(span, Node::new(value, span, Some(source.clone())))
+                        })
+                        .collect(),
+                    ),
+                    span,
+                    Some(source.clone()),
+                )
+                .with_anchor(text.as_str())
+                .with_tag(Cow::Borrowed("!custom"))
+                .with_trailing_comment(comment.clone());
+                let node = Node::new(
+                    Value::Mapping(vec![
+                        MappingPair::new(
+                            span,
+                            leaf.clone(), // Complex YAML keys use the same owned-copy path.
+                            Node::new(
+                                Value::Sequence(vec![
+                                    SequenceItem::new(span, leaf)
+                                        .with_header_comment(comment.clone()),
+                                ]),
+                                span,
+                                Some(source),
+                            ),
+                        )
+                        .with_header_comment(comment.clone()),
+                    ]),
+                    span,
+                    None,
+                )
+                .with_trailing_comment(comment);
+                let node = if owned_input { node.into_owned() } else { node };
+                let mapping = node.as_mapping().expect("expected mapping");
+                let pair = mapping.iter().next().expect("expected pair");
+                let key = pair.coerced_item(Node::null(span, None)).key;
+                let expected_key = pair.pair.key.clone().into_owned();
+                (
+                    node.clone_to_coerced(),
+                    node.clone().into_owned(),
+                    key,
+                    expected_key,
+                )
+            };
+            // The source text and original AST have been dropped.
+            assert_eq!(copied, expected);
+            assert_eq!(key, expected_key);
+        }
     }
 
     #[test]
@@ -850,28 +1006,33 @@ mod tests {
                     string_node("items"),
                     Node::new(
                         Value::Sequence(vec![
-                            SequenceItem::new(make_span(), Node::new(Value::Null, make_span())),
+                            SequenceItem::new(
+                                make_span(),
+                                Node::new(Value::Null, make_span(), None),
+                            ),
                             SequenceItem::new(make_span(), bool_node(true)),
                             SequenceItem::new(make_span(), int_node(42)),
                             SequenceItem::new(
                                 make_span(),
-                                Node::new(Value::Int(Integer::U64(u64::MAX)), make_span()),
+                                Node::new(Value::Int(Integer::U64(u64::MAX)), make_span(), None),
                             ),
                             SequenceItem::new(make_span(), float_node(1.5)),
                             SequenceItem::new(make_span(), string_node("text")),
                         ]),
                         make_span(),
+                        None,
                     ),
                 ),
                 MappingPair::new(make_span(), int_node(7), string_node("skipped")),
                 MappingPair::new(make_span(), bool_node(true), string_node("bool key")),
                 MappingPair::new(
                     make_span(),
-                    Node::new(Value::Sequence(Vec::new()), make_span()),
+                    Node::new(Value::Sequence(Vec::new()), make_span(), None),
                     string_node("complex key"),
                 ),
             ]),
             make_span(),
+            None,
         );
 
         let mut expected = std::collections::HashMap::new();
@@ -908,11 +1069,12 @@ mod tests {
                 MappingPair::new(make_span(), int_node(123), string_node("int_key_value")),
                 MappingPair::new(
                     make_span(),
-                    Node::new(Value::Bool(true), make_span()),
+                    Node::new(Value::Bool(true), make_span(), None),
                     string_node("bool_key_value"),
                 ),
             ]),
             make_span(),
+            None,
         );
 
         assert!(node.get("123").is_none());
@@ -925,7 +1087,7 @@ mod tests {
             Value::Mapping(vec![
                 MappingPair::new(
                     yaml_parser::Span::new(1..5),
-                    Node::new(Value::Null, yaml_parser::Span::new(1..1)),
+                    Node::new(Value::Null, yaml_parser::Span::new(1..1), None),
                     string_node("skipped"),
                 ),
                 MappingPair::new(
@@ -933,21 +1095,25 @@ mod tests {
                     Node::new(
                         Value::String(Cow::Borrowed("foo")),
                         yaml_parser::Span::new(10..13),
+                        None,
                     ),
-                    Node::new(Value::Null, yaml_parser::Span::new(15..20)),
+                    Node::new(Value::Null, yaml_parser::Span::new(15..20), None),
                 ),
             ]),
             yaml_parser::Span::new(0..31),
+            None,
         );
         let coerced = original.coerce_mapping(vec![MappingPair::new(
             yaml_parser::Span::new(10..30),
             Node::new(
                 Value::String(Cow::Owned("foo".to_owned())),
                 yaml_parser::Span::new(10..13),
+                None,
             ),
             Node::new(
                 Value::String(Cow::Owned("bar".to_owned())),
                 yaml_parser::Span::new(14..20),
+                None,
             ),
         )]);
 

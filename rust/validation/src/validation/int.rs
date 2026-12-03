@@ -132,10 +132,11 @@ mod tests {
         let input = serde_json::json!({});
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: Violation::InvalidType {
@@ -153,10 +154,11 @@ mod tests {
         let input = Value::Number(serde_json::Number::from(i64::MAX as u64 + 1));
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: Violation::IntegerOutOfRange {
@@ -173,6 +175,7 @@ mod tests {
         let input = yaml_parser::Node::new(
             yaml_parser::Value::Int(yaml_parser::Integer::U64(123)),
             yaml_parser::Span::default(),
+            None,
         );
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
@@ -185,13 +188,15 @@ mod tests {
         let input = yaml_parser::Node::new(
             yaml_parser::Value::Int(yaml_parser::Integer::U64(i64::MAX as u64 + 1)),
             yaml_parser::Span::default(),
+            None,
         );
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: Some(crate::feedback::SourceSpan { start: 0, end: 0 }),
                 issue: Violation::IntegerOutOfRange {
@@ -213,10 +218,11 @@ mod tests {
         };
         let mut ctx = Context::new(Some(&configuration));
         let coerced = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.errors.is_empty());
+        assert_eq!(ctx.result.errors.as_slice(), []);
         assert_eq!(
             ctx.result.infos,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: CoercionNote {
@@ -235,10 +241,11 @@ mod tests {
         let input: Value = "one23".into();
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: Violation::InvalidType {
@@ -263,10 +270,11 @@ mod tests {
         let input_true: Value = true.into();
         let mut true_ctx = Context::new(Some(&configuration));
         let true_coerced = schema.validate(&input_true, &mut true_ctx);
-        assert!(true_ctx.result.errors.is_empty());
+        assert_eq!(true_ctx.result.errors.as_slice(), []);
         assert_eq!(
             true_ctx.result.infos,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: CoercionNote {
@@ -282,10 +290,11 @@ mod tests {
         let input_false: Value = false.into();
         let mut false_ctx = Context::new(Some(&configuration));
         let false_coerced = schema.validate(&input_false, &mut false_ctx);
-        assert!(false_ctx.result.errors.is_empty());
+        assert_eq!(false_ctx.result.errors.as_slice(), []);
         assert_eq!(
             false_ctx.result.infos,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: CoercionNote {
@@ -321,10 +330,11 @@ mod tests {
         let input: Value = 321.into();
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: Violation::InvalidValue {
@@ -357,10 +367,11 @@ mod tests {
         let input: Value = 121.into();
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: Violation::ValueBelowMinimum {
@@ -393,10 +404,11 @@ mod tests {
         let input: Value = 125.into();
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert!(ctx.result.infos.is_empty());
+        assert_eq!(ctx.result.infos.as_slice(), []);
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: Violation::ValueAboveMaximum {
@@ -420,10 +432,11 @@ mod tests {
         let mut ctx = Context::new(Some(&configuration));
         let coerced = schema.validate(&input, &mut ctx);
 
-        assert!(ctx.result.errors.is_empty());
+        assert_eq!(ctx.result.errors.as_slice(), []);
         assert_eq!(
             ctx.result.infos,
             vec![Feedback {
+                source: None,
                 path: vec![].into(),
                 span: None,
                 issue: CoercionNote {
