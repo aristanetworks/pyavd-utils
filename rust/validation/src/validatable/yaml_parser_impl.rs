@@ -72,7 +72,7 @@ impl<'input> ValidatableValue for Node<'input> {
     fn as_i64(&self) -> Option<i64> {
         match &self.value {
             Value::Int(integer) => integer.as_i64(),
-            Value::Float(float) => integral_float_to_i64(*float),
+            Value::Float(float) => integral_float_to_i64((*float).into()),
             Value::String(string) => string.parse().ok(),
             Value::Bool(boolean) => Some(i64::from(*boolean)),
             _ => None,
@@ -178,7 +178,7 @@ impl<'input> ValidatableValue for Node<'input> {
             Value::Int(integer) => integer
                 .as_i64()
                 .map_or_else(|| FV::Str(integer.to_string()), FV::Int),
-            Value::Float(float) => FV::Float(*float),
+            Value::Float(float) => FV::Float((*float).into()),
             Value::String(string) => FV::Str(string.to_string()),
             Value::Sequence(seq) => FV::List(
                 seq.iter()
@@ -482,7 +482,7 @@ mod tests {
     }
 
     fn float_node(value: f64) -> Node<'static> {
-        Node::new(Value::Float(value), make_span(), None)
+        Node::new(Value::Float(value.into()), make_span(), None)
     }
 
     fn string_node_with_span(string: &str, span: std::ops::Range<u32>) -> Node<'static> {
@@ -570,9 +570,28 @@ mod tests {
 
     #[test]
     fn test_yaml_float_to_str_coercion() {
-        let node = Node::new(Value::Float(1.5), make_span(), None);
-        // Float coerces to string
-        assert_eq!(node.as_str().as_deref(), Some("1.5"));
+        for (input, expected) in [
+            ("1.5", "1.5"),
+            ("1.0", "1.0"),
+            ("1e0", "1.0"),
+            ("0.0", "0.0"),
+            ("-0.0", "-0.0"),
+            ("1e20", "1e+20"),
+            ("1e-8", "1e-8"),
+        ] {
+            let (documents, errors) = yaml_parser::parse(input);
+            assert_eq!(errors.as_slice(), []);
+            let node = &documents[0];
+            assert!(matches!(node.value, Value::Float(_)));
+            assert_eq!(node.as_str().as_deref(), Some(expected), "{input}");
+        }
+        for (value, expected) in [
+            (f64::NAN, "NaN"),
+            (f64::INFINITY, "inf"),
+            (f64::NEG_INFINITY, "-inf"),
+        ] {
+            assert_eq!(float_node(value).as_str().as_deref(), Some(expected));
+        }
     }
 
     #[test]
@@ -584,7 +603,7 @@ mod tests {
 
     #[test]
     fn test_yaml_float_value_type_is_not_int() {
-        let node = Node::new(Value::Float(1.5), make_span(), None);
+        let node = Node::new(Value::Float(1.5.into()), make_span(), None);
         assert_ne!(node.value_type(), crate::feedback::Type::Int);
     }
 
@@ -939,7 +958,7 @@ mod tests {
                         [
                             Value::Null,
                             Value::Bool(true),
-                            Value::Float(1.5),
+                            Value::Float(1.5.into()),
                             Value::Int(Integer::I64(-1)),
                             Value::Int(Integer::U64(u64::MAX)),
                             Value::Int(Integer::I128(i128::MIN)),

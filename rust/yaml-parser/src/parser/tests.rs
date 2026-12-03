@@ -162,7 +162,7 @@ fn test_parse_number_values() {
     let (docs_, errors_) = parse("3.45");
     assert_eq!(errors_.as_slice(), []);
     assert_eq!(docs_.len(), 1);
-    assert_eq!(docs_.first().unwrap().value, Value::Float(3.45));
+    assert_eq!(docs_.first().unwrap().value, Value::Float(3.45.into()));
 }
 
 #[test]
@@ -389,7 +389,7 @@ fn test_event_parser_typed_scalars() {
         ("42", |v| matches!(v, Value::Int(Integer::I64(42)))),
         (
             "3.14",
-            |v| matches!(v, Value::Float(f) if (*f - 3.14).abs() < 0.001),
+            |v| matches!(v, Value::Float(f) if (f64::from(*f) - 3.14).abs() < 0.001),
         ),
     ];
 
@@ -529,7 +529,7 @@ fn test_invalid_explicit_builtin_tags_report_error_and_recover_to_string() {
 #[test]
 fn test_explicit_builtin_tags_accept_valid_yaml_lexemes() {
     let cases = [
-        ("!!float 42", Value::Float(42.0)),
+        ("!!float 42", Value::Float(42.0.into())),
         ("!!null ~", Value::Null),
         (
             "-0x80000000000000000000000000000000",

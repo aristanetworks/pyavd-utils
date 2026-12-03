@@ -31,6 +31,19 @@ pub use crate::event::Properties;
 pub use crate::event::Property;
 use crate::span::Span;
 
+/// A YAML float with round-trippable formatting for finite values.
+#[derive(
+    Debug, Clone, Copy, PartialEq, derive_more::Deref, derive_more::From, derive_more::Into,
+)]
+#[repr(transparent)]
+pub struct Float(f64);
+
+impl fmt::Display for Float {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(zmij::Buffer::new().format(self.0))
+    }
+}
+
 /// Integer value representation used by `Value::Int`.
 ///
 /// This allows representing a wide range of integer values while still
@@ -130,7 +143,7 @@ mod serde_impls {
                     // Fall back to string for very large integers.
                     Integer::BigIntStr(text) => serializer.serialize_str(text.as_ref()),
                 },
-                Value::Float(float_value) => serializer.serialize_f64(*float_value),
+                Value::Float(float_value) => serializer.serialize_f64((*float_value).into()),
                 Value::String(string_value) => serializer.serialize_str(string_value.as_ref()),
                 Value::Sequence(items) => {
                     let mut seq = serializer.serialize_seq(Some(items.len()))?;
@@ -219,7 +232,7 @@ mod serde_impls {
         where
             E: serde::de::Error,
         {
-            Ok(Value::Float(v))
+            Ok(Value::Float(v.into()))
         }
 
         fn visit_str<E>(self, v: &str) -> Result<Self::Value, E>
@@ -704,7 +717,7 @@ pub enum Value<'input> {
     Int(Integer<'input>),
 
     /// A floating-point value
-    Float(f64),
+    Float(Float),
 
     /// A string value (quoted or unquoted)
     ///
@@ -776,7 +789,7 @@ mod tests {
 
         assert!(Value::Bool(true).is_scalar());
         assert!(Value::Int(Integer::I64(42)).is_scalar());
-        assert!(Value::Float(1.5).is_scalar());
+        assert!(Value::Float(1.5.into()).is_scalar());
         assert!(Value::String(Cow::Borrowed("hello")).is_scalar());
 
         assert!(Value::<'_>::Sequence(vec![]).is_collection());

@@ -86,7 +86,7 @@ fn emit_node_events<'input>(
         }
         Value::Float(float_value) => {
             if !float_value.is_finite() {
-                return Err(AstToEventsError::UnsupportedFloat(*float_value));
+                return Err(AstToEventsError::UnsupportedFloat((*float_value).into()));
             }
             events.push(Event::Scalar {
                 style: ScalarStyle::Plain,

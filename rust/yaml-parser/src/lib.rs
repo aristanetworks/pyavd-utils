@@ -216,6 +216,7 @@ pub use span::usize_to_indent;
 pub use span::usize_to_pos;
 pub use stream::Stream;
 pub use value::Comment;
+pub use value::Float;
 pub use value::Integer;
 pub use value::MappingPair;
 pub use value::Node;

@@ -39,7 +39,7 @@ impl<'input> ResolvedScalar<'input> {
             Self::Null => Value::Null,
             Self::Bool(value) => Value::Bool(value),
             Self::Int(value) => Value::Int(value),
-            Self::Float(value) => Value::Float(value),
+            Self::Float(value) => Value::Float(value.into()),
             Self::String(value) => Value::String(value),
         }
     }

@@ -9,9 +9,10 @@ rust-version.workspace = true
 
 [dependencies]
 schema-data = { path = "../schema-data", optional = true }
-derive_more = { workspace = true, features = ["display"] }
+derive_more = { workspace = true, features = ["display", "deref", "from", "into"] }
 serde = { workspace = true, optional = true }
 self_cell = { workspace = true }
+zmij = { workspace = true }
 
 [dev-dependencies]
 avdschema = { path = "../avdschema" }

@@ -2025,6 +2025,7 @@ dependencies = [
  "self_cell",
  "serde",
  "yaml_serde",
+ "zmij",
 ]
 
 [[package]]
