@@ -130,6 +130,15 @@
       "rangeStrategy": "bump"
     },
     {
+      "description": "Group Ruff updates across Python and pre-commit",
+      "matchManagers": ["pep621", "pre-commit"],
+      "matchPackageNames": ["ruff", "astral-sh/ruff-pre-commit"],
+      "groupName": "Ruff",
+      "groupSlug": "ruff",
+      "minimumGroupSize": 2,
+      "commitMessagePrefix": "CI: "
+    },
+    {
       "description": "Let Cargo and uv enforce release age during lockfile maintenance",
       "matchManagers": [
         "cargo",
