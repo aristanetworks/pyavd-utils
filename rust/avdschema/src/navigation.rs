@@ -14,6 +14,7 @@ use schema_data::SchemaDataMapping;
 use schema_data::SchemaDataSequence as _;
 use schema_data::SchemaDataValue;
 
+use crate::AvdDesignRootView;
 use crate::DeprecationView;
 use crate::DictView;
 use crate::DynamicKeyOverrides;
@@ -35,14 +36,15 @@ impl Store {
     /// Path resolution is performed without caller-provided data or dynamic-key overrides.
     /// For `avd_design`, empty `node_type_keys`, `connected_endpoints_keys`, and
     /// `network_services_keys` lists suppress the corresponding dynamic-key defaults.
-    /// Other schema-default resolution follows the existing navigation rules.
     /// Numeric path components traverse list items.
     pub fn get_schema_info(
         &self,
         schema_name: &str,
         data_path: &[String],
     ) -> Result<Option<SchemaInfo<'_>>, SchemaPathError> {
-        let empty_data = if schema_name == "avd_design" {
+        let name = crate::SchemaName::new(schema_name)
+            .map_err(|_error| SchemaPathError::InvalidSchemaName(schema_name.to_owned()))?;
+        let empty_data = if name == crate::SchemaName::AvdDesign {
             serde_json::json!({
                 "node_type_keys": [],
                 "connected_endpoints_keys": [],
@@ -60,7 +62,7 @@ impl Store {
             SchemaView::Int(_) => ("int", None),
             SchemaView::Str(_) => ("str", None),
             SchemaView::List(schema) => ("list", schema.primary_key()),
-            SchemaView::Dict(_) => ("dict", None),
+            SchemaView::Dict(_) | SchemaView::AvdDesignRoot(_) => ("dict", None),
         };
         Ok(Some(SchemaInfo {
             schema_type,
@@ -70,9 +72,12 @@ impl Store {
 
     /// Return the effective schema covering a data path.
     ///
-    /// Dynamic keys are resolved at the root dictionary from the supplied
-    /// data and optional caller overrides. Nested dynamic keys are not
-    /// supported, matching the existing path-helper contract.
+    /// Dynamic keys are resolved at the AVD Design root from the supplied data and
+    /// optional overrides. Static keys use direct lookup; numeric path components select list items.
+    ///
+    /// An empty path selects the root, and absent child schemas return `None`. Unknown
+    /// roots, non-dictionary input for a dictionary root, and traversal through scalars
+    /// return a path error.
     pub fn get_schema_from_path<'store, 'input, V>(
         &'store self,
         schema_name: &str,
@@ -90,21 +95,22 @@ impl Store {
         let Some(root_key) = path.next() else {
             return Ok(Some(view));
         };
-        let SchemaView::Dict(root_schema) = view else {
-            return Err(SchemaPathError::SchemaNotDict);
-        };
         let input = data_value
             .as_mapping()
             .ok_or(SchemaPathError::ValueNotADict)?;
-        view = if let Some(static_schema) = root_schema.key(root_key) {
-            static_schema
-        } else {
-            let dynamic_keys = resolve_dynamic_keys(root_schema, input, dynamic_key_overrides);
-            let Some(dynamic_schema) = dynamic_keys.get(root_key).copied() else {
-                return Ok(None);
-            };
-            dynamic_schema
+        let root_child = match view {
+            SchemaView::Dict(schema) => schema.key(root_key),
+            SchemaView::AvdDesignRoot(schema) => schema.dict().key(root_key).or_else(|| {
+                schema
+                    .resolve_keys(input, dynamic_key_overrides)
+                    .get(root_key)
+            }),
+            _ => return Err(SchemaPathError::SchemaNotDict),
         };
+        let Some(root_child) = root_child else {
+            return Ok(None);
+        };
+        view = root_child;
 
         for component in path {
             view = match view {
@@ -121,7 +127,10 @@ impl Store {
                     items
                 }
                 SchemaView::List(_) => return Ok(None),
-                SchemaView::Bool(_) | SchemaView::Int(_) | SchemaView::Str(_) => {
+                SchemaView::Bool(_)
+                | SchemaView::Int(_)
+                | SchemaView::Str(_)
+                | SchemaView::AvdDesignRoot(_) => {
                     return Err(SchemaPathError::InvalidTraversal);
                 }
             };
@@ -147,12 +156,13 @@ pub enum SchemaPathError {
     InvalidTraversal,
 }
 
-/// Resolve the concrete keys covered by an effective dictionary's dynamic keys.
+/// Resolve the concrete keys covered by the AVD Design root's dynamic keys.
 ///
-/// Input values take precedence over schema defaults. Caller overrides are
-/// applied last. Removed dynamic-key schemas are excluded.
+/// Input values take precedence over schema defaults. Defaults are used only when the
+/// source root is absent; present sources with no usable values suppress them. Caller
+/// overrides are applied last. Removed dynamic-key schemas are excluded.
 pub fn resolve_dynamic_keys<'store, 'input, M>(
-    schema: DictView<'store>,
+    schema: AvdDesignRootView<'store>,
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
 ) -> OrderMap<String, SchemaView<'store>>
@@ -193,33 +203,86 @@ where
     resolved
 }
 
+/// Concrete dynamic names for the AVD Design root, alongside its borrowed static keys.
+#[derive(Debug)]
+pub struct ResolvedKeys<'store> {
+    schema: DictView<'store>,
+    keys: OrderMap<String, SchemaView<'store>>,
+}
+
+impl<'store> ResolvedKeys<'store> {
+    /// Look up a concrete key, preferring static keys over dynamic names.
+    #[inline]
+    pub fn get(&self, key: &str) -> Option<SchemaView<'store>> {
+        self.schema.key(key).or_else(|| self.keys.get(key).copied())
+    }
+}
+
+impl<'store> AvdDesignRootView<'store> {
+    /// Resolve dynamic names from input values, schema defaults, and caller overrides.
+    pub fn resolve_keys<'input, M>(
+        self,
+        input: M,
+        overrides: Option<&DynamicKeyOverrides>,
+    ) -> ResolvedKeys<'store>
+    where
+        M: SchemaDataMapping<'input>,
+    {
+        ResolvedKeys {
+            schema: self.dict(),
+            keys: resolve_dynamic_keys(self, input, overrides),
+        }
+    }
+}
+
+/// Read string dynamic names at a dotted path, preserving input order and duplicates.
+///
+/// Return `None` only when the source root is absent, allowing schema-default fallback.
+/// A present root with no reachable string values returns `Some` with no names, so
+/// missing descendants and unusable sources preserve the input's suppression of defaults.
 fn dynamic_values_at_path<'input, M>(key_path: &str, input: M) -> Option<Vec<String>>
 where
     M: SchemaDataMapping<'input>,
 {
     let mut path = key_path.split('.');
-    path.next()
-        .and_then(|root_key| input.get(root_key).map(|value| (root_key, value)))
-        .map(|(root_key, value)| {
-            value
-                .walk(path, Some(&mut vec![root_key.to_owned()]))
-                .into_values()
-                .flat_map(|value| {
-                    if let Some(string) = value.as_str() {
-                        return vec![string.to_owned()];
-                    }
-                    value
-                        .as_sequence()
-                        .map(|items| {
-                            items
-                                .iter()
-                                .filter_map(|item| item.as_str().map(ToOwned::to_owned))
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                })
-                .collect()
-        })
+    let value = input.get(path.next()?)?;
+    let mut values = Vec::new();
+    collect_dynamic_values(value, path, &mut values);
+    Some(values)
+}
+
+/// Collect string names and lists of strings at a path, branching over lists of dictionaries.
+fn collect_dynamic_values<'input, 'path, V: SchemaDataValue<'input>>(
+    value: V,
+    mut path: impl Iterator<Item = &'path str> + Clone,
+    values: &mut Vec<String>,
+) {
+    let Some(component) = path.next() else {
+        if let Some(name) = value.as_str() {
+            values.push(name.to_owned());
+        } else if let Some(sequence) = value.as_sequence() {
+            values.extend(
+                sequence
+                    .iter()
+                    .filter_map(SchemaDataValue::as_str)
+                    .map(ToOwned::to_owned),
+            );
+        }
+        return;
+    };
+    if let Some(child) = value
+        .as_mapping()
+        .and_then(|mapping| mapping.get(component))
+    {
+        collect_dynamic_values(child, path, values);
+    } else if let Some(sequence) = value.as_sequence() {
+        for child in sequence
+            .iter()
+            .filter_map(|item| item.as_mapping().and_then(|mapping| mapping.get(component)))
+        {
+            collect_dynamic_values(child, path.clone(), values);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -231,7 +294,8 @@ mod tests {
     fn navigation_store() -> Store {
         Store::from_json(
             &json!({
-                "test": {
+                "eos_config": {"type": "dict"},
+                "avd_design": {
                     "type": "dict",
                     "keys": {"name": {"type": "str"}},
                     "dynamic_keys": {"network_services_keys.name": {"type": "bool"}}
@@ -245,6 +309,7 @@ mod tests {
     fn avd_design_navigation_store() -> Store {
         Store::from_json(
             &json!({
+                "eos_config": {"type": "dict"},
                 "avd_design": {
                     "type": "dict",
                     "keys": {
@@ -295,7 +360,7 @@ mod tests {
     fn schema_info_reports_all_types_and_unkeyed_lists() {
         let store = Store::from_json(
             &json!({
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "enabled": {"type": "bool"},
@@ -327,7 +392,7 @@ mod tests {
         ] {
             let path = path.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>();
             assert_eq!(
-                store.get_schema_info("test", &path).unwrap(),
+                store.get_schema_info("cv_deploy", &path).unwrap(),
                 Some(SchemaInfo {
                     schema_type,
                     primary_key
@@ -337,14 +402,14 @@ mod tests {
         }
         for path in [vec!["missing"], vec!["keyed", "name"]] {
             let path = path.into_iter().map(ToOwned::to_owned).collect::<Vec<_>>();
-            assert_eq!(store.get_schema_info("test", &path).unwrap(), None);
+            assert_eq!(store.get_schema_info("cv_deploy", &path).unwrap(), None);
         }
         assert!(matches!(
             store.get_schema_info("missing", &[]),
             Err(SchemaPathError::InvalidSchemaName(_))
         ));
         assert!(matches!(
-            store.get_schema_info("test", &["name".into(), "invalid".into()]),
+            store.get_schema_info("cv_deploy", &["name".into(), "invalid".into()]),
             Err(SchemaPathError::InvalidTraversal)
         ));
     }
@@ -352,23 +417,25 @@ mod tests {
     #[test]
     fn schema_info_supports_avd_design_static_paths_without_dynamic_defaults() {
         let store = avd_design_navigation_store();
-        assert_eq!(
-            store
-                .get_schema_info("avd_design", &["node_type_keys".into()])
-                .unwrap(),
-            Some(SchemaInfo {
-                schema_type: "list",
-                primary_key: Some("key")
-            })
-        );
-
-        for dynamic_key in ["l3leaf", "servers", "tenants"] {
+        for schema_name in ["avd_design", "eos_designs"] {
             assert_eq!(
                 store
-                    .get_schema_info("avd_design", &[dynamic_key.into()])
+                    .get_schema_info(schema_name, &["node_type_keys".into()])
                     .unwrap(),
-                None
+                Some(SchemaInfo {
+                    schema_type: "list",
+                    primary_key: Some("key")
+                })
             );
+
+            for dynamic_key in ["l3leaf", "servers", "tenants"] {
+                assert_eq!(
+                    store
+                        .get_schema_info(schema_name, &[dynamic_key.into()])
+                        .unwrap(),
+                    None
+                );
+            }
         }
     }
 
@@ -376,6 +443,7 @@ mod tests {
     fn schema_info_preserves_defaults_outside_original_blank_overrides() {
         let store = Store::from_json(
             &json!({
+                "eos_config": {"type": "dict"},
                 "avd_design": {
                     "type": "dict",
                     "keys": {
@@ -419,13 +487,13 @@ mod tests {
         });
         assert!(matches!(
             store
-                .get_schema_from_path("test", &["dynamic_name".into()], &data, None)
+                .get_schema_from_path("avd_design", &["dynamic_name".into()], &data, None)
                 .unwrap(),
             Some(SchemaView::Bool(_))
         ));
         assert!(matches!(
             store
-                .get_schema_from_path("test", &["name".into()], &data, None)
+                .get_schema_from_path("avd_design", &["name".into()], &data, None)
                 .unwrap(),
             Some(SchemaView::Str(_))
         ));
@@ -435,7 +503,7 @@ mod tests {
         )]);
         assert!(matches!(
             store
-                .get_schema_from_path("test", &["forced".into()], &data, Some(&overrides))
+                .get_schema_from_path("avd_design", &["forced".into()], &data, Some(&overrides))
                 .unwrap(),
             Some(SchemaView::Bool(_))
         ));
@@ -445,7 +513,7 @@ mod tests {
     fn path_navigation_reports_invalid_roots_and_traversal() {
         let store = Store::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "scalar": {"type": "str"},
@@ -464,12 +532,12 @@ mod tests {
             Err(SchemaPathError::InvalidSchemaName(name)) if name == "missing"
         ));
         assert!(matches!(
-            store.get_schema_from_path("test", &["scalar".into()], &json!([]), None),
+            store.get_schema_from_path("cv_deploy", &["scalar".into()], &json!([]), None),
             Err(SchemaPathError::ValueNotADict)
         ));
         assert!(matches!(
             store.get_schema_from_path(
-                "test",
+                "cv_deploy",
                 &["nested".into(), "missing".into()],
                 &mapping,
                 None,
@@ -477,12 +545,17 @@ mod tests {
             Ok(None)
         ));
         assert!(matches!(
-            store.get_schema_from_path("test", &["empty_list".into(), "0".into()], &mapping, None,),
+            store.get_schema_from_path(
+                "cv_deploy",
+                &["empty_list".into(), "0".into()],
+                &mapping,
+                None,
+            ),
             Ok(None)
         ));
         assert!(matches!(
             store.get_schema_from_path(
-                "test",
+                "cv_deploy",
                 &["list".into(), "not_an_index".into()],
                 &mapping,
                 None,
@@ -490,7 +563,12 @@ mod tests {
             Ok(None)
         ));
         assert!(matches!(
-            store.get_schema_from_path("test", &["scalar".into(), "child".into()], &mapping, None,),
+            store.get_schema_from_path(
+                "cv_deploy",
+                &["scalar".into(), "child".into()],
+                &mapping,
+                None,
+            ),
             Err(SchemaPathError::InvalidTraversal)
         ));
     }
@@ -499,7 +577,8 @@ mod tests {
     fn dynamic_key_resolution_excludes_removed_and_invalid_overrides() {
         let store = Store::from_json(
             r#"{
-                "test": {
+                "eos_config": {"type": "dict"},
+                "avd_design": {
                     "type": "dict",
                     "dynamic_keys": {
                         "node_type_keys.key": {"type": "bool"},
@@ -512,7 +591,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let Some(SchemaView::Dict(root)) = store.get("test") else {
+        let Some(SchemaView::AvdDesignRoot(root)) = store.get("avd_design") else {
             panic!("test root should be a dict")
         };
         let input = json!({
@@ -534,5 +613,63 @@ mod tests {
             resolved.keys().map(String::as_str).collect::<Vec<_>>(),
             ["live", "forced"]
         );
+    }
+
+    #[test]
+    fn dynamic_values_preserve_order_and_explicit_empty_sources() {
+        let input = json!({"source": {"groups": [
+            {"names": ["first", 123, true, null, {}, ["ignored"]]},
+            {"names": "last"},
+            {"other": "ignored"},
+            {"names": ["first", false, 1.5]},
+        ], "empty": [], "invalid": false, "integer": 7, "float": 1.0}});
+        let input = input.as_object().unwrap();
+        assert_eq!(
+            dynamic_values_at_path("source.groups.names", input).unwrap(),
+            ["first", "last", "first"]
+        );
+        for path in [
+            "source.empty.names",
+            "source.invalid.names",
+            "source.invalid",
+            "source.integer",
+            "source.float",
+            "source.missing",
+        ] {
+            assert_eq!(dynamic_values_at_path(path, input), Some(Vec::new()));
+        }
+        assert_eq!(dynamic_values_at_path("missing.names", input), None);
+    }
+
+    #[test]
+    fn interned_root_views_keep_dynamic_key_scope() {
+        let store = Store::from_json(r#"{
+            "avd_design": {"type": "dict", "keys": {
+                "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
+            }, "dynamic_keys": {"node_type_keys.key": {"type": "bool"}}},
+            "cv_deploy": {"type": "dict", "$ref": "avd_design#"}
+        }"#).unwrap();
+        assert_eq!(
+            store.archived().roots.get("avd_design"),
+            store.archived().roots.get("cv_deploy")
+        );
+        for (root, resolves_dynamic) in [
+            ("avd_design", true),
+            ("eos_designs", true),
+            ("cv_deploy", false),
+        ] {
+            let schema = store
+                .get_schema_from_path(
+                    root,
+                    &["dynamic".into()],
+                    &json!({"node_type_keys": [{"key": "dynamic"}]}),
+                    None,
+                )
+                .unwrap();
+            assert_eq!(
+                matches!(schema, Some(SchemaView::Bool(_))),
+                resolves_dynamic
+            );
+        }
     }
 }

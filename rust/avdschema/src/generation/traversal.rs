@@ -165,6 +165,16 @@ impl SchemaOccurrence<'_> {
         Some(&self.compiled.lists[index as usize])
     }
 
+    /// Return whether this occurrence declares AVD Design dynamic keys.
+    pub(crate) fn has_dynamic_keys(&self) -> bool {
+        self.path.elements().is_empty()
+            && self
+                .compiled
+                .avd_design_root
+                .as_ref()
+                .is_some_and(|root| !root.dynamic_keys.is_empty())
+    }
+
     /// Effective dictionary schema when this occurrence is a dictionary.
     pub(crate) fn dict(&self) -> Option<&DictSchema> {
         let SchemaId::Dict(index) = self.schema_id else {
@@ -216,20 +226,22 @@ impl<'a> SchemaTraverser<'a> {
     ) -> Result<Self, CompileError> {
         let schema_name =
             crate::SchemaName::new(schema_name).map_err(CompileError::InvalidSchemaName)?;
-        let compiled = CompiledStore::compile_schema(source, &schema_name)?;
+        let compiled = CompiledStore::compile_schema(source, schema_name)?;
         let root_source =
             source
                 .get(schema_name.as_str())
                 .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(schema_name.clone()),
-                    reference: SchemaPath::root(schema_name.clone()),
+                    schema_path: SchemaPath::root(schema_name),
+                    reference: SchemaPath::root(schema_name),
                     error: error.into(),
                 })?;
-        let root_id = *compiled.roots.get(schema_name.as_str()).ok_or_else(|| {
-            SchemaDiagnostic::StructuralCycle {
-                schema_path: SchemaPath::root(schema_name.clone()),
-            }
-        })?;
+        let root_id =
+            *compiled
+                .roots
+                .get(&schema_name)
+                .ok_or_else(|| SchemaDiagnostic::StructuralCycle {
+                    schema_path: SchemaPath::root(schema_name),
+                })?;
         Ok(Self {
             source,
             compiled,
@@ -253,7 +265,7 @@ impl<'a> SchemaTraverser<'a> {
         self.visit(
             &[SourceLayer::root(self.root_source)],
             self.root_id,
-            SchemaPath::root(self.schema_name.clone()),
+            SchemaPath::root(self.schema_name),
             visitor,
             config,
         )
@@ -355,7 +367,14 @@ impl<'a> SchemaTraverser<'a> {
                     )?;
                 }
                 let dynamic_key_layers = dynamic_child_layers(layers);
-                for (name, child_id) in &dict.dynamic_keys {
+                let dynamic_keys = self
+                    .compiled
+                    .avd_design_root
+                    .as_ref()
+                    .filter(|_| path.elements().is_empty())
+                    .into_iter()
+                    .flat_map(|root| root.dynamic_keys.iter());
+                for (name, child_id) in dynamic_keys {
                     let (source, declared) =
                         dynamic_key_layers.get(name.as_str()).ok_or_else(|| {
                             CompileError::from(SchemaDiagnostic::StructuralCycle {
@@ -526,21 +545,21 @@ mod tests {
     fn traversal_preserves_occurrence_context_and_honors_skips() {
         let store = StoreSource::from_json(
             r#"{
-                "shared": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"value": {"type": "str"}}
                 },
-                "model": {
+                "eos_designs_facts_protocol": {
                     "type": "dict",
                     "keys": {
-                        "first": {"type": "dict", "$ref": "shared#"},
-                        "second": {"type": "dict", "$ref": "shared#"}
+                        "first": {"type": "dict", "$ref": "cv_deploy#"},
+                        "second": {"type": "dict", "$ref": "cv_deploy#"}
                     }
                 }
             }"#,
         )
         .unwrap();
-        let traverser = SchemaTraverser::compile(&store, "model").unwrap();
+        let traverser = SchemaTraverser::compile(&store, "eos_designs_facts_protocol").unwrap();
         let mut visitor = RecordingVisitor::default();
 
         traverser
@@ -556,21 +575,28 @@ mod tests {
         assert_eq!(
             visitor.visits,
             vec![
-                (SchemaPath::root("model".parse().unwrap()), Vec::new()),
                 (
-                    SchemaPath::root("model".parse().unwrap()).child(SchemaPathElement::Key {
-                        key: "first".parse().unwrap(),
-                    }),
-                    vec!["shared#".to_owned()],
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap()),
+                    Vec::new()
                 ),
                 (
-                    SchemaPath::root("model".parse().unwrap()).child(SchemaPathElement::Key {
-                        key: "second".parse().unwrap(),
-                    }),
-                    vec!["shared#".to_owned()],
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap()).child(
+                        SchemaPathElement::Key {
+                            key: "first".parse().unwrap(),
+                        }
+                    ),
+                    vec!["cv_deploy#".to_owned()],
                 ),
                 (
-                    SchemaPath::root("model".parse().unwrap())
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap()).child(
+                        SchemaPathElement::Key {
+                            key: "second".parse().unwrap(),
+                        }
+                    ),
+                    vec!["cv_deploy#".to_owned()],
+                ),
+                (
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap())
                         .child(SchemaPathElement::Key {
                             key: "second".parse().unwrap(),
                         })

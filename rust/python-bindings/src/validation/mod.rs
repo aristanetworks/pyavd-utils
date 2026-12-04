@@ -25,7 +25,7 @@ pub(crate) mod _validation {
     use crate::schema_store::get_store;
 
     // The synthetic name must satisfy the reference grammar so root definitions are addressable.
-    const ADHOC_SCHEMA_NAME: &str = "adhoc";
+    const ADHOC_SCHEMA_NAME: &str = "cv_deploy";
 
     fn invalid_json_in_data_err(message: impl std::fmt::Display) -> pyo3::PyErr {
         PyRuntimeError::new_err(format!("Invalid JSON in data: {message}"))

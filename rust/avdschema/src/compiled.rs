@@ -46,7 +46,7 @@ pub(crate) const ARCHIVE_MAGIC: &[u8; 8] = b"AVDSCHM\0";
 /// Increment this whenever a previously generated archive cannot be read with exactly the same
 /// semantics. The version is deliberately independent of the crate version; archives are not
 /// otherwise promised to be portable between arbitrary pyavd-utils releases.
-pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 1;
+pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 2;
 /// Bytes reserved for magic, version, and future header fields before the rkyv root.
 pub(crate) const ARCHIVE_HEADER_LENGTH: usize = 16;
 
@@ -201,8 +201,6 @@ pub struct ListSchema {
 pub struct DictSchema {
     pub common: Common,
     pub keys: IndexMap<String, SchemaId>,
-    pub dynamic_keys: IndexMap<String, SchemaId>,
-    pub default_dynamic_keys: IndexMap<String, Vec<String>>,
     pub allow_other_keys: bool,
     pub begin_relaxed_validation: bool,
 }
@@ -211,11 +209,6 @@ impl PartialEq for DictSchema {
     fn eq(&self, other: &Self) -> bool {
         self.common == other.common
             && self.keys.iter().eq(other.keys.iter())
-            && self.dynamic_keys.iter().eq(other.dynamic_keys.iter())
-            && self
-                .default_dynamic_keys
-                .iter()
-                .eq(other.default_dynamic_keys.iter())
             && self.allow_other_keys == other.allow_other_keys
             && self.begin_relaxed_validation == other.begin_relaxed_validation
     }
@@ -227,20 +220,26 @@ impl Hash for DictSchema {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.common.hash(state);
         self.keys.iter().for_each(|entry| entry.hash(state));
-        self.dynamic_keys.iter().for_each(|entry| entry.hash(state));
-        self.default_dynamic_keys
-            .iter()
-            .for_each(|entry| entry.hash(state));
         self.allow_other_keys.hash(state);
         self.begin_relaxed_validation.hash(state);
     }
+}
+
+/// Root-only schemas used by AVD Design inputs.
+#[derive(Archive, Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[rkyv(derive(Debug))]
+pub struct AvdDesignRoot {
+    pub schema: u32,
+    pub dynamic_keys: IndexMap<String, SchemaId>,
+    pub default_dynamic_keys: IndexMap<String, Vec<String>>,
 }
 
 /// Fully resolved schema DAG stored as typed flat tables.
 #[derive(Archive, Serialize, Deserialize, Clone, Debug, Default, PartialEq, Eq)]
 #[rkyv(derive(Debug))]
 pub struct CompiledStore {
-    pub roots: IndexMap<String, SchemaId>,
+    pub roots: IndexMap<crate::SchemaName, SchemaId>,
+    pub avd_design_root: Option<AvdDesignRoot>,
     pub bools: Vec<BoolSchema>,
     pub ints: Vec<IntSchema>,
     pub strings: Vec<StrSchema>,
@@ -257,7 +256,7 @@ impl CompiledStore {
     /// Compile one named root and only the schema nodes reachable from it.
     pub fn compile_schema(
         store: &StoreSource,
-        schema_name: &crate::SchemaName,
+        schema_name: crate::SchemaName,
     ) -> Result<Self, CompileError> {
         Compiler::new(store).compile_schema(schema_name)
     }
@@ -520,34 +519,81 @@ impl<'a> Compiler<'a> {
                 self.source
                     .get(name.as_str())
                     .map_err(|error| SchemaDiagnostic::Reference {
-                        schema_path: SchemaPath::root(name.clone()),
-                        reference: SchemaPath::root(name.clone()),
+                        schema_path: SchemaPath::root(*name),
+                        reference: SchemaPath::root(*name),
                         error: error.into(),
                     })?;
-            let id =
-                self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(name.clone()))?;
-            self.output.roots.insert(name.to_string(), id);
+            let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(*name))?;
+            self.output.roots.insert(*name, id);
+        }
+        if self
+            .output
+            .roots
+            .contains_key(&crate::SchemaName::AvdDesign)
+        {
+            self.compile_avd_design_root(crate::SchemaName::AvdDesign)?;
         }
         Ok(self.output)
     }
 
+    /// Compile dynamic keys for the AVD Design root.
+    fn compile_avd_design_root(&mut self, name: crate::SchemaName) -> Result<(), CompileError> {
+        let Some(SchemaId::Dict(index)) = self.output.roots.get("avd_design") else {
+            return Ok(());
+        };
+        let index = *index;
+        let schema_path = SchemaPath::root(name);
+        let root = self
+            .source
+            .get(name.as_str())
+            .map_err(|error| SchemaDiagnostic::Reference {
+                schema_path: schema_path.clone(),
+                reference: schema_path.clone(),
+                error: error.into(),
+            })?;
+        let layers = expand_layers(self.source, &[SourceLayer::root(root)], &schema_path)?;
+        let dynamic_keys = self.compile_dict_children(
+            layers
+                .iter()
+                .filter_map(|layer| dict_dynamic_keys(*layer))
+                .map(|map| {
+                    map.iter().map(|(source, schema)| {
+                        (
+                            source.path(),
+                            schema,
+                            SchemaPathElement::DynamicKey { source: *source },
+                        )
+                    })
+                }),
+            &schema_path,
+        )?;
+        let default_dynamic_keys =
+            default_dynamic_keys(&dynamic_keys, self, &layers, &schema_path)?;
+        self.output.avd_design_root = Some(AvdDesignRoot {
+            schema: index,
+            dynamic_keys,
+            default_dynamic_keys,
+        });
+        Ok(())
+    }
+
     fn compile_schema(
         mut self,
-        schema_name: &crate::SchemaName,
+        schema_name: crate::SchemaName,
     ) -> Result<CompiledStore, CompileError> {
         let root =
             self.source
                 .get(schema_name.as_str())
                 .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(schema_name.clone()),
-                    reference: SchemaPath::root(schema_name.clone()),
+                    schema_path: SchemaPath::root(schema_name),
+                    reference: SchemaPath::root(schema_name),
                     error: error.into(),
                 })?;
-        let id = self.compile_layers(
-            &[SourceLayer::root(root)],
-            &SchemaPath::root(schema_name.clone()),
-        )?;
-        self.output.roots.insert(schema_name.to_string(), id);
+        let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(schema_name))?;
+        self.output.roots.insert(schema_name, id);
+        if schema_name == crate::SchemaName::AvdDesign {
+            self.compile_avd_design_root(schema_name)?;
+        }
         Ok(self.output)
     }
 
@@ -729,30 +775,12 @@ impl<'a> Compiler<'a> {
                 }),
             schema_path,
         )?;
-        let dynamic_keys = self.compile_dict_children(
-            layers
-                .iter()
-                .filter_map(|layer| dict_dynamic_keys(*layer))
-                .map(|map| {
-                    map.iter().map(|(source, schema)| {
-                        (
-                            source.path(),
-                            schema,
-                            SchemaPathElement::DynamicKey { source: *source },
-                        )
-                    })
-                }),
-            schema_path,
-        )?;
-        let default_dynamic_keys = default_dynamic_keys(&dynamic_keys, self, layers, schema_path)?;
         let begin_relaxed_validation = declared.first().is_some_and(|layer| {
             layer.schema_ref().is_some() && dict_relaxed_validation(*layer).unwrap_or_default()
         });
         Ok(DictSchema {
             common: common(layers, schema_path)?,
             keys,
-            dynamic_keys,
-            default_dynamic_keys,
             allow_other_keys: layers
                 .iter()
                 .find_map(|layer| dict_allow_other_keys(*layer))
@@ -1058,6 +1086,7 @@ fn default_dynamic_keys(
     Ok(result)
 }
 
+/// Extract string names from defaults, branching through lists of dictionaries.
 fn values_at_path<'a>(
     root_value: &'a Value,
     path: impl Iterator<Item = &'a str>,
@@ -1215,28 +1244,97 @@ mod tests {
     }
 
     #[test]
+    fn compilation_normalizes_avd_schema_names() {
+        for (design, config) in [
+            ("avd_design", "eos_config"),
+            ("eos_designs", "eos_cli_config_gen"),
+            ("avd_design", "eos_cli_config_gen"),
+            ("eos_designs", "eos_config"),
+        ] {
+            let source = StoreSource::from_json(
+                &serde_json::json!({
+                    "cv_deploy": {"type": "dict", "keys": {"name": {"type": "str"}}},
+                    design: {"type": "dict", "$ref": "cv_deploy#"},
+                    config: {"type": "dict", "keys": {"hostname": {"type": "str"}}}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let compiled = CompiledStore::compile(&source).unwrap();
+            assert!(compiled.roots.contains_key("avd_design"));
+            assert!(compiled.roots.contains_key("eos_config"));
+            assert!(!compiled.roots.contains_key("eos_designs"));
+            assert!(!compiled.roots.contains_key("eos_cli_config_gen"));
+            let runtime = crate::Store::compile(&source).unwrap();
+            for name in ["avd_design", "eos_designs"] {
+                assert!(matches!(
+                    runtime.get(name),
+                    Some(crate::SchemaView::AvdDesignRoot(_))
+                ));
+                let selected =
+                    CompiledStore::compile_schema(&source, name.parse().unwrap()).unwrap();
+                assert_eq!(
+                    selected
+                        .roots
+                        .keys()
+                        .map(|root_name| root_name.as_str())
+                        .collect::<Vec<_>>(),
+                    ["avd_design"]
+                );
+                assert!(selected.avd_design_root.is_some());
+            }
+            for name in ["eos_config", "eos_cli_config_gen"] {
+                let Some(crate::SchemaView::Dict(schema)) = runtime.get(name) else {
+                    panic!("EOS Config should be a dictionary");
+                };
+                assert!(schema.key("hostname").is_some());
+                let selected =
+                    CompiledStore::compile_schema(&source, name.parse().unwrap()).unwrap();
+                assert_eq!(
+                    selected
+                        .roots
+                        .keys()
+                        .map(|root_name| root_name.as_str())
+                        .collect::<Vec<_>>(),
+                    ["eos_config"]
+                );
+            }
+        }
+        let source = StoreSource::from_json(r#"{"cv_deploy": {"type": "dict"}}"#).unwrap();
+        assert!(
+            CompiledStore::compile(&source)
+                .unwrap()
+                .avd_design_root
+                .is_none()
+        );
+    }
+
+    #[test]
     fn repeated_inherited_layers_share_compiled_nodes() {
         let source = StoreSource::from_json(
             r#"{
-                "base": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"shared": {"type": "str", "default": "value"}}
                 },
-                "first": {"type": "dict", "$ref": "base#"},
-                "second": {"type": "dict", "$ref": "base#"}
+                "eos_designs_facts_protocol": {"type": "dict", "$ref": "cv_deploy#"},
+                "eos_config": {"type": "dict", "$ref": "cv_deploy#"}
             }"#,
         )
         .expect("inherited source schemas should deserialize");
 
         let compiled = CompiledStore::compile(&source).expect("inherited schemas should compile");
-        let base = compiled.roots.get("base").expect("base root should exist");
+        let base = compiled
+            .roots
+            .get("cv_deploy")
+            .expect("base root should exist");
         let first = compiled
             .roots
-            .get("first")
+            .get("eos_designs_facts_protocol")
             .expect("first root should exist");
         let second = compiled
             .roots
-            .get("second")
+            .get("eos_config")
             .expect("second root should exist");
 
         assert_eq!(first, base);
@@ -1249,21 +1347,20 @@ mod tests {
     fn whole_root_reference_contributes_a_dictionary_layer() {
         let source = StoreSource::from_json(
             r#"{
-                "base": {
+                "eos_config": {
                     "type": "dict",
-                    "keys": {"static_value": {"type": "str"}},
-                    "dynamic_keys": {"node_type_keys.key": {"type": "int"}}
+                    "keys": {"static_value": {"type": "str"}}
                 },
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
-                    "keys": {"nested": {"type": "dict", "$ref": "base#"}}
+                    "keys": {"nested": {"type": "dict", "$ref": "eos_config#"}}
                 }
             }"#,
         )
         .unwrap();
 
         let compiled = CompiledStore::compile(&source).unwrap();
-        let Some(SchemaId::Dict(test_index)) = compiled.roots.get("test") else {
+        let Some(SchemaId::Dict(test_index)) = compiled.roots.get("cv_deploy") else {
             panic!("test root should be a dictionary")
         };
         let test = &compiled.dicts[usize::try_from(*test_index).unwrap()];
@@ -1273,14 +1370,14 @@ mod tests {
         let nested = &compiled.dicts[usize::try_from(*nested_index).unwrap()];
 
         assert!(nested.keys.contains_key("static_value"));
-        assert!(nested.dynamic_keys.contains_key("node_type_keys.key"));
+        assert!(compiled.avd_design_root.is_none());
     }
 
     #[test]
     fn distinct_equivalent_nodes_share_an_interned_table_entry() {
         let source = StoreSource::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "first": {"type": "str", "default": "value"},
@@ -1293,7 +1390,7 @@ mod tests {
 
         let compiled =
             CompiledStore::compile(&source).expect("equivalent source schemas should compile");
-        let Some(SchemaId::Dict(root_index)) = compiled.roots.get("test") else {
+        let Some(SchemaId::Dict(root_index)) = compiled.roots.get("cv_deploy") else {
             panic!("test root should be a dictionary")
         };
         let root = compiled
@@ -1308,7 +1405,8 @@ mod tests {
     #[test]
     fn schema_compilation_errors_expose_typed_diagnostics() {
         let invalid_reference =
-            StoreSource::from_json(r#"{"test":{"type":"dict","$ref":"missing#"}}"#).unwrap();
+            StoreSource::from_json(r#"{"cv_deploy":{"type":"dict","$ref":"eos_config#"}}"#)
+                .unwrap();
         let CompileError::InvalidSchema(invalid_reference_diagnostics) =
             CompiledStore::compile(&invalid_reference).unwrap_err()
         else {
@@ -1323,19 +1421,19 @@ mod tests {
                 error: SchemaResolverError::SchemaStore(
                     SchemaStoreError::InvalidSchemaName(name)
                 ),
-            } if schema_path == &SchemaPath::root("test".parse().unwrap()) && reference == &SchemaPath::root("missing".parse().unwrap()) && name == "missing"
+            } if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()) && reference == &SchemaPath::root("eos_config".parse().unwrap()) && name == "eos_config"
         ));
         assert_eq!(
             invalid_reference_diagnostic.to_string(),
-            "Unable to resolve schema reference 'missing#' while compiling 'test#': Schema name 'missing' not found in the schema store."
+            "Unable to resolve schema reference 'eos_config#' while compiling 'cv_deploy#': Schema name 'eos_config' not found in the schema store."
         );
 
         let type_mismatch = StoreSource::from_json(
             r#"{
-                "base": {"type":"dict"},
-                "test": {
+                "eos_designs_facts_protocol": {"type":"dict"},
+                "cv_deploy": {
                     "type":"dict",
-                    "keys": {"value": {"type":"str","$ref":"base#"}}
+                    "keys": {"value": {"type":"str","$ref":"eos_designs_facts_protocol#"}}
                 }
             }"#,
         )
@@ -1358,7 +1456,7 @@ mod tests {
         );
 
         let reference_cycle = StoreSource::from_json(
-            r#"{"a":{"type":"dict","$ref":"b#"},"b":{"type":"dict","$ref":"a#"}}"#,
+            r#"{"cv_deploy":{"type":"dict","$ref":"eos_designs_facts_protocol#"},"eos_designs_facts_protocol":{"type":"dict","$ref":"cv_deploy#"}}"#,
         )
         .unwrap();
         let CompileError::InvalidSchema(reference_cycle_diagnostics) =
@@ -1372,15 +1470,15 @@ mod tests {
             SchemaDiagnostic::ReferenceCycle {
                 schema_path,
                 reference,
-            } if schema_path == &SchemaPath::root("a".parse().unwrap()) && reference == &SchemaPath::root("a".parse().unwrap())
+            } if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()) && reference == &SchemaPath::root("cv_deploy".parse().unwrap())
         ));
         assert_eq!(
             reference_cycle_diagnostic.to_string(),
-            "Schema reference 'a#' forms a cycle while compiling 'a#'"
+            "Schema reference 'cv_deploy#' forms a cycle while compiling 'cv_deploy#'"
         );
 
         let structural_cycle = StoreSource::from_json(
-            r#"{"root":{"type":"dict","keys":{"child":{"type":"dict","$ref":"root#"}}}}"#,
+            r#"{"cv_deploy":{"type":"dict","keys":{"child":{"type":"dict","$ref":"cv_deploy#"}}}}"#,
         )
         .unwrap();
         let CompileError::InvalidSchema(structural_cycle_diagnostics) =
@@ -1392,11 +1490,11 @@ mod tests {
         assert!(matches!(
             structural_cycle_diagnostic,
             SchemaDiagnostic::StructuralCycle { schema_path }
-                if schema_path == &SchemaPath::root("root".parse().unwrap()).child(SchemaPathElement::Key { key: "child".parse().unwrap() })
+                if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()).child(SchemaPathElement::Key { key: "child".parse().unwrap() })
         ));
         assert_eq!(
             structural_cycle_diagnostic.to_string(),
-            "Schema contains a structural cycle while compiling 'root#/keys/child'"
+            "Schema contains a structural cycle while compiling 'cv_deploy#/keys/child'"
         );
     }
 
@@ -1412,7 +1510,7 @@ mod tests {
             ("1e400", "1e+400", ["nested", "0"]),
         ] {
             let source = StoreSource::from_json(&format!(
-                r#"{{"test":{{"type":"dict","default":{{"nested":[{number}]}}}}}}"#
+                r#"{{"cv_deploy":{{"type":"dict","default":{{"nested":[{number}]}}}}}}"#
             ))
             .expect("arbitrary-precision source number should deserialize");
             let CompileError::InvalidSchema(diagnostics) =
@@ -1428,13 +1526,13 @@ mod tests {
             else {
                 panic!("unsupported default number should return its typed diagnostic")
             };
-            assert_eq!(schema_path, &SchemaPath::root("test".parse().unwrap()));
+            assert_eq!(schema_path, &SchemaPath::root("cv_deploy".parse().unwrap()));
             assert_eq!(default_path, &expected_path);
             assert_eq!(value, expected_value);
             assert_eq!(
                 diagnostics.to_string(),
                 format!(
-                    "Schema default at 'test#/default/nested/0' contains unsupported number '{expected_value}'; AVD schema defaults only support integers representable as i64 or u64"
+                    "Schema default at 'cv_deploy#/default/nested/0' contains unsupported number '{expected_value}'; AVD schema defaults only support integers representable as i64 or u64"
                 )
             );
         }
@@ -1444,7 +1542,7 @@ mod tests {
     fn compilation_resolves_dynamic_keys_from_layered_defaults() {
         let source = StoreSource::from_json(
             r#"{
-                "base": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "node_type_keys": {
@@ -1471,7 +1569,11 @@ mod tests {
                             "default": [{"name": "tenant-a"}],
                             "items": {"type": "dict", "keys": {"name": {"type": "str"}}}
                         }
-                    },
+                    }
+                },
+                "avd_design": {
+                    "type": "dict",
+                    "$ref": "cv_deploy#",
                     "dynamic_keys": {
                         "node_type_keys.key": {"type": "bool"},
                         "custom_node_type_keys.key": {"type": "bool"},
@@ -1481,11 +1583,7 @@ mod tests {
                             "deprecation": {"warning": false, "removed": true}
                         },
                         "network_services_keys.name": {"type": "bool"}
-                    }
-                },
-                "test": {
-                    "type": "dict",
-                    "$ref": "base#",
+                    },
                     "keys": {
                         "node_type_keys": {
                             "type": "list",
@@ -1494,20 +1592,12 @@ mod tests {
                         }
                     }
                 },
-                "missing_source": {
-                    "type": "dict",
-                    "dynamic_keys": {
-                        "node_type_keys.key": {"type": "bool"}
-                    }
-                }
+                "eos_config": {"type": "dict"}
             }"#,
         )
         .unwrap();
         let compiled = CompiledStore::compile(&source).unwrap();
-        let Some(SchemaId::Dict(root_index)) = compiled.roots.get("test") else {
-            panic!("test root should be a dictionary")
-        };
-        let root = &compiled.dicts[usize::try_from(*root_index).unwrap()];
+        let root = compiled.avd_design_root.as_ref().unwrap();
 
         assert_eq!(
             root.default_dynamic_keys.get("node_type_keys.key"),
@@ -1533,13 +1623,18 @@ mod tests {
                 .contains_key("custom_connected_endpoints_keys.key")
         );
 
-        let Some(SchemaId::Dict(missing_source_root_index)) = compiled.roots.get("missing_source")
-        else {
-            panic!("missing_source root should be a dictionary")
-        };
-        let missing_source_root =
-            &compiled.dicts[usize::try_from(*missing_source_root_index).unwrap()];
-        assert!(missing_source_root.default_dynamic_keys.is_empty());
+        let missing_source = StoreSource::from_json(r#"{
+            "avd_design": {"type": "dict", "dynamic_keys": {"node_type_keys.key": {"type": "bool"}}},
+            "eos_config": {"type": "dict"}
+        }"#).unwrap();
+        let missing_compiled = CompiledStore::compile(&missing_source).unwrap();
+        assert!(
+            missing_compiled
+                .avd_design_root
+                .unwrap()
+                .default_dynamic_keys
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1547,7 +1642,10 @@ mod tests {
         use serde_json::json;
 
         assert_eq!(
-            super::values_at_path(&json!({"names": ["one", "two"]}), ["names"].into_iter()),
+            super::values_at_path(
+                &json!({"names": ["one", "two", 123, true, 1.5]}),
+                ["names"].into_iter()
+            ),
             Some(vec!["one".to_owned(), "two".to_owned()])
         );
         assert_eq!(
@@ -1561,6 +1659,12 @@ mod tests {
             super::values_at_path(&json!({"name": "five"}), ["name"].into_iter()),
             Some(vec!["five".to_owned()])
         );
+        for value in [json!(123), json!(true), json!(1.0), json!(null), json!({})] {
+            assert_eq!(
+                super::values_at_path(&json!({"name": value}), ["name"].into_iter()),
+                Some(Vec::new())
+            );
+        }
         assert_eq!(
             super::values_at_path(&json!({}), ["missing"].into_iter()),
             None

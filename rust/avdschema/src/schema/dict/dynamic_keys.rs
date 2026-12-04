@@ -136,7 +136,7 @@ mod tests {
             );
 
             let json = format!(
-                r#"{{"model":{{"type":"dict","dynamic_keys":{{"{path}":{{"type":"str"}}}}}}}}"#
+                r#"{{"cv_deploy":{{"type":"dict","dynamic_keys":{{"{path}":{{"type":"str"}}}}}}}}"#
             );
             let store = StoreSource::from_json(&json).unwrap();
             let reserialized = serde_json::to_value(&store).unwrap();
@@ -151,7 +151,7 @@ mod tests {
     fn source_loading_rejects_unknown_dynamic_declarations_even_when_removed() {
         for removed in [false, true] {
             let json = serde_json::json!({
-                "model": {
+                "cv_deploy": {
                     "type": "dict",
                     "dynamic_keys": {
                         "unknown.key": {"type": "str", "deprecation": {"removed": removed}}
@@ -168,7 +168,7 @@ mod tests {
     #[test]
     fn yaml_map_keys_use_the_same_dynamic_source_contract() {
         let yaml =
-            "model:\n  type: dict\n  dynamic_keys:\n    node_type_keys.key:\n      type: str\n";
+            "cv_deploy:\n  type: dict\n  dynamic_keys:\n    node_type_keys.key:\n      type: str\n";
         let store: StoreSource = yaml_parser::serde::from_str(yaml).unwrap();
         let serialized = yaml_parser::serde::to_string(&store).unwrap();
         let reloaded: StoreSource = yaml_parser::serde::from_str(&serialized).unwrap();

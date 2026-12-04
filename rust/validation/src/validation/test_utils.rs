@@ -20,7 +20,7 @@ use crate::context::ValidationState;
 use crate::validatable::ValidatableValue;
 use crate::walker::Validator;
 
-const TEST_SCHEMA: &str = "__validation_test__";
+const TEST_SCHEMA: &str = "cv_deploy";
 const TEST_KEY: &str = "value";
 
 pub(crate) trait TestValidate {
@@ -66,8 +66,13 @@ impl TestValidate for SourceRootDict {
     ) -> Option<V::Coerced> {
         let mut root = serialize_test_root(self);
         root.insert("type".to_owned(), json!("dict"));
-        let archive = compile_test_root(serde_json::Value::Object(root));
-        validate_compiled_test_schema(&archive, get_compiled_test_root(&archive), value, context)
+        let archive = compile_test_root(serde_json::Value::Object(root), "avd_design");
+        validate_compiled_test_schema(
+            &archive,
+            get_compiled_test_root(&archive, "avd_design"),
+            value,
+            context,
+        )
     }
 }
 
@@ -133,26 +138,29 @@ fn serialize_test_root(root: &SourceRootDict) -> serde_json::Map<String, serde_j
 }
 
 fn compile_test_schema(schema: &SourceSchema) -> Store {
-    compile_test_root(json!({
-        "type": "dict",
-        "keys": {(TEST_KEY): schema},
-    }))
+    compile_test_root(
+        json!({
+            "type": "dict",
+            "keys": {(TEST_KEY): schema},
+        }),
+        TEST_SCHEMA,
+    )
 }
 
-fn compile_test_root(root: serde_json::Value) -> Store {
+fn compile_test_root(root: serde_json::Value, schema_name: &str) -> Store {
     let mut raw_store_json = serde_json::to_value(get_test_store())
         .expect("test schema store should serialize")
         .as_object()
         .expect("test schema store should serialize as an object")
         .clone();
-    raw_store_json.insert(TEST_SCHEMA.to_owned(), root);
+    raw_store_json.insert(schema_name.to_owned(), root);
     let raw_store = serde_json::from_value(serde_json::Value::Object(raw_store_json))
         .expect("test schema store should deserialize");
     Store::compile(&raw_store).expect("test schema should compile")
 }
 
 fn get_compiled_test_schema(archive: &Store) -> SchemaView<'_> {
-    let root = get_compiled_test_root(archive);
+    let root = get_compiled_test_root(archive, TEST_SCHEMA);
     let SchemaView::Dict(root) = root else {
         panic!("compiled test root should be a dictionary")
     };
@@ -160,9 +168,9 @@ fn get_compiled_test_schema(archive: &Store) -> SchemaView<'_> {
         .expect("compiled test schema should be present under the root")
 }
 
-fn get_compiled_test_root(archive: &Store) -> SchemaView<'_> {
+fn get_compiled_test_root<'store>(archive: &'store Store, schema_name: &str) -> SchemaView<'store> {
     archive
-        .get(TEST_SCHEMA)
+        .get(schema_name)
         .expect("compiled test root should be present")
 }
 

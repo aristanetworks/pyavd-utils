@@ -1827,4 +1827,67 @@ mod tests {
             }]
         );
     }
+
+    #[test]
+    fn shared_schema_nodes_do_not_enable_dynamic_keys_on_other_roots_or_children() {
+        let store = avdschema::Store::from_json(r#"{
+            "avd_design": {"type": "dict", "keys": {
+                "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
+            }, "dynamic_keys": {"node_type_keys.key": {"type": "int"}}},
+            "cv_deploy": {"type": "dict", "$ref": "avd_design#"},
+            "eos_designs_facts_protocol": {"type": "dict", "keys": {"nested": {"type": "dict", "$ref": "avd_design#"}}}
+        }"#).unwrap();
+        for (root, nested, expected) in [
+            (
+                "avd_design",
+                false,
+                Violation::InvalidType {
+                    expected: Type::Int,
+                    found: Type::List,
+                },
+            ),
+            (
+                "eos_designs",
+                false,
+                Violation::InvalidType {
+                    expected: Type::Int,
+                    found: Type::List,
+                },
+            ),
+            ("cv_deploy", false, Violation::UnexpectedKey()),
+            (
+                "eos_designs_facts_protocol",
+                true,
+                Violation::UnexpectedKey(),
+            ),
+        ] {
+            let value = serde_json::json!({"node_type_keys": [{"key": "dynamic"}], "dynamic": []});
+            let value = if nested {
+                serde_json::json!({"nested": value})
+            } else {
+                value
+            };
+            let (yaml, parse_errors) = parse(&value.to_string());
+            assert_eq!(parse_errors.as_slice(), []);
+            for result in [
+                crate::validation::store::StoreValidate::validate_value(&store, &value, root, None)
+                    .unwrap()
+                    .result,
+                crate::validation::store::StoreValidate::validate_value(
+                    &store, &yaml[0], root, None,
+                )
+                .unwrap()
+                .result,
+            ] {
+                assert_eq!(result.errors.len(), 1);
+                let path: Vec<String> = if nested {
+                    vec!["nested".into(), "dynamic".into()]
+                } else {
+                    vec!["dynamic".into()]
+                };
+                assert_eq!(result.errors[0].path, path.into());
+                assert_eq!(result.errors[0].issue, expected.clone().into());
+            }
+        }
+    }
 }

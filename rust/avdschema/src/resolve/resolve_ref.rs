@@ -94,7 +94,7 @@ mod tests {
     #[test]
     fn resolve_ref_err_3() {
         let test_store = get_test_store();
-        let ref_ = "wrong_schema#/keys/key2".parse().unwrap();
+        let ref_ = "eos_designs_facts_protocol#/keys/key2".parse().unwrap();
         let result = resolve_ref(&ref_, &test_store);
         assert!(result.is_err());
         assert!(matches!(
@@ -109,7 +109,7 @@ mod tests {
     fn resolve_ref_walks_all_schema_containers() {
         let store = StoreSource::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "list": {"type": "list", "items": {"type": "bool"}}
@@ -121,14 +121,17 @@ mod tests {
         )
         .unwrap();
 
-        let list_item = resolve_ref(&"test#/keys/list/items".parse().unwrap(), &store).unwrap();
+        let list_item =
+            resolve_ref(&"cv_deploy#/keys/list/items".parse().unwrap(), &store).unwrap();
         assert!(matches!(
             list_item,
             SourceLayer::Schema(crate::any::SourceSchema::Bool(_))
         ));
 
         let dynamic_key = resolve_ref(
-            &"test#/dynamic_keys/node_type_keys.key".parse().unwrap(),
+            &"cv_deploy#/dynamic_keys/node_type_keys.key"
+                .parse()
+                .unwrap(),
             &store,
         )
         .unwrap();
@@ -137,7 +140,8 @@ mod tests {
             SourceLayer::Schema(crate::any::SourceSchema::Int(_))
         ));
 
-        let definition = resolve_ref(&"test#/$defs/definition".parse().unwrap(), &store).unwrap();
+        let definition =
+            resolve_ref(&"cv_deploy#/$defs/definition".parse().unwrap(), &store).unwrap();
         assert!(matches!(
             definition,
             SourceLayer::Schema(crate::any::SourceSchema::Str(_))
@@ -148,7 +152,7 @@ mod tests {
     fn resolve_ref_reports_structured_walk_errors() {
         let store = StoreSource::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "scalar": {"type": "str"},
@@ -162,25 +166,28 @@ mod tests {
         .unwrap();
 
         assert!(matches!(
-            resolve_ref(&"test#/keys/missing".parse().unwrap(), &store),
+            resolve_ref(&"cv_deploy#/keys/missing".parse().unwrap(), &store),
             Err(SchemaResolverError::SchemaWalk(
                 SchemaWalkError::PathNotFound { element }
             )) if element == "missing"
         ));
         assert!(matches!(
-            resolve_ref(&"test#/items".parse().unwrap(), &store),
+            resolve_ref(&"cv_deploy#/items".parse().unwrap(), &store),
             Err(SchemaResolverError::SchemaWalk(
                 SchemaWalkError::InvalidPathElement { element }
             )) if element == "items"
         ));
         assert!(matches!(
-            resolve_ref(&"test#/keys/scalar/keys/value".parse().unwrap(), &store),
+            resolve_ref(
+                &"cv_deploy#/keys/scalar/keys/value".parse().unwrap(),
+                &store
+            ),
             Err(SchemaResolverError::SchemaWalk(
                 SchemaWalkError::NotDictOrList
             ))
         ));
         assert!(matches!(
-            resolve_ref(&"test#/keys/list/items".parse().unwrap(), &store),
+            resolve_ref(&"cv_deploy#/keys/list/items".parse().unwrap(), &store),
             Err(SchemaResolverError::SchemaWalk(
                 SchemaWalkError::PathNotFound { element }
             )) if element == "items"

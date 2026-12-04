@@ -1,5 +1,5 @@
 {
-  "shared": {
+  "cv_deploy": {
     "type": "dict",
     "keys": {
       "base": {
@@ -13,7 +13,7 @@
       }
     }
   },
-  "model": {
+  "avd_design": {
     "type": "dict",
     "$defs": {
       "concealed": {
@@ -25,15 +25,15 @@
     "keys": {
       "visible": {
         "type": "dict",
-        "$ref": "shared#/keys/base",
+        "$ref": "cv_deploy#/keys/base",
         "keys": {"count": {"type": "int", "max": 5}}
       },
       "hidden": {
         "type": "dict",
-        "$ref": "shared#/keys/base",
+        "$ref": "cv_deploy#/keys/base",
         "documentation_options": {"hide_keys": true}
       },
-      "hidden_same": {"type": "dict", "$ref": "model#/$defs/concealed"},
+      "hidden_same": {"type": "dict", "$ref": "avd_design#/$defs/concealed"},
       "plain_hidden": {
         "type": "dict",
         "documentation_options": {"hide_keys": true},
@@ -91,5 +91,5 @@
       }
     }
   },
-  "empty": {"type": "dict"}
+  "eos_designs_facts_protocol": {"type": "dict"}
 }

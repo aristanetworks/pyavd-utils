@@ -18,11 +18,12 @@ use crate::utils::load::LoadError;
 use crate::utils::load::LoadFromFragments as _;
 
 /// Source store containing named AVD schema roots.
+/// The authoring metaschema is skipped when present as a top-level store entry.
 ///
 /// Every named schema is a [`SourceRootDict`]. Recursive values below a root use
 /// [`crate::any::SourceSchema`] and therefore cannot declare document metadata, reusable
 /// definitions, or dynamic keys.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct StoreSource {
     #[serde(flatten)]
     schemas: HashMap<crate::SchemaName, SourceRootSchema>,
@@ -55,20 +56,10 @@ impl StoreSource {
     }
 
     pub fn get(&self, schema_name: &str) -> Result<&SourceRootDict, SchemaStoreError> {
-        if let Some(schema) = self.schemas.get(schema_name) {
-            return Ok(schema.as_dict());
-        }
-        // Either we have an invalid schema or we may be using an old schema name,
-        // or tests using new schema names towards and old schema store.
-        let schema_alias = match schema_name {
-            "eos_designs" => "avd_design",
-            "eos_cli_config_gen" => "eos_config",
-            "avd_design" => "eos_designs",
-            "eos_config" => "eos_cli_config_gen",
-            _ => schema_name,
-        };
+        let name = crate::SchemaName::new(schema_name)
+            .map_err(|_error| SchemaStoreError::InvalidSchemaName(schema_name.to_owned()))?;
         self.schemas
-            .get(schema_alias)
+            .get(&name)
             .map(SourceRootSchema::as_dict)
             .ok_or_else(|| SchemaStoreError::InvalidSchemaName(schema_name.to_owned()))
     }
@@ -81,9 +72,15 @@ impl StoreSource {
     /// which must be a json file, will then be used.
     #[cfg(feature = "dump_load_files")]
     pub fn new_from_paths(schema_paths: HashMap<String, PathBuf>) -> Result<Self, LoadError> {
-        let mut schemas = HashMap::new();
+        let mut normalized_paths = HashMap::new();
         for (schema_name, schema_path) in schema_paths {
             let schema_name = crate::SchemaName::new(schema_name)?;
+            if normalized_paths.insert(schema_name, schema_path).is_some() {
+                return Err(LoadError::DuplicateSchemaName { schema_name });
+            }
+        }
+        let mut schemas = HashMap::new();
+        for (schema_name, schema_path) in normalized_paths {
             let schema = if schema_path.is_dir() {
                 SourceRootSchema::from_fragments(&schema_path)?
             } else {
@@ -94,6 +91,39 @@ impl StoreSource {
         Ok(StoreSource { schemas })
     }
 }
+impl<'de> Deserialize<'de> for StoreSource {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct StoreVisitor;
+        impl<'de> serde::de::Visitor<'de> for StoreVisitor {
+            type Value = StoreSource;
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a store of named AVD schemas")
+            }
+            fn visit_map<M: serde::de::MapAccess<'de>>(
+                self,
+                mut map: M,
+            ) -> Result<Self::Value, M::Error> {
+                let mut schemas = HashMap::new();
+                while let Some(name) = map.next_key::<String>()? {
+                    if name == "avd_meta_schema" {
+                        map.next_value::<serde::de::IgnoredAny>()?;
+                        continue;
+                    }
+                    let name = crate::SchemaName::new(name).map_err(serde::de::Error::custom)?;
+                    let schema = map.next_value::<SourceRootSchema>()?;
+                    if schemas.insert(name, schema).is_some() {
+                        return Err(serde::de::Error::custom(format_args!(
+                            "Duplicate source schema '{name}'"
+                        )));
+                    }
+                }
+                Ok(StoreSource { schemas })
+            }
+        }
+        deserializer.deserialize_map(StoreVisitor)
+    }
+}
+
 impl Dump for StoreSource {}
 impl Load for StoreSource {}
 
@@ -223,9 +253,33 @@ mod tests {
     }
 
     #[test]
+    fn source_store_ignores_top_level_metaschema() {
+        let json = r#"{
+            "avd_meta_schema": {"type": "object", "properties": {"type": {"type": "string"}}},
+            "cv_deploy": {"type": "dict", "keys": {"value": {"type": "str"}}}
+        }"#;
+        let source = StoreSource::from_json(json).unwrap();
+        assert_eq!(source.schema_names(), vec![&crate::SchemaName::CvDeploy]);
+        let serialized = serde_json::to_value(&source).unwrap();
+        assert!(serialized.get("avd_meta_schema").is_none());
+        assert!(
+            crate::Store::compile(&source)
+                .unwrap()
+                .get("cv_deploy")
+                .is_some()
+        );
+        #[cfg(feature = "yaml")]
+        {
+            let yaml = "avd_meta_schema:\n  type: object\ncv_deploy:\n  type: dict\n  keys:\n    value:\n      type: str\n";
+            let from_yaml: StoreSource = yaml_parser::serde::from_str(yaml).unwrap();
+            assert_eq!(from_yaml, source);
+        }
+    }
+
+    #[test]
     fn source_store_requires_dictionary_roots() {
         for invalid_root in [r#"{"type":"str"}"#, r#"{"keys":{}}"#] {
-            let json = format!(r#"{{"test":{invalid_root}}}"#);
+            let json = format!(r#"{{"cv_deploy":{invalid_root}}}"#);
             assert!(StoreSource::from_json(&json).is_err());
         }
     }
@@ -247,7 +301,7 @@ mod tests {
                 .unwrap()
                 .insert(property.to_owned(), value);
             let json = serde_json::json!({
-                "test": {"type": "dict", "keys": {"nested": nested}}
+                "cv_deploy": {"type": "dict", "keys": {"nested": nested}}
             })
             .to_string();
             assert!(
@@ -261,9 +315,9 @@ mod tests {
     fn root_dictionary_accepts_root_metadata_and_dynamic_keys() {
         let store = StoreSource::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
-                    "$id": "test",
+                    "$id": "cv_deploy",
                     "$schema": "avd_meta_schema",
                     "dynamic_keys": {"node_type_keys.key": {"type": "str"}},
                     "$defs": {"shared": {"type": "int"}}
@@ -271,8 +325,8 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let root = store.get("test").unwrap();
-        assert_eq!(root.schema_id.as_deref(), Some("test"));
+        let root = store.get("cv_deploy").unwrap();
+        assert_eq!(root.schema_id.as_deref(), Some("cv_deploy"));
         assert_eq!(root.schema_schema.as_deref(), Some("avd_meta_schema"));
         assert_eq!(
             root.dynamic_keys.as_ref().map(ordermap::OrderMap::len),
@@ -288,7 +342,7 @@ mod tests {
     fn source_store_accepts_null_for_historical_optional_fields() {
         let store = StoreSource::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "description": null,
                     "required": null,
@@ -298,7 +352,7 @@ mod tests {
         )
         .unwrap();
 
-        let root = store.get("test").unwrap();
+        let root = store.get("cv_deploy").unwrap();
         assert!(root.base.description.is_none());
         assert!(root.base.required.is_none());
         assert!(matches!(

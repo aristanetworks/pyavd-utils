@@ -19,6 +19,7 @@ use mmap_guard::FileData;
 use rkyv::rancor::Error as RkyvError;
 use self_cell::self_cell;
 
+use crate::AvdDesignRootView;
 use crate::Load as _;
 use crate::SchemaView;
 use crate::StoreSource;
@@ -116,7 +117,7 @@ impl Store {
     pub fn compile_schema(source: &StoreSource, schema_name: &str) -> Result<Self, StoreError> {
         let schema_name =
             crate::SchemaName::new(schema_name).map_err(crate::CompileError::InvalidSchemaName)?;
-        let bytes = CompiledStore::compile_schema(source, &schema_name)?.to_bytes()?;
+        let bytes = CompiledStore::compile_schema(source, schema_name)?.to_bytes()?;
         Self::from_bytes(ArchiveBytes::Owned(bytes))
     }
 
@@ -127,6 +128,7 @@ impl Store {
         Ok(())
     }
 
+    /// Validate archive bytes, retain their owner, and initialize process-local caches.
     fn from_bytes(bytes: ArchiveBytes) -> Result<Self, StoreError> {
         let archive = ArchiveCell::try_new(bytes, |bytes| {
             validate_header(bytes.as_ref())?;
@@ -148,24 +150,30 @@ impl Store {
 
     /// Return the root schema view for a schema name, including AVD aliases.
     pub fn get(&self, schema_name: &str) -> Option<SchemaView<'_>> {
-        let archived = self.archived();
-        let id = archived.roots.get(schema_name).or_else(|| {
-            let alias = match schema_name {
-                "eos_designs" => "avd_design",
-                "eos_cli_config_gen" => "eos_config",
-                "avd_design" => "eos_designs",
-                "eos_config" => "eos_cli_config_gen",
-                _ => return None,
-            };
-            archived.roots.get(alias)
-        })?;
-        Some(crate::views::schema_view(self, *id))
+        let schema_name = crate::SchemaName::new(schema_name).ok()?;
+        if schema_name == crate::SchemaName::AvdDesign {
+            return self
+                .archived()
+                .avd_design_root
+                .as_ref()
+                .map(|schema| AvdDesignRootView::new(self, schema))
+                .map(SchemaView::AvdDesignRoot);
+        }
+        self.archived()
+            .roots
+            .get(schema_name.as_str())
+            .copied()
+            .map(|id| crate::views::schema_view(self, id))
     }
 
+    /// Borrow the verified archive while its owned bytes or memory mapping remain retained.
     pub(crate) fn archived(&self) -> &ArchivedCompiledStore {
         self.archive.borrow_dependent().0
     }
 
+    /// Compile a string schema's pattern on first use and cache either the regex or its error.
+    ///
+    /// The schema's string-table index selects the cache slot shared by subsequent lookups.
     pub(crate) fn pattern(&self, index: u32, pattern: &str) -> Result<&Regex, &str> {
         let Some(cell) = usize::try_from(index)
             .ok()
@@ -253,10 +261,25 @@ fn validate_integrity(store: &ArchivedCompiledStore) -> Result<(), StoreError> {
         }
     }
     for schema in store.dicts.iter() {
-        for id in schema.keys.values().chain(schema.dynamic_keys.values()) {
+        for id in schema.keys.values() {
             validate_schema_id(store, *id)?;
         }
     }
+    let expected_root = store.roots.get("avd_design");
+    match (expected_root, store.avd_design_root.as_ref()) {
+        (None, None) => {}
+        (Some(ArchivedSchemaId::Dict(index)), Some(root)) if *index == root.schema => {
+            for id in root.dynamic_keys.values() {
+                validate_schema_id(store, *id)?;
+            }
+        }
+        _ => {
+            return Err(StoreError::InvalidArchive(
+                "Invalid AVD Design root".to_owned(),
+            ));
+        }
+    }
+
     Ok(())
 }
 
@@ -326,7 +349,7 @@ mod tests {
         ));
 
         let invalid = CompiledStore {
-            roots: IndexMap::from_iter([("invalid".into(), SchemaId::Dict(0))]),
+            roots: IndexMap::from_iter([(crate::SchemaName::CvDeploy, SchemaId::Dict(0))]),
             ..Default::default()
         }
         .to_bytes()
@@ -337,16 +360,50 @@ mod tests {
         ));
     }
 
+    #[test]
+    fn runtime_archives_require_valid_avd_design_root_metadata() {
+        let source = StoreSource::from_json(
+            r#"{
+            "avd_design": {"type": "dict", "dynamic_keys": {"node_type_keys.key": {"type": "int"}}}
+        }"#,
+        )
+        .unwrap();
+        let compiled = CompiledStore::compile(&source).unwrap();
+        for root_index in [None, Some(u32::MAX)] {
+            let mut invalid = compiled.clone();
+            if let Some(root_index) = root_index {
+                invalid.avd_design_root.as_mut().unwrap().schema = root_index;
+            } else {
+                invalid.avd_design_root = None;
+            }
+            assert!(matches!(
+                Store::from_bytes(ArchiveBytes::Owned(invalid.to_bytes().unwrap())),
+                Err(StoreError::InvalidArchive(_))
+            ));
+        }
+        let mut invalid = compiled;
+        invalid
+            .avd_design_root
+            .as_mut()
+            .unwrap()
+            .dynamic_keys
+            .insert("node_type_keys.key".into(), SchemaId::Dict(u32::MAX));
+        assert!(matches!(
+            Store::from_bytes(ArchiveBytes::Owned(invalid.to_bytes().unwrap())),
+            Err(StoreError::InvalidArchive(_))
+        ));
+    }
+
     #[cfg(feature = "gzip")]
     #[test]
     fn gzip_source_constructor_compiles_runtime_store() {
         let source =
-            json!({"test": {"type": "dict", "keys": {"value": {"type": "bool"}}}}).to_string();
+            json!({"cv_deploy": {"type": "dict", "keys": {"value": {"type": "bool"}}}}).to_string();
         let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         encoder.write_all(source.as_bytes()).unwrap();
         let bytes = encoder.finish().unwrap();
         let store = Store::from_gz_bytes(&bytes).unwrap();
-        assert!(matches!(store.get("test"), Some(SchemaView::Dict(_))));
+        assert!(matches!(store.get("cv_deploy"), Some(SchemaView::Dict(_))));
     }
 
     #[cfg(feature = "mmap")]
@@ -355,7 +412,7 @@ mod tests {
         let archive =
             std::env::temp_dir().join(format!("archive-runtime-{}.rkyv", std::process::id()));
 
-        let source_model = StoreSource::from_json(r#"{"test":{"type":"dict"}}"#).unwrap();
+        let source_model = StoreSource::from_json(r#"{"cv_deploy":{"type":"dict"}}"#).unwrap();
         let bytes = CompiledStore::compile(&source_model)
             .unwrap()
             .to_bytes()
@@ -363,7 +420,7 @@ mod tests {
         std::fs::write(&archive, bytes.as_slice()).unwrap();
         let mapped_store = Store::from_file(&archive).unwrap();
         assert!(matches!(
-            mapped_store.get("test"),
+            mapped_store.get("cv_deploy"),
             Some(SchemaView::Dict(_))
         ));
 

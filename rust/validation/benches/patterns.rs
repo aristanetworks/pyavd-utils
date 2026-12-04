@@ -29,7 +29,7 @@ fn benchmark_patterns(criterion: &mut Criterion) -> Result<(), String> {
             "type": "dict",
             "keys": {"name": {"type": "str", "pattern": pattern}}
         });
-        let source = StoreSource::from_schema_json("patterns", &schema.to_string())
+        let source = StoreSource::from_schema_json("cv_deploy", &schema.to_string())
             .map_err(|error| format!("invalid {pattern_name} benchmark schema: {error}"))?;
 
         for (case, value, expected_errors) in [("match", matching, 0), ("no_match", nonmatching, 1)]
@@ -41,7 +41,7 @@ fn benchmark_patterns(criterion: &mut Criterion) -> Result<(), String> {
             // This validates the fixture with a cold cache, then leaves it warm.
             for _ in 0..2 {
                 let output = cached_store
-                    .validate_value(&input, "patterns", None)
+                    .validate_value(&input, "cv_deploy", None)
                     .map_err(|error| format!("cannot validate {pattern_name}/{case}: {error}"))?;
                 check_pattern_result(&output.result, pattern, value, expected_errors);
             }
@@ -101,7 +101,7 @@ fn register_pattern_benchmarks(
             },
             |setup_result| {
                 black_box(setup_result.map(|fresh_store| {
-                    let output = fresh_store.validate_value(black_box(input), "patterns", None);
+                    let output = fresh_store.validate_value(black_box(input), "cv_deploy", None);
                     // Keep store teardown outside the measured routine too.
                     (fresh_store, output)
                 }))
@@ -111,7 +111,7 @@ fn register_pattern_benchmarks(
     });
     criterion.bench_function(&format!("{name}/cached"), |bencher| {
         bencher.iter_with_large_drop(|| {
-            black_box(cached_store.validate_value(black_box(input), "patterns", None))
+            black_box(cached_store.validate_value(black_box(input), "cv_deploy", None))
         });
     });
 }
