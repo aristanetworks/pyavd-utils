@@ -6,7 +6,9 @@
 
 use std::hint::black_box;
 
+use avdschema::DynamicKeySource;
 use avdschema::Load as _;
+use avdschema::RootKeySource;
 use avdschema::Store;
 use avdschema::StoreSource;
 use criterion::Criterion;
@@ -95,6 +97,22 @@ fn check_diagnostics(result: &validation::ValidationResult, expected_infos: usiz
         expected_infos,
         "benchmark must exercise the expected coercion path"
     );
+}
+
+fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
+    let expected = match case {
+        "avd_static" => vec!["tenant".to_owned()],
+        "dynamic" => (0..32).map(|index| format!("tenant_{index}")).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        result.resolved_root_keys.keys().collect::<Vec<_>>(),
+        expected.iter().collect::<Vec<_>>(),
+        "key-path benchmark must retain the expected metadata for {case}"
+    );
+    assert!(result.resolved_root_keys.values().all(|resolved| {
+        resolved.source == RootKeySource::Dynamic(DynamicKeySource::NetworkServices)
+    }));
 }
 
 #[expect(
@@ -385,6 +403,8 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
             .expect("key-path YAML validation must succeed");
         check_diagnostics(&json_result.result, 0);
         check_diagnostics(&yaml_result.result, 0);
+        check_key_path_metadata(&json_result.result, case);
+        check_key_path_metadata(&yaml_result.result, case);
         // Detect a silently skipped schema before measuring it.
         let (key, invalid) = match case {
             "avd_static" => ("fabric_name", json!({})),

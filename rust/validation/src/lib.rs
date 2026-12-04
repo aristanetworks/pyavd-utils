@@ -23,6 +23,8 @@ use test_schema_store as _;
 
 mod context;
 pub mod feedback;
+#[cfg(test)]
+mod root_key_tests;
 mod validatable;
 mod validation;
 mod walker;

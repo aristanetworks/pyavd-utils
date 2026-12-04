@@ -5,6 +5,8 @@
 # ruff: noqa: PYI021
 from typing import Literal
 
+from pyavd_utils._bindings._schema_store import ResolvedRootKey
+
 class Configuration:
     """Configuration for validation behavior."""
 
@@ -89,6 +91,17 @@ class ValidationResult:
     violations: list[Violation]
     deprecations: list[Deprecation]
     ignored_eos_config_keys: list[IgnoredEosConfigKey]
+    resolved_root_keys: dict[str, ResolvedRootKey]
+    """
+    Concrete non-static root keys mapped to typed schema selection records.
+
+    Includes selected names whose payload is absent or null, but excludes static keys and removed
+    dynamic schemas. Available independently of coercion and even when validation reports errors;
+    it describes schema selection, not successful validation. Allowed and invalid unknown keys
+    are not schema selections and are excluded. Store-local schema identifiers are not exposed.
+    Use with the same schema root and
+    version that produced it, for example when calling schema_store.get_schema_info.
+    """
 
 class ValidatedDataResult:
     """Result of data validation including the validated data as JSON."""

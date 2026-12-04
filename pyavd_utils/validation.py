@@ -7,6 +7,8 @@ from __future__ import annotations
 
 # The native Rust module is not built in CI, so this suppression is required there.
 from ._bindings import _validation  # pyright: ignore[reportMissingModuleSource]
+from ._types import DynamicKeySource, RootKeySource
+from .schema_store import DynamicRootKeySource, ResolvedRootKey
 
 Configuration = _validation.Configuration
 Deprecation = _validation.Deprecation
@@ -22,7 +24,11 @@ validate_json_with_adhoc_schema = _validation.validate_json_with_adhoc_schema
 __all__ = [
     "Configuration",
     "Deprecation",
+    "DynamicKeySource",
+    "DynamicRootKeySource",
     "IgnoredEosConfigKey",
+    "ResolvedRootKey",
+    "RootKeySource",
     "SourceSpan",
     "ValidatedDataResult",
     "ValidationResult",

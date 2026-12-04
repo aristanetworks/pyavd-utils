@@ -25,6 +25,7 @@ pub(crate) struct Context {
 }
 
 impl Context {
+    #[inline]
     pub(crate) fn new(configuration: Option<&Configuration>) -> Self {
         Self {
             configuration: configuration.cloned().unwrap_or_default(),
@@ -192,7 +193,7 @@ impl ValidationState {
 #[derive(Clone, Debug, Default)]
 pub struct Configuration {
     /// Optional caller-supplied dynamic key overrides keyed by concrete input key.
-    /// The override value is the schema dynamic-key path that should be used for that key.
+    /// The override value identifies the source whose schema should be used for that key.
     /// This is used by the LSP when interpreting # comments on keys.
     /// Stored behind Arc so cloning Configuration for each new Context stays cheap.
     pub dynamic_key_overrides: Option<Arc<DynamicKeyOverrides>>,
@@ -216,4 +217,10 @@ pub struct ValidationResult {
     pub errors: Vec<Feedback<ErrorIssue>>,
     pub warnings: Vec<Feedback<WarningIssue>>,
     pub infos: Vec<Feedback<InfoIssue>>,
+    /// Non-static root schema selections, their sources, and effective schema identifiers.
+    ///
+    /// Selected names may have absent or null payloads. Static keys are excluded. The map
+    /// describes schema selection, not validation success; errors must still be checked.
+    /// Reuse it only with the same schema store and root that produced this result.
+    pub resolved_root_keys: avdschema::ResolvedRootKeys,
 }

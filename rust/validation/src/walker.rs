@@ -58,6 +58,8 @@ impl<'context, 'store> Validator<'context, 'store> {
     }
 
     /// Validate the complete value tree rooted at `schema`.
+    /// Keep traversal-state setup and teardown outside callers returning validation results.
+    #[inline(never)]
     pub(crate) fn validate<V: ValidatableValue>(
         &mut self,
         schema: SchemaView<'store>,
@@ -250,20 +252,11 @@ impl<'context, 'store> Validator<'context, 'store> {
             return coerced_items;
         }
 
-        let eos_config_schema = if state.path.is_empty()
-            && self.context.configuration.warn_eos_config_keys
-            && let Some(SchemaView::Dict(eos_config_schema)) = self.schema_store.get("eos_config")
-        {
-            Some(eos_config_schema)
-        } else {
-            None
-        };
-        let resolved_dynamic_keys = avdschema::resolve_dynamic_keys(
-            schema,
-            input.as_schema_data_mapping(),
-            self.context.configuration.dynamic_key_overrides.as_deref(),
-        );
-
+        let eos_config_schema = self.eos_config_schema_for_mapping(state);
+        let resolved_root_keys = self
+            .resolve_mapping_root_keys(schema, input)
+            .inspect_err(|error| self.record_dynamic_key_error(state, error))
+            .ok()?;
         for pair in input.iter() {
             let display_key = pair.display_key();
             let schema_key = pair.schema_key();
@@ -292,7 +285,11 @@ impl<'context, 'store> Validator<'context, 'store> {
 
             let key_schema = if let Some(key_schema) = schema.key(input_schema_key) {
                 Some(key_schema)
-            } else if let Some(key_schema) = resolved_dynamic_keys.get(input_schema_key).copied() {
+            } else if let Some(key_schema) = resolved_root_keys
+                .as_ref()
+                .and_then(|keys| keys.get(input_schema_key))
+                .and_then(|resolved| self.schema_store.schema(resolved.schema_id))
+            {
                 Some(key_schema)
             } else if input_schema_key.starts_with('_') {
                 None
@@ -338,6 +335,68 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
+        self.record_root_keys(schema, resolved_root_keys, state);
         coerced_items
+    }
+
+    /// Skip dynamic resolution for static dictionaries, including their nested children.
+    fn resolve_mapping_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        &self,
+        schema: DictView<'store>,
+        input: &M,
+    ) -> Result<Option<avdschema::ResolvedRootKeys>, avdschema::UnsupportedDynamicKeySource> {
+        if !schema.has_dynamic_keys() {
+            return Ok(None);
+        }
+        avdschema::resolve_root_keys(
+            schema,
+            input.as_schema_data_mapping(),
+            self.context.configuration.dynamic_key_overrides.as_deref(),
+        )
+        .map(Some)
+    }
+
+    /// Select the schema used to warn about ignored EOS Config keys at the root.
+    fn eos_config_schema_for_mapping(&self, state: &ValidationState) -> Option<DictView<'store>> {
+        if state.path.is_empty()
+            && self.context.configuration.warn_eos_config_keys
+            && let Some(SchemaView::Dict(schema)) = self.schema_store.get("eos_config")
+        {
+            Some(schema)
+        } else {
+            None
+        }
+    }
+
+    /// Record a dynamic-key source error without attributing it to an input location.
+    fn record_dynamic_key_error(
+        &mut self,
+        state: &ValidationState,
+        error: &avdschema::UnsupportedDynamicKeySource,
+    ) {
+        self.context.add_error_with_span(
+            state,
+            None,
+            None,
+            crate::feedback::ErrorIssue::InternalError {
+                message: error.to_string(),
+            },
+        );
+    }
+
+    /// Retain root schema selections after visiting children, without borrowing their input.
+    /// Nested dictionaries must not replace the document's root selections.
+    fn record_root_keys(
+        &mut self,
+        schema: DictView<'store>,
+        resolved_root_keys: Option<avdschema::ResolvedRootKeys>,
+        state: &ValidationState,
+    ) {
+        if state.path.is_empty()
+            && let Some(mut resolved_root_keys) = resolved_root_keys
+        {
+            resolved_root_keys.retain(|key, _| schema.key(key).is_none());
+            self.context.result.resolved_root_keys = resolved_root_keys;
+        }
     }
 }

@@ -61,13 +61,13 @@ fn benchmark_get_list_primary_key(criterion: &mut Criterion) {
     let data_path = vec!["ethernet_interfaces".to_owned()];
 
     assert!(
-        matches!(store.get_schema_info("eos_config", &data_path),
+        matches!(store.get_schema_info("eos_config", &data_path, None),
         Ok(Some(info)) if info.primary_key == Some("name")),
         "benchmark list must have primary key name"
     );
     criterion.bench_function("avdschema/get_list_primary_key", |bencher| {
         bencher.iter(|| {
-            black_box(store.get_schema_info(black_box("eos_config"), black_box(&data_path)))
+            black_box(store.get_schema_info(black_box("eos_config"), black_box(&data_path), None))
         });
     });
 }
