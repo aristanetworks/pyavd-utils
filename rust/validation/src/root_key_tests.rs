@@ -5,6 +5,7 @@
 //! Resolved root sources remain usable without retaining the source document.
 
 use avdschema::DynamicKeySource;
+use avdschema::RootKeySource;
 use avdschema::SchemaView;
 use avdschema::Store;
 use serde_json::json;
@@ -52,11 +53,17 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
         output.result.errors
     );
     assert!(output.coerced.is_none());
-    let resolved = output.result.resolved_dynamic_keys;
+    let resolved = output.result.resolved_root_keys;
     for key in ["nodes", "_private_nodes", "absent"] {
-        assert_eq!(resolved[key].source, DynamicKeySource::NodeTypes);
+        assert_eq!(
+            resolved[key].source,
+            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
+        );
     }
-    assert_eq!(resolved["shared"].source, DynamicKeySource::CustomNodeTypes);
+    assert_eq!(
+        resolved["shared"].source,
+        RootKeySource::Dynamic(DynamicKeySource::CustomNodeTypes)
+    );
     assert_eq!(resolved.len(), 4);
     let target = store.schema(resolved["nodes"].schema_id).unwrap();
     assert!(matches!(target, SchemaView::List(_)));
@@ -100,10 +107,10 @@ fn yaml_documents_have_independent_root_maps() {
     assert_eq!(output.documents.len(), 2);
     for (document, name) in output.documents.iter().zip(["one", "two"]) {
         assert_eq!(document.result.errors.as_slice(), []);
-        assert_eq!(document.result.resolved_dynamic_keys.len(), 1);
+        assert_eq!(document.result.resolved_root_keys.len(), 1);
         assert_eq!(
-            document.result.resolved_dynamic_keys[name].source,
-            DynamicKeySource::NodeTypes
+            document.result.resolved_root_keys[name].source,
+            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
         );
     }
 }
@@ -164,10 +171,10 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
             .unwrap();
         assert_eq!(output.result.errors.as_slice(), []);
         assert_eq!(output.coerced.is_some(), return_coerced_data);
-        let resolved = output.result.resolved_dynamic_keys;
+        let resolved = output.result.resolved_root_keys;
         assert_eq!(resolved.len(), cases.len());
         for (source, key, target, _) in &cases {
-            assert_eq!(resolved[*key].source, *source);
+            assert_eq!(resolved[*key].source, RootKeySource::Dynamic(*source));
             let info = store
                 .get_schema_info("test", &[(*key).to_owned()], Some(&resolved))
                 .unwrap()
@@ -180,6 +187,53 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
                     .and_then(serde_json::Value::as_str)
             );
         }
+    }
+}
+
+#[test]
+fn unknown_root_keys_are_not_recorded_as_schema_selections() {
+    for allow_other_keys in [false, true] {
+        let store = Store::from_json(
+            &json!({"test": {
+                "type": "dict",
+                "allow_other_keys": allow_other_keys,
+                "keys": {"node_type_keys": {
+                    "type": "list", "default": [{"key": "absent"}],
+                    "items": {"type": "dict", "keys": {"key": {"type": "str"}}}
+                }},
+                "dynamic_keys": {"node_type_keys.key": {"type": "str"}}
+            }})
+            .to_string(),
+        )
+        .unwrap();
+        let output = store
+            .validate_value(
+                &json!({
+                    "unknown": true,
+                    "custom_structured_configuration_router_bgp": {"as": 65000}
+                }),
+                "test",
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            output.result.errors.len(),
+            if allow_other_keys { 0 } else { 2 }
+        );
+        let resolved = output.result.resolved_root_keys;
+        assert_eq!(resolved.len(), 1);
+        assert_eq!(
+            resolved["absent"].source,
+            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
+        );
+        assert_eq!(
+            store
+                .get_schema_info("test", &["absent".into()], Some(&resolved))
+                .unwrap()
+                .unwrap()
+                .schema_type,
+            "str"
+        );
     }
 }
 

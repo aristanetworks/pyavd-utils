@@ -217,10 +217,10 @@ pub struct ValidationResult {
     pub errors: Vec<Feedback<ErrorIssue>>,
     pub warnings: Vec<Feedback<WarningIssue>>,
     pub infos: Vec<Feedback<InfoIssue>>,
-    /// Root-level concrete dynamic keys, their sources, and effective schema identifiers.
+    /// Non-static root schema selections, their sources, and effective schema identifiers.
     ///
     /// Selected names may have absent or null payloads. Static keys are excluded. The map
     /// describes schema selection, not validation success; errors must still be checked.
     /// Reuse it only with the same schema store and root that produced this result.
-    pub resolved_dynamic_keys: avdschema::ResolvedDynamicKeys,
+    pub resolved_root_keys: avdschema::ResolvedRootKeys,
 }

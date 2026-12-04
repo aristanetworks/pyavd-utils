@@ -22,9 +22,9 @@ use criterion as _;
 use test_schema_store as _;
 
 mod context;
-#[cfg(test)]
-mod dynamic_key_tests;
 pub mod feedback;
+#[cfg(test)]
+mod root_key_tests;
 mod validatable;
 mod validation;
 mod walker;

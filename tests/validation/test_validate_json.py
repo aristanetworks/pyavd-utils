@@ -61,7 +61,7 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
     }
     assert not result.deprecations
     assert not result.ignored_eos_config_keys
-    assert result.resolved_dynamic_keys == {"dynamic": "node_type_keys.key"}
+    assert result.resolved_root_keys == {"dynamic": ResolvedRootKey(DynamicRootKeySource("node_type_keys.key"))}
 
 
 def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:

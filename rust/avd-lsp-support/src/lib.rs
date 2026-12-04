@@ -38,7 +38,7 @@ pub mod schema {
     pub use avdschema::DynamicKeySource;
     pub use avdschema::IntView;
     pub use avdschema::ListView;
-    pub use avdschema::SchemaName;
+    pub use avdschema::RootKeySource;
     pub use avdschema::SchemaPathError;
     pub use avdschema::SchemaValueView;
     pub use avdschema::SchemaView;

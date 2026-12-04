@@ -190,6 +190,7 @@ mod tests {
     use std::sync::Arc;
 
     use avdschema::DynamicKeySource;
+    use avdschema::RootKeySource;
     use avdschema::any::SourceSchema;
     use avdschema::base::Base;
     use avdschema::base::Deprecation;
@@ -418,11 +419,11 @@ mod tests {
             { "node_type_keys": [{"key": "dynkey1"}, {"key": "dynkey2"}], "dynkey1": 5, "dynkey2": 9 });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        assert_eq!(ctx.result.resolved_root_keys.len(), 2);
         for key in ["dynkey1", "dynkey2"] {
             assert_eq!(
-                ctx.result.resolved_dynamic_keys[key].source,
-                DynamicKeySource::NodeTypes
+                ctx.result.resolved_root_keys[key].source,
+                RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
             );
         }
         assert_eq!(ctx.result.errors, vec![]);
@@ -464,11 +465,11 @@ mod tests {
             { "node_type_keys": [{"key": "dynkey1"}, {"key": "dynkey2"}], "dynkey1": 11, "dynkey2": "wrong" });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        assert_eq!(ctx.result.resolved_root_keys.len(), 2);
         for key in ["dynkey1", "dynkey2"] {
             assert_eq!(
-                ctx.result.resolved_dynamic_keys[key].source,
-                DynamicKeySource::NodeTypes
+                ctx.result.resolved_root_keys[key].source,
+                RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
             );
         }
         assert_eq!(ctx.result.infos, vec![]);
@@ -526,10 +527,10 @@ mod tests {
         let _ = schema.validate(&input, &mut ctx);
         assert_eq!(ctx.result.errors.as_slice(), []);
         assert_eq!(ctx.result.infos.as_slice(), []);
-        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 1);
+        assert_eq!(ctx.result.resolved_root_keys.len(), 1);
         assert_eq!(
-            ctx.result.resolved_dynamic_keys["dynkey1"].source,
-            DynamicKeySource::NodeTypes
+            ctx.result.resolved_root_keys["dynkey1"].source,
+            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
         );
     }
 
@@ -563,7 +564,7 @@ mod tests {
         let _ = schema.validate(&input, &mut ctx);
         assert_eq!(ctx.result.errors.as_slice(), []);
         assert_eq!(ctx.result.infos.as_slice(), []);
-        assert!(ctx.result.resolved_dynamic_keys.is_empty());
+        assert!(ctx.result.resolved_root_keys.is_empty());
     }
 
     #[test]
@@ -607,11 +608,11 @@ mod tests {
         let input = serde_json::json!({ "dynkey1": 5, "dynkey2": 9 });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        assert_eq!(ctx.result.resolved_root_keys.len(), 2);
         for key in ["dynkey1", "dynkey2"] {
             assert_eq!(
-                ctx.result.resolved_dynamic_keys[key].source,
-                DynamicKeySource::NodeTypes
+                ctx.result.resolved_root_keys[key].source,
+                RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
             );
         }
         assert_eq!(ctx.result.errors.as_slice(), []);
@@ -622,11 +623,11 @@ mod tests {
         let coerced = schema.validate(&serde_json::json!({}), &mut absent_ctx);
         assert_eq!(absent_ctx.result.errors.as_slice(), []);
         assert!(coerced.is_none());
-        assert_eq!(absent_ctx.result.resolved_dynamic_keys.len(), 2);
+        assert_eq!(absent_ctx.result.resolved_root_keys.len(), 2);
         for key in ["dynkey1", "dynkey2"] {
             assert_eq!(
-                absent_ctx.result.resolved_dynamic_keys[key].source,
-                DynamicKeySource::NodeTypes
+                absent_ctx.result.resolved_root_keys[key].source,
+                RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
             );
         }
 
@@ -639,7 +640,7 @@ mod tests {
             );
             assert_eq!(source_ctx.result.errors.as_slice(), []);
             assert!(source_coerced.is_none());
-            assert!(source_ctx.result.resolved_dynamic_keys.is_empty());
+            assert!(source_ctx.result.resolved_root_keys.is_empty());
         }
     }
 
@@ -692,11 +693,11 @@ mod tests {
             serde_json::json!({ "dynkey1": {"sub_key": 11, "bad_key": true}, "dynkey2": "wrong" });
         let mut ctx = Context::new(None);
         let _ = schema.validate(&input, &mut ctx);
-        assert_eq!(ctx.result.resolved_dynamic_keys.len(), 2);
+        assert_eq!(ctx.result.resolved_root_keys.len(), 2);
         for key in ["dynkey1", "dynkey2"] {
             assert_eq!(
-                ctx.result.resolved_dynamic_keys[key].source,
-                DynamicKeySource::NodeTypes
+                ctx.result.resolved_root_keys[key].source,
+                RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
             );
         }
         assert_eq!(ctx.result.infos.as_slice(), []);
