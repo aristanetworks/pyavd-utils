@@ -71,8 +71,11 @@
       "matchManagers": [
         "github-actions"
       ],
+      "matchDepTypes": [
+        "uses-with"
+      ],
       "matchPackageNames": [
-        "python"
+        "actions/python-versions"
       ],
       "enabled": false
     },
