@@ -58,6 +58,8 @@ impl<'context, 'store> Validator<'context, 'store> {
     }
 
     /// Validate the complete value tree rooted at `schema`.
+    /// Keep traversal-state setup and teardown outside callers returning validation results.
+    #[inline(never)]
     pub(crate) fn validate<V: ValidatableValue>(
         &mut self,
         schema: SchemaView<'store>,
@@ -251,13 +253,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
 
         let eos_config_schema = self.eos_config_schema_for_mapping(state);
-        let resolved_dynamic_keys = avdschema::resolve_dynamic_keys(
-            schema,
-            input.as_schema_data_mapping(),
-            self.context.configuration.dynamic_key_overrides.as_deref(),
-        )
-        .inspect_err(|error| self.record_dynamic_key_error(state, error))
-        .ok()?;
+        let resolved_dynamic_keys = self
+            .resolve_mapping_dynamic_keys(schema, input)
+            .inspect_err(|error| self.record_dynamic_key_error(state, error))
+            .ok()?;
         for pair in input.iter() {
             let display_key = pair.display_key();
             let schema_key = pair.schema_key();
@@ -284,11 +283,13 @@ impl<'context, 'store> Validator<'context, 'store> {
                 continue;
             };
 
-            let key_schema = if let Some(key_schema) = schema.key(input_schema_key).or_else(|| {
-                resolved_dynamic_keys
-                    .get(input_schema_key)
-                    .map(|resolved| resolved.schema)
-            }) {
+            let key_schema = if let Some(key_schema) = schema.key(input_schema_key) {
+                Some(key_schema)
+            } else if let Some(key_schema) = resolved_dynamic_keys
+                .as_ref()
+                .and_then(|keys| keys.get(input_schema_key))
+                .and_then(|resolved| self.schema_store.schema(resolved.schema_id))
+            {
                 Some(key_schema)
             } else if input_schema_key.starts_with('_') {
                 None
@@ -338,6 +339,24 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items
     }
 
+    /// Skip dynamic resolution for static dictionaries, including their nested children.
+    fn resolve_mapping_dynamic_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        &self,
+        schema: DictView<'store>,
+        input: &M,
+    ) -> Result<Option<avdschema::ResolvedDynamicKeys>, avdschema::UnsupportedDynamicKeySource>
+    {
+        if !schema.has_dynamic_keys() {
+            return Ok(None);
+        }
+        avdschema::resolve_dynamic_key_ids(
+            schema,
+            input.as_schema_data_mapping(),
+            self.context.configuration.dynamic_key_overrides.as_deref(),
+        )
+        .map(Some)
+    }
+
     /// Select the schema used to warn about ignored EOS Config keys at the root.
     fn eos_config_schema_for_mapping(&self, state: &ValidationState) -> Option<DictView<'store>> {
         if state.path.is_empty()
@@ -371,23 +390,14 @@ impl<'context, 'store> Validator<'context, 'store> {
     fn record_root_dynamic_keys(
         &mut self,
         schema: DictView<'store>,
-        resolved_dynamic_keys: impl IntoIterator<Item = (String, avdschema::DynamicKeyMatch<'store>)>,
+        resolved_dynamic_keys: Option<avdschema::ResolvedDynamicKeys>,
         state: &ValidationState,
     ) {
-        if state.path.is_empty() {
-            self.context.result.resolved_dynamic_keys = resolved_dynamic_keys
-                .into_iter()
-                .filter(|(key, _)| schema.key(key).is_none())
-                .map(|(key, resolved)| {
-                    (
-                        key,
-                        avdschema::ResolvedDynamicKey {
-                            source: resolved.source,
-                            schema_id: resolved.schema.id(),
-                        },
-                    )
-                })
-                .collect();
+        if state.path.is_empty()
+            && let Some(mut resolved_dynamic_keys) = resolved_dynamic_keys
+        {
+            resolved_dynamic_keys.retain(|key, _| schema.key(key).is_none());
+            self.context.result.resolved_dynamic_keys = resolved_dynamic_keys;
         }
     }
 }

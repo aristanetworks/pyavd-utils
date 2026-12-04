@@ -25,6 +25,7 @@ pub(crate) struct Context {
 }
 
 impl Context {
+    #[inline]
     pub(crate) fn new(configuration: Option<&Configuration>) -> Self {
         Self {
             configuration: configuration.cloned().unwrap_or_default(),

@@ -241,6 +241,43 @@ pub fn resolve_dynamic_keys<'store, 'input, M>(
 where
     M: SchemaDataMapping<'input>,
 {
+    resolve_dynamic_keys_with(schema, input, overrides, |source, schema| DynamicKeyMatch {
+        source,
+        schema,
+    })
+}
+
+/// Resolve concrete keys directly to owned schema selections.
+///
+/// Validation can use these identifiers to find the effective schemas, then retain the same
+/// map as metadata without allocating a second map. The identifiers belong to this schema's store.
+pub fn resolve_dynamic_key_ids<'store, 'input, M>(
+    schema: DictView<'store>,
+    input: M,
+    overrides: Option<&DynamicKeyOverrides>,
+) -> Result<ResolvedDynamicKeys, UnsupportedDynamicKeySource>
+where
+    M: SchemaDataMapping<'input>,
+{
+    resolve_dynamic_keys_with(schema, input, overrides, |source, schema| {
+        ResolvedDynamicKey {
+            source,
+            schema_id: schema.id(),
+        }
+    })
+}
+
+fn resolve_dynamic_keys_with<'store, 'input, M, T, F>(
+    schema: DictView<'store>,
+    input: M,
+    overrides: Option<&DynamicKeyOverrides>,
+    select: F,
+) -> Result<OrderMap<String, T>, UnsupportedDynamicKeySource>
+where
+    M: SchemaDataMapping<'input>,
+    T: Copy,
+    F: Fn(DynamicKeySource, SchemaView<'store>) -> T,
+{
     let mut resolved = OrderMap::new();
     for (path, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
@@ -250,19 +287,19 @@ where
             continue;
         }
         let source = DynamicKeySource::try_from(path)?;
-        let values = dynamic_values_at_path(path, input).or_else(|| {
-            schema
-                .default_dynamic_keys(path)
-                .map(|values| values.map(ToOwned::to_owned).collect())
-        });
-        for key in values.into_iter().flatten() {
-            resolved.insert(
-                key,
-                DynamicKeyMatch {
-                    source,
-                    schema: dynamic_schema,
-                },
-            );
+        let values = dynamic_values_at_path(path, input);
+        let defaults = if values.is_none() {
+            schema.default_dynamic_keys(path)
+        } else {
+            None
+        };
+        let selection = select(source, dynamic_schema);
+        for key in values
+            .into_iter()
+            .flatten()
+            .chain(defaults.into_iter().flatten().map(ToOwned::to_owned))
+        {
+            resolved.insert(key, selection);
         }
     }
     if let Some(overrides) = overrides {
@@ -276,13 +313,7 @@ where
             {
                 continue;
             }
-            resolved.insert(
-                concrete_key.clone(),
-                DynamicKeyMatch {
-                    source: *source,
-                    schema: dynamic_schema,
-                },
-            );
+            resolved.insert(concrete_key.clone(), select(*source, dynamic_schema));
         }
     }
     Ok(resolved)

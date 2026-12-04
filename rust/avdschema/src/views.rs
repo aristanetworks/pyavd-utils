@@ -604,6 +604,10 @@ impl<'a> DictView<'a> {
     pub fn begin_relaxed_validation(self) -> bool {
         self.schema.begin_relaxed_validation
     }
+    /// Return whether the dictionary declares dynamic-key sources.
+    pub fn has_dynamic_keys(self) -> bool {
+        !self.schema.dynamic_keys.is_empty()
+    }
     /// Return whether the dictionary declares any static or dynamic keys.
     pub fn has_schema_keys(self) -> bool {
         !self.schema.keys.is_empty() || !self.schema.dynamic_keys.is_empty()

@@ -114,6 +114,7 @@ pub use self::navigation::ResolvedDynamicKey;
 pub use self::navigation::ResolvedDynamicKeys;
 pub use self::navigation::SchemaInfo;
 pub use self::navigation::SchemaPathError;
+pub use self::navigation::resolve_dynamic_key_ids;
 pub use self::navigation::resolve_dynamic_keys;
 pub use self::resolve::errors::SchemaResolverError;
 pub use self::resolve::walker::SchemaWalkError;
