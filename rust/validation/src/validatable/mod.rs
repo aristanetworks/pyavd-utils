@@ -107,9 +107,9 @@ pub trait ValidatableValue: Sized {
     /// Coerces:
     /// - Int → String (e.g., `42` → `"42"`)
     /// - Float → String (e.g., `3.14` → `"3.14"`)
-    /// - Bool → String (e.g., `true` → `"true"`)
+    /// - Bool → String (e.g., `true` → `"True"`)
     ///
-    /// Returns `Cow::Borrowed` if already a string, `Cow::Owned` if coerced.
+    /// Borrows strings and boolean text; formatting numbers may allocate.
     fn as_str(&self) -> Option<Cow<'_, str>>;
 
     /// Try to get this value as a 64-bit signed integer, coercing if possible.
