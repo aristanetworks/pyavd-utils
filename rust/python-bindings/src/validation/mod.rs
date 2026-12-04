@@ -22,6 +22,7 @@ pub(crate) mod _validation {
     use pyo3::pyfunction;
     use pyo3::pymethods;
 
+    use crate::schema_store::_schema_store::ResolvedRootKey;
     use crate::schema_store::get_store;
 
     // The synthetic name must satisfy the reference grammar so root definitions are addressable.
@@ -131,8 +132,8 @@ pub(crate) mod _validation {
     #[pyclass(from_py_object, frozen, get_all)]
     #[derive(Clone, Default)]
     pub(crate) struct ValidationResult {
-        /// Concrete root dynamic keys mapped to their declaring source paths.
-        pub resolved_dynamic_keys: std::collections::HashMap<String, String>,
+        /// Concrete root keys mapped to typed schema selection records.
+        pub resolved_root_keys: std::collections::HashMap<String, ResolvedRootKey>,
         pub violations: Vec<Violation>,
         pub deprecations: Vec<Deprecation>,
         pub ignored_eos_config_keys: Vec<IgnoredEosConfigKey>,
@@ -143,10 +144,10 @@ pub(crate) mod _validation {
             value: ::validation::ValidationResult,
         ) -> PyResult<ValidationResult> {
             let mut result = ValidationResult {
-                resolved_dynamic_keys: value
-                    .resolved_dynamic_keys
+                resolved_root_keys: value
+                    .resolved_root_keys
                     .into_iter()
-                    .map(|(key, resolved)| (key, resolved.source.path().to_owned()))
+                    .map(|(key, resolved)| (key, ResolvedRootKey::from(resolved)))
                     .collect(),
                 ..Default::default()
             };

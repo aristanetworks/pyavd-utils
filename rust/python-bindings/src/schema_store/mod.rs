@@ -35,6 +35,7 @@ fn already_initialized_error() -> pyo3::PyErr {
 #[pyo3::pymodule]
 pub(crate) mod _schema_store {
     use pyo3::pyclass;
+    use pyo3::pymethods;
 
     use super::PathBuf;
     use super::PyResult;
@@ -51,6 +52,75 @@ pub(crate) mod _schema_store {
     pub(crate) struct SchemaInfo {
         pub schema_type: &'static str,
         pub primary_key: Option<String>,
+    }
+
+    /// A root schema selection supplied by a dynamic-key declaration.
+    #[pyclass(from_py_object, frozen, eq, module = "pyavd_utils.schema_store")]
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct DynamicRootKeySource {
+        source: avdschema::DynamicKeySource,
+    }
+
+    #[pymethods]
+    impl DynamicRootKeySource {
+        #[new]
+        fn new(dynamic_key_source: &str) -> PyResult<Self> {
+            avdschema::DynamicKeySource::try_from(dynamic_key_source)
+                .map(|source| Self { source })
+                .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
+        }
+
+        #[classattr]
+        fn kind() -> &'static str {
+            "dynamic"
+        }
+
+        #[getter]
+        fn dynamic_key_source(&self) -> &'static str {
+            self.source.path()
+        }
+
+        fn __repr__(&self) -> String {
+            format!(
+                "DynamicRootKeySource(dynamic_key_source={:?})",
+                self.source.path()
+            )
+        }
+    }
+
+    /// Portable root schema selection metadata; store-local schema identifiers stay in Rust.
+    #[pyclass(from_py_object, frozen, eq, module = "pyavd_utils.schema_store")]
+    #[derive(Clone, Debug, PartialEq, Eq)]
+    pub(crate) struct ResolvedRootKey {
+        source: avdschema::RootKeySource,
+    }
+
+    impl From<avdschema::ResolvedRootKey> for ResolvedRootKey {
+        fn from(value: avdschema::ResolvedRootKey) -> Self {
+            Self {
+                source: value.source,
+            }
+        }
+    }
+
+    #[pymethods]
+    impl ResolvedRootKey {
+        #[new]
+        fn new(source: DynamicRootKeySource) -> Self {
+            Self {
+                source: avdschema::RootKeySource::Dynamic(source.source),
+            }
+        }
+
+        #[getter]
+        fn source(&self) -> DynamicRootKeySource {
+            let avdschema::RootKeySource::Dynamic(source) = self.source;
+            DynamicRootKeySource { source }
+        }
+
+        fn __repr__(&self) -> String {
+            format!("ResolvedRootKey(source={})", self.source().__repr__())
+        }
     }
 
     #[pyfunction]
@@ -78,13 +148,13 @@ pub(crate) mod _schema_store {
     #[pyfunction]
     /// Return minimal schema metadata at the given data path.
     ///
-    /// A validation result's map resolves root dynamic keys without the input document.
+    /// A validation result's records resolve root keys without the input document.
     /// Without a map, lookup retains the empty-input schema-default resolution rules.
-    #[pyo3(signature = (schema_name, data_path, resolved_dynamic_keys=None))]
+    #[pyo3(signature = (schema_name, data_path, resolved_root_keys=None))]
     pub(crate) fn get_schema_info(
         schema_name: &str,
         data_path: Vec<String>,
-        resolved_dynamic_keys: Option<std::collections::BTreeMap<String, String>>,
+        resolved_root_keys: Option<std::collections::BTreeMap<String, ResolvedRootKey>>,
     ) -> PyResult<Option<SchemaInfo>> {
         if !matches!(schema_name, "eos_config" | "avd_design") {
             return Err(PyRuntimeError::new_err(format!(
@@ -92,30 +162,26 @@ pub(crate) mod _schema_store {
             )));
         }
         let store = get_store()?;
-        let resolved_dynamic_keys = resolved_dynamic_keys
-            .map(|map| {
-                let mut resolved = avdschema::ResolvedDynamicKeys::default();
-                for (key, source) in map {
-                    let source = avdschema::DynamicKeySource::try_from(source.as_str()).map_err(
-                        |error| pyo3::exceptions::PyValueError::new_err(error.to_string()),
-                    )?;
-                    if let Some(avdschema::SchemaView::Dict(root)) = store.get(schema_name)
-                        && let Some(schema) = root.dynamic_key(source.path())
-                    {
-                        resolved.insert(
-                            key,
-                            avdschema::ResolvedDynamicKey {
-                                source,
-                                schema_id: schema.id(),
-                            },
-                        );
-                    }
+        let resolved_root_keys = resolved_root_keys.map(|map| {
+            let mut resolved = avdschema::ResolvedRootKeys::default();
+            for (key, selection) in map {
+                let avdschema::RootKeySource::Dynamic(source) = selection.source;
+                if let Some(avdschema::SchemaView::Dict(root)) = store.get(schema_name)
+                    && let Some(schema) = root.dynamic_key(source.path())
+                {
+                    resolved.insert(
+                        key,
+                        avdschema::ResolvedRootKey {
+                            source: selection.source,
+                            schema_id: schema.id(),
+                        },
+                    );
                 }
-                Ok::<_, pyo3::PyErr>(resolved)
-            })
-            .transpose()?;
+            }
+            resolved
+        });
         store
-            .get_schema_info(schema_name, &data_path, resolved_dynamic_keys.as_ref())
+            .get_schema_info(schema_name, &data_path, resolved_root_keys.as_ref())
             .map(|info| {
                 info.map(|info| SchemaInfo {
                     schema_type: info.schema_type,

@@ -8,6 +8,7 @@ use std::hint::black_box;
 
 use avdschema::DynamicKeySource;
 use avdschema::Load as _;
+use avdschema::RootKeySource;
 use avdschema::Store;
 use avdschema::StoreSource;
 use criterion::Criterion;
@@ -105,16 +106,13 @@ fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
         _ => Vec::new(),
     };
     assert_eq!(
-        result.resolved_dynamic_keys.keys().collect::<Vec<_>>(),
+        result.resolved_root_keys.keys().collect::<Vec<_>>(),
         expected.iter().collect::<Vec<_>>(),
         "key-path benchmark must retain the expected metadata for {case}"
     );
-    assert!(
-        result
-            .resolved_dynamic_keys
-            .values()
-            .all(|resolved| { resolved.source == DynamicKeySource::NetworkServices })
-    );
+    assert!(result.resolved_root_keys.values().all(|resolved| {
+        resolved.source == RootKeySource::Dynamic(DynamicKeySource::NetworkServices)
+    }));
 }
 
 #[expect(

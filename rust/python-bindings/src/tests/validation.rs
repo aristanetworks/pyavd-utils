@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
-use avdschema::ResolvedDynamicKeys;
+use avdschema::ResolvedRootKeys;
 use pyo3::types::PyAnyMethods as _;
 
 use super::get_path_and_message_from_py_violation;
@@ -13,7 +13,7 @@ use crate::validation::first_input_diagnostic_as_pyerr;
 #[test]
 fn validation_result_from_validation_result_maps_violation() {
     let result = ::validation::ValidationResult {
-        resolved_dynamic_keys: ResolvedDynamicKeys::default(),
+        resolved_root_keys: ResolvedRootKeys::default(),
         errors: vec![::validation::feedback::Feedback {
             source: Some("fixture-a".into()),
             path: vec!["foo".into()].into(),
@@ -40,7 +40,7 @@ fn validation_result_from_validation_result_maps_violation() {
 #[test]
 fn validation_result_from_validation_result_maps_removal_to_violation_and_deprecation() {
     let result = ::validation::ValidationResult {
-        resolved_dynamic_keys: ResolvedDynamicKeys::default(),
+        resolved_root_keys: ResolvedRootKeys::default(),
         errors: vec![
             ::validation::feedback::Feedback {
                 source: Some("fixture-a".into()),
@@ -142,7 +142,7 @@ fn ignored_key_response_preserves_source_and_span() {
 fn validation_result_from_validation_result_internal_error_returns_pyerr() {
     setup();
     let result = ::validation::ValidationResult {
-        resolved_dynamic_keys: ResolvedDynamicKeys::default(),
+        resolved_root_keys: ResolvedRootKeys::default(),
         errors: vec![::validation::feedback::Feedback {
             source: None,
             path: vec![].into(),

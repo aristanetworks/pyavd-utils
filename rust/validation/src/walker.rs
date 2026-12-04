@@ -253,8 +253,8 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
 
         let eos_config_schema = self.eos_config_schema_for_mapping(state);
-        let resolved_dynamic_keys = self
-            .resolve_mapping_dynamic_keys(schema, input)
+        let resolved_root_keys = self
+            .resolve_mapping_root_keys(schema, input)
             .inspect_err(|error| self.record_dynamic_key_error(state, error))
             .ok()?;
         for pair in input.iter() {
@@ -285,7 +285,7 @@ impl<'context, 'store> Validator<'context, 'store> {
 
             let key_schema = if let Some(key_schema) = schema.key(input_schema_key) {
                 Some(key_schema)
-            } else if let Some(key_schema) = resolved_dynamic_keys
+            } else if let Some(key_schema) = resolved_root_keys
                 .as_ref()
                 .and_then(|keys| keys.get(input_schema_key))
                 .and_then(|resolved| self.schema_store.schema(resolved.schema_id))
@@ -335,21 +335,20 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
-        self.record_root_dynamic_keys(schema, resolved_dynamic_keys, state);
+        self.record_root_keys(schema, resolved_root_keys, state);
         coerced_items
     }
 
     /// Skip dynamic resolution for static dictionaries, including their nested children.
-    fn resolve_mapping_dynamic_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_mapping_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &self,
         schema: DictView<'store>,
         input: &M,
-    ) -> Result<Option<avdschema::ResolvedDynamicKeys>, avdschema::UnsupportedDynamicKeySource>
-    {
+    ) -> Result<Option<avdschema::ResolvedRootKeys>, avdschema::UnsupportedDynamicKeySource> {
         if !schema.has_dynamic_keys() {
             return Ok(None);
         }
-        avdschema::resolve_dynamic_key_ids(
+        avdschema::resolve_root_keys(
             schema,
             input.as_schema_data_mapping(),
             self.context.configuration.dynamic_key_overrides.as_deref(),
@@ -387,17 +386,17 @@ impl<'context, 'store> Validator<'context, 'store> {
 
     /// Retain root schema selections after visiting children, without borrowing their input.
     /// Nested dictionaries must not replace the document's root selections.
-    fn record_root_dynamic_keys(
+    fn record_root_keys(
         &mut self,
         schema: DictView<'store>,
-        resolved_dynamic_keys: Option<avdschema::ResolvedDynamicKeys>,
+        resolved_root_keys: Option<avdschema::ResolvedRootKeys>,
         state: &ValidationState,
     ) {
         if state.path.is_empty()
-            && let Some(mut resolved_dynamic_keys) = resolved_dynamic_keys
+            && let Some(mut resolved_root_keys) = resolved_root_keys
         {
-            resolved_dynamic_keys.retain(|key, _| schema.key(key).is_none());
-            self.context.result.resolved_dynamic_keys = resolved_dynamic_keys;
+            resolved_root_keys.retain(|key, _| schema.key(key).is_none());
+            self.context.result.resolved_root_keys = resolved_root_keys;
         }
     }
 }
