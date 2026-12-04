@@ -9,6 +9,7 @@ use avdschema::SchemaView;
 use avdschema::Store;
 use serde_json::json;
 
+use crate::Configuration;
 use crate::StoreValidate as _;
 use crate::StoreValidateInput as _;
 
@@ -104,6 +105,81 @@ fn yaml_documents_have_independent_root_maps() {
             document.result.resolved_dynamic_keys[name].source,
             DynamicKeySource::NodeTypes
         );
+    }
+}
+
+#[test]
+fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
+    let cases = [
+        (
+            DynamicKeySource::NodeTypes,
+            "my_nodes",
+            json!({"type": "bool"}),
+            json!(true),
+        ),
+        (
+            DynamicKeySource::CustomNodeTypes,
+            "custom_nodes",
+            json!({"type": "int"}),
+            json!(42),
+        ),
+        (
+            DynamicKeySource::ConnectedEndpoints,
+            "my_devices",
+            json!({"type": "str"}),
+            json!("device"),
+        ),
+        (
+            DynamicKeySource::CustomConnectedEndpoints,
+            "custom_devices",
+            json!({"type": "dict", "keys": {"label": {"type": "str"}}}),
+            json!({"label": "device"}),
+        ),
+        (
+            DynamicKeySource::NetworkServices,
+            "corporate",
+            json!({"type": "list", "primary_key": "name", "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}),
+            json!([{"name": "tenant"}]),
+        ),
+    ];
+    let mut schema = json!({"type": "dict", "keys": {}, "dynamic_keys": {}});
+    let mut input = json!({});
+    for (source, key, target, value) in &cases {
+        let [declaration, field] = source.components();
+        schema["keys"][declaration] = json!({
+            "type": "list", "items": {"type": "dict", "keys": {(field): {"type": "str"}}}
+        });
+        schema["dynamic_keys"][source.path()] = target.clone();
+        input[declaration] = json!([{(field): *key}]);
+        input[*key] = value.clone();
+    }
+    let store = Store::from_json(&json!({"test": schema}).to_string()).unwrap();
+    for return_coerced_data in [false, true] {
+        let configuration = Configuration {
+            return_coerced_data,
+            ..Default::default()
+        };
+        let output = store
+            .validate_value(&input, "test", Some(&configuration))
+            .unwrap();
+        assert_eq!(output.result.errors.as_slice(), []);
+        assert_eq!(output.coerced.is_some(), return_coerced_data);
+        let resolved = output.result.resolved_dynamic_keys;
+        assert_eq!(resolved.len(), cases.len());
+        for (source, key, target, _) in &cases {
+            assert_eq!(resolved[*key].source, *source);
+            let info = store
+                .get_schema_info("test", &[(*key).to_owned()], Some(&resolved))
+                .unwrap()
+                .unwrap();
+            assert_eq!(info.schema_type, target["type"].as_str().unwrap());
+            assert_eq!(
+                info.primary_key,
+                target
+                    .get("primary_key")
+                    .and_then(serde_json::Value::as_str)
+            );
+        }
     }
 }
 
