@@ -161,7 +161,7 @@ impl Store {
         }
         self.archived()
             .roots
-            .get(&crate::schema_name::ArchivedSchemaName::from(schema_name))
+            .get(&schema_name)
             .copied()
             .map(|id| crate::views::schema_view(self, id))
     }
@@ -188,7 +188,7 @@ impl Store {
 }
 
 /// Error returned while compiling, loading, or validating a compiled schema store.
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum StoreError {
     /// The bytes do not carry the compiled-schema archive magic header.
     #[display("Input is not a compiled AVD schema archive")]
@@ -208,21 +208,11 @@ pub enum StoreError {
     #[display("Invalid schema source: {_0}")]
     InvalidSource(String),
     /// A filesystem operation failed.
+    #[from]
     Io(std::io::Error),
     /// Source-schema compilation or archive serialization failed.
+    #[from]
     Compile(crate::compiled::CompileError),
-}
-
-impl From<std::io::Error> for StoreError {
-    fn from(error: std::io::Error) -> Self {
-        Self::Io(error)
-    }
-}
-
-impl From<crate::compiled::CompileError> for StoreError {
-    fn from(error: crate::compiled::CompileError) -> Self {
-        Self::Compile(error)
-    }
 }
 
 fn validate_header(bytes: &[u8]) -> Result<(), StoreError> {
@@ -265,9 +255,7 @@ fn validate_integrity(store: &ArchivedCompiledStore) -> Result<(), StoreError> {
             validate_schema_id(store, *id)?;
         }
     }
-    let expected_root = store
-        .roots
-        .get(&crate::schema_name::ArchivedSchemaName::AvdDesign);
+    let expected_root = store.roots.get(&crate::SchemaName::AvdDesign);
     match (expected_root, store.avd_design_root.as_ref()) {
         (None, None) => {}
         (Some(ArchivedSchemaId::Dict(index)), Some(root)) if *index == root.schema => {

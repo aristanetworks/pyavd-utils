@@ -69,7 +69,7 @@ impl StoreSource {
     pub fn new_from_paths(schema_paths: HashMap<String, PathBuf>) -> Result<Self, LoadError> {
         let mut normalized_paths = HashMap::new();
         for (schema_name, schema_path) in schema_paths {
-            let schema_name = crate::SchemaName::new(schema_name)?;
+            let schema_name = schema_name.parse::<crate::SchemaName>()?;
             if normalized_paths.insert(schema_name, schema_path).is_some() {
                 return Err(LoadError::DuplicateSchemaName { schema_name });
             }
@@ -104,7 +104,9 @@ impl<'de> Deserialize<'de> for StoreSource {
                         map.next_value::<serde::de::IgnoredAny>()?;
                         continue;
                     }
-                    let name = crate::SchemaName::new(name).map_err(serde::de::Error::custom)?;
+                    let name = name
+                        .parse::<crate::SchemaName>()
+                        .map_err(serde::de::Error::custom)?;
                     let schema = map.next_value::<SourceRootSchema>()?;
                     if schemas.insert(name, schema).is_some() {
                         return Err(serde::de::Error::custom(format_args!(

@@ -2,6 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
+use avdschema::SchemaName;
 use pyo3::types::PyAnyMethods as _;
 
 use super::get_path_and_message_from_py_violation;
@@ -228,7 +229,9 @@ fn validate_json_py_ok() {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("data_as_json", data_as_json_str).unwrap();
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             module
                 .call_method("validate_json", args, Some(&kwargs))
                 .unwrap()
@@ -267,7 +270,9 @@ fn validate_json_py_invalid_json_err() {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("data_as_json", "invalid_json").unwrap();
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             module
                 .call_method("validate_json", args, Some(&kwargs))
                 .unwrap_err()
@@ -407,7 +412,9 @@ fn get_validated_data_ok() {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("data_as_json", data_as_json_str).unwrap();
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             module
                 .call_method("get_validated_data", args, Some(&kwargs))
                 .unwrap()
@@ -440,7 +447,9 @@ fn get_validated_data_not_ok() {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("data_as_json", data_as_json_str).unwrap();
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             module
                 .call_method("get_validated_data", args, Some(&kwargs))
                 .unwrap()
@@ -496,7 +505,9 @@ fn validate_avd_design_with_ignored_eos_config_key() {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
             kwargs.set_item("data_as_json", data_as_json_str).unwrap();
-            kwargs.set_item("schema_name", "avd_design").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::AvdDesign)
+                .unwrap();
             kwargs.set_item("configuration", config).unwrap();
             module
                 .call_method("get_validated_data", args, Some(&kwargs))

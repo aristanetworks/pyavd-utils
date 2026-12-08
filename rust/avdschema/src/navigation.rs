@@ -673,14 +673,8 @@ mod tests {
             "cv_deploy": {"type": "dict", "$ref": "avd_design#"}
         }"#).unwrap();
         assert_eq!(
-            store
-                .archived()
-                .roots
-                .get(&crate::schema_name::ArchivedSchemaName::AvdDesign),
-            store
-                .archived()
-                .roots
-                .get(&crate::schema_name::ArchivedSchemaName::CvDeploy)
+            store.archived().roots.get(&crate::SchemaName::AvdDesign),
+            store.archived().roots.get(&crate::SchemaName::CvDeploy)
         );
         for (root, resolves_dynamic) in [
             ("avd_design", true),

@@ -59,7 +59,7 @@ pub(crate) mod _schema_generation {
     ) -> PyResult<HashMap<String, usize>> {
         let schema_names = schema_names
             .iter()
-            .map(avdschema::SchemaName::new)
+            .map(|name| name.parse::<avdschema::SchemaName>())
             .collect::<Result<Vec<_>, _>>()
             .map_err(|err| {
                 PyRuntimeError::new_err(format!(
@@ -178,11 +178,13 @@ pub(crate) mod _schema_generation {
         schema_name: &str,
         destination: &Path,
     ) -> PyResult<()> {
-        let schema_name = avdschema::SchemaName::new(schema_name).map_err(|err| {
-            PyRuntimeError::new_err(format!(
-                "Error while generating schema documentation: {err}"
-            ))
-        })?;
+        let schema_name = schema_name
+            .parse::<avdschema::SchemaName>()
+            .map_err(|err| {
+                PyRuntimeError::new_err(format!(
+                    "Error while generating schema documentation: {err}"
+                ))
+            })?;
         let generated = generate_markdown_documentation(store, schema_name).map_err(|err| {
             PyRuntimeError::new_err(format!(
                 "Error while generating schema documentation: {err}"

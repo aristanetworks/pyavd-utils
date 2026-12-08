@@ -45,10 +45,11 @@ Use of this source code is governed by the Apache License 2.0\n\
 that can be found in the LICENSE file.";
 
 /// Error raised while generating Markdown schema documentation.
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum DocumentationGenerationError {
     /// Schema compilation failed.
     #[display("{_0}")]
+    #[from]
     Compile(CompileError),
     /// Documentation generation requires a dictionary root.
     #[display(
@@ -60,12 +61,6 @@ pub enum DocumentationGenerationError {
         /// Model type found at the schema root.
         found: &'static str,
     },
-}
-
-impl From<CompileError> for DocumentationGenerationError {
-    fn from(value: CompileError) -> Self {
-        Self::Compile(value)
-    }
 }
 
 /// Generate all legacy Markdown schema tables for one named schema.

@@ -45,10 +45,11 @@ const HEADER: &str = "# Copyright (c) 2026 Arista Networks, Inc.\n\
 from __future__ import annotations\n";
 
 /// Error raised while planning or rendering a generated artifact.
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum GenerationError {
     /// Schema compilation failed.
     #[display("{_0}")]
+    #[from]
     Compile(CompileError),
     /// The selected generator requires a dictionary root.
     #[display(
@@ -82,12 +83,6 @@ pub enum GenerationError {
         /// Name of the missing metadata field.
         metadata: &'static str,
     },
-}
-
-impl From<CompileError> for GenerationError {
-    fn from(value: CompileError) -> Self {
-        Self::Compile(value)
-    }
 }
 
 /// Generate one of the known AVD Python models from its source schema.

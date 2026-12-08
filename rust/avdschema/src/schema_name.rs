@@ -10,6 +10,13 @@ use std::fmt;
 use std::str::FromStr;
 
 /// A supported AVD schema. Historical names resolve to the same identity.
+#[cfg_attr(
+    feature = "python",
+    allow(
+        clippy::unsafe_derive_deserialize,
+        reason = "PyO3 generates unsafe methods; schema names deserialize through FromStr"
+    )
+)]
 #[derive(
     Clone,
     Copy,
@@ -19,15 +26,20 @@ use std::str::FromStr;
     PartialOrd,
     Ord,
     Hash,
+    rkyv::Portable,
+    rkyv::bytecheck::CheckBytes,
     rkyv::Archive,
     rkyv::Serialize,
     rkyv::Deserialize,
-    serde::Deserialize,
+    serde_with::DeserializeFromStr,
 )]
-#[rkyv(derive(Clone, Copy, Debug, PartialEq, Eq, Hash))]
-// Match rkyv's discriminant type so native and archived keys hash identically.
+#[rkyv(as = Self)]
+#[bytecheck(crate = rkyv::bytecheck)]
 #[repr(u8)]
-#[serde(try_from = "String")]
+#[cfg_attr(
+    feature = "python",
+    pyo3::pyclass(frozen, eq, hash, from_py_object, module = "pyavd_utils.schema_store")
+)]
 pub enum SchemaName {
     /// AVD Design inputs.
     AvdDesign,
@@ -40,20 +52,6 @@ pub enum SchemaName {
 }
 
 impl SchemaName {
-    /// Parse a supported schema name, including historical aliases.
-    pub fn new(value: impl AsRef<str>) -> Result<Self, InvalidSchemaName> {
-        let value = value.as_ref();
-        match value {
-            "avd_design" | "eos_designs" => Ok(Self::AvdDesign),
-            "cv_deploy" => Ok(Self::CvDeploy),
-            "eos_config" | "eos_cli_config_gen" => Ok(Self::EosConfig),
-            "eos_designs_facts_protocol" => Ok(Self::EosDesignsFactsProtocol),
-            _ => Err(InvalidSchemaName {
-                value: value.to_owned(),
-            }),
-        }
-    }
-
     /// Return the canonical schema name.
     pub const fn as_str(self) -> &'static str {
         match self {
@@ -65,59 +63,25 @@ impl SchemaName {
     }
 }
 
-impl ArchivedSchemaName {
-    /// Return the canonical schema name without allocating.
-    pub const fn as_str(&self) -> &'static str {
-        match self {
-            Self::AvdDesign => "avd_design",
-            Self::CvDeploy => "cv_deploy",
-            Self::EosConfig => "eos_config",
-            Self::EosDesignsFactsProtocol => "eos_designs_facts_protocol",
-        }
-    }
-}
-
-impl From<SchemaName> for ArchivedSchemaName {
-    fn from(value: SchemaName) -> Self {
-        match value {
-            SchemaName::AvdDesign => Self::AvdDesign,
-            SchemaName::CvDeploy => Self::CvDeploy,
-            SchemaName::EosConfig => Self::EosConfig,
-            SchemaName::EosDesignsFactsProtocol => Self::EosDesignsFactsProtocol,
-        }
-    }
-}
-
 impl serde::Serialize for SchemaName {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_str(self.as_str())
     }
 }
 
-impl TryFrom<String> for SchemaName {
-    type Error = InvalidSchemaName;
-    fn try_from(value: String) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
-impl TryFrom<&str> for SchemaName {
-    type Error = InvalidSchemaName;
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        Self::new(value)
-    }
-}
-
 impl FromStr for SchemaName {
     type Err = InvalidSchemaName;
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::new(value)
-    }
-}
 
-impl AsRef<str> for SchemaName {
-    fn as_ref(&self) -> &str {
-        self.as_str()
+    fn from_str(value: &str) -> Result<Self, Self::Err> {
+        match value {
+            "avd_design" | "eos_designs" => Ok(Self::AvdDesign),
+            "cv_deploy" => Ok(Self::CvDeploy),
+            "eos_config" | "eos_cli_config_gen" => Ok(Self::EosConfig),
+            "eos_designs_facts_protocol" => Ok(Self::EosDesignsFactsProtocol),
+            _ => Err(InvalidSchemaName {
+                value: value.to_owned(),
+            }),
+        }
     }
 }
 
@@ -158,12 +122,12 @@ mod tests {
                 SchemaName::EosDesignsFactsProtocol,
             ),
         ] {
-            let schema_name = SchemaName::new(name).unwrap();
+            let schema_name = name.parse::<SchemaName>().unwrap();
             assert_eq!(schema_name, expected);
-            let archived = super::ArchivedSchemaName::from(schema_name);
+            let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&schema_name).unwrap();
             assert_eq!(
-                rkyv::hash::hash_value::<_, rkyv::hash::FxHasher64>(&schema_name),
-                rkyv::hash::hash_value::<_, rkyv::hash::FxHasher64>(&archived),
+                rkyv::access::<SchemaName, rkyv::rancor::Error>(&archived).unwrap(),
+                &expected,
             );
             let serialized = serde_json::to_string(&schema_name).unwrap();
             assert_eq!(serialized, format!("\"{}\"", expected.as_str()));
@@ -172,8 +136,9 @@ mod tests {
                 expected
             );
         }
+        assert!(rkyv::access::<SchemaName, rkyv::rancor::Error>(&[u8::MAX]).is_err());
         for name in ["unknown", "", "with.dot", "space name"] {
-            assert_eq!(SchemaName::new(name).unwrap_err().value, name);
+            assert_eq!(name.parse::<SchemaName>().unwrap_err().value, name);
             let source_json = serde_json::json!({name: {"type": "dict"}}).to_string();
             assert!(
                 StoreSource::from_json(&source_json)

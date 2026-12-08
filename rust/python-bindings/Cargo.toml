@@ -19,6 +19,7 @@ test_schema_store = { path = "../test_schema_store" }
 [dependencies]
 avdschema = { path = "../avdschema", default-features = false, features = [
     "mmap",
+    "python",
     "regex-perf",
 ] }
 log = { workspace = true }

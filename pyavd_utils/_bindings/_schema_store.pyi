@@ -4,7 +4,20 @@
 # Including docstrings since that is why we want this.
 # ruff: noqa: PYI021
 from pathlib import Path
-from typing import Literal
+from typing import ClassVar, Literal, final
+
+@final
+class SchemaName:
+    """Supported AVD schema identities."""
+
+    AvdDesign: ClassVar[SchemaName]
+    CvDeploy: ClassVar[SchemaName]
+    EosConfig: ClassVar[SchemaName]
+    EosDesignsFactsProtocol: ClassVar[SchemaName]
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __int__(self) -> int: ...
 
 class SchemaInfo:
     """Minimal metadata for a resolved schema node."""
@@ -17,7 +30,7 @@ class SchemaInfo:
     def primary_key(self) -> str | None:
         """Primary key for a list schema, if configured; None for other types."""
 
-def get_schema_info(schema_name: Literal["eos_config", "avd_design"], data_path: list[str]) -> SchemaInfo | None:
+def get_schema_info(schema_name: SchemaName, data_path: list[str]) -> SchemaInfo | None:
     """
     Return minimal metadata for the schema at the given data path, or None if unresolved.
 
@@ -26,7 +39,7 @@ def get_schema_info(schema_name: Literal["eos_config", "avd_design"], data_path:
         existing empty-list inputs for node_type_keys, connected_endpoints_keys, and
         network_services_keys suppress their corresponding defaults. Other schema-default
         resolution follows the existing traversal rules.
-        The supported schema names are "eos_config" and "avd_design".
+        The supported schemas are SchemaName.EosConfig and SchemaName.AvdDesign.
 
     Args:
         schema_name: The name of the schema to inspect.

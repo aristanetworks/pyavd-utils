@@ -181,7 +181,7 @@ impl fmt::Display for PathSuffix<'_> {
 }
 
 /// Failure to decode the wire syntax of a schema reference into structural steps.
-#[derive(Clone, Debug, derive_more::Display)]
+#[derive(Clone, Debug, derive_more::Display, derive_more::From)]
 pub enum SchemaPathParseError {
     /// The reference does not follow the absolute AVD reference grammar.
     #[display("Invalid syntax for schema $ref '{reference}'.")]
@@ -191,9 +191,11 @@ pub enum SchemaPathParseError {
     },
     /// The root name does not match the schema-name compatibility grammar.
     #[display("{_0}")]
+    #[from]
     InvalidSchemaName(crate::InvalidSchemaName),
     /// A static key or definition name does not match the key compatibility grammar.
     #[display("{_0}")]
+    #[from]
     InvalidKey(crate::InvalidSchemaKey),
     /// A component is not a supported structural edge.
     #[display("Invalid schema path element '{element}'.")]
@@ -209,6 +211,7 @@ pub enum SchemaPathParseError {
     },
     /// A dynamic declaration names an unsupported source.
     #[display("{_0}")]
+    #[from]
     UnsupportedDynamicSource(UnsupportedDynamicKeySource),
 }
 
@@ -234,11 +237,7 @@ impl FromStr for SchemaPath {
         if components.clone().any(str::is_empty) {
             return Err(invalid());
         }
-        let mut path = Self::root(
-            schema
-                .parse()
-                .map_err(SchemaPathParseError::InvalidSchemaName)?,
-        );
+        let mut path = Self::root(schema.parse()?);
         while let Some(component) = components.next() {
             let element = match component {
                 "items" => SchemaPathElement::Items,
@@ -249,15 +248,12 @@ impl FromStr for SchemaPath {
                         }
                     })?;
                     match component {
-                        "keys" => SchemaPathElement::Key {
-                            key: name.parse().map_err(SchemaPathParseError::InvalidKey)?,
-                        },
+                        "keys" => SchemaPathElement::Key { key: name.parse()? },
                         "$defs" => SchemaPathElement::Definition {
-                            name: name.parse().map_err(SchemaPathParseError::InvalidKey)?,
+                            name: name.parse()?,
                         },
                         _ => SchemaPathElement::DynamicKey {
-                            source: DynamicKeySource::try_from(name)
-                                .map_err(SchemaPathParseError::UnsupportedDynamicSource)?,
+                            source: DynamicKeySource::try_from(name)?,
                         },
                     }
                 }

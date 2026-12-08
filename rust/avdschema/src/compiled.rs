@@ -456,7 +456,7 @@ impl std::fmt::Display for SchemaDiagnostics {
 }
 
 /// Error raised while compiling or archiving a schema store.
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum CompileError {
     /// One or more source-schema diagnostics prevented compilation.
     #[display("{_0}")]
@@ -468,18 +468,13 @@ pub enum CompileError {
     #[display("Unable to archive compiled schema: {_0}")]
     Archive(String),
     /// Writing a compiled archive failed.
+    #[from]
     Io(std::io::Error),
 }
 
 impl From<SchemaDiagnostic> for CompileError {
     fn from(value: SchemaDiagnostic) -> Self {
         Self::InvalidSchema(SchemaDiagnostics::single(value))
-    }
-}
-
-impl From<std::io::Error> for CompileError {
-    fn from(value: std::io::Error) -> Self {
-        Self::Io(value)
     }
 }
 
@@ -1242,7 +1237,7 @@ mod tests {
         for name in store.schema_names() {
             let id = archived
                 .roots
-                .get(&crate::schema_name::ArchivedSchemaName::from(*name))
+                .get(name)
                 .expect("each compiled root should be found in the archive");
             assert_eq!(
                 rkyv::deserialize::<SchemaId, RkyvError>(id).unwrap(),

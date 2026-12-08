@@ -46,6 +46,9 @@ pub(crate) mod _schema_store {
     use super::info;
     use super::pyfunction;
 
+    #[pymodule_export]
+    use avdschema::SchemaName;
+
     /// Minimal metadata for a resolved schema node.
     #[pyclass(frozen, get_all)]
     pub(crate) struct SchemaInfo {
@@ -81,18 +84,14 @@ pub(crate) mod _schema_store {
     /// General data-aware dynamic-key resolution is not supported. Lookup retains
     /// the existing empty-input behavior and its schema-default resolution rules.
     pub(crate) fn get_schema_info(
-        schema_name: &str,
+        schema_name: SchemaName,
         data_path: Vec<String>,
     ) -> PyResult<Option<SchemaInfo>> {
-        let schema_name = match schema_name {
-            "eos_config" => avdschema::SchemaName::EosConfig,
-            "avd_design" => avdschema::SchemaName::AvdDesign,
-            _ => {
-                return Err(PyRuntimeError::new_err(format!(
-                    "Schema name '{schema_name}' is not supported by get_schema_info. Supported schema names are 'eos_config' and 'avd_design'."
-                )));
-            }
-        };
+        if !matches!(schema_name, SchemaName::EosConfig | SchemaName::AvdDesign) {
+            return Err(PyRuntimeError::new_err(format!(
+                "Schema name '{schema_name}' is not supported by get_schema_info. Supported schemas are SchemaName.EosConfig and SchemaName.AvdDesign."
+            )));
+        }
         get_store()?
             .get_schema_info(schema_name, &data_path)
             .map(|info| {

@@ -2,6 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
+use avdschema::SchemaName;
 use pyo3::types::PyAnyMethods as _;
 
 use super::setup;
@@ -18,7 +19,9 @@ fn get_schema_info_py_ok() {
         let info = {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             kwargs
                 .set_item("data_path", vec!["ethernet_interfaces"])
                 .unwrap();
@@ -44,7 +47,9 @@ fn get_schema_info_py_nested_list_ok() {
         let info = {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             kwargs
                 .set_item("data_path", vec!["access_lists", "0", "sequence_numbers"])
                 .unwrap();
@@ -68,7 +73,7 @@ fn get_schema_info_py_avd_design_ok() {
             .getattr("_schema_store")
             .unwrap();
         let info = {
-            let args = ("avd_design", vec!["node_type_keys"]);
+            let args = (SchemaName::AvdDesign, vec!["node_type_keys"]);
             module.call_method1("get_schema_info", args).unwrap()
         };
 
@@ -89,7 +94,9 @@ fn get_schema_info_py_scalar_path_ok() {
         let info = {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             kwargs.set_item("data_path", vec!["hostname"]).unwrap();
             module
                 .call_method("get_schema_info", args, Some(&kwargs))
@@ -113,7 +120,9 @@ fn get_schema_info_py_nested_list_without_index_is_none() {
         let info = {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             kwargs
                 .set_item("data_path", vec!["access_lists", "sequence_numbers"])
                 .unwrap();
@@ -138,7 +147,9 @@ fn get_schema_info_py_unknown_path_is_none() {
         let info = {
             let args = ();
             let kwargs = pyo3::types::PyDict::new(py);
-            kwargs.set_item("schema_name", "eos_config").unwrap();
+            kwargs
+                .set_item("schema_name", SchemaName::EosConfig)
+                .unwrap();
             kwargs.set_item("data_path", vec!["unknown_key"]).unwrap();
             module
                 .call_method("get_schema_info", args, Some(&kwargs))
@@ -152,7 +163,7 @@ fn get_schema_info_py_unknown_path_is_none() {
 #[test]
 fn get_schema_info_py_unsupported_schema_name_errors() {
     setup();
-    for schema_name in ["eos_cli_config_gen", "eos_designs", "cv_deploy"] {
+    for schema_name in [SchemaName::CvDeploy, SchemaName::EosDesignsFactsProtocol] {
         pyo3::Python::attach(|py| {
             let module = py
                 .import("_bindings")
@@ -184,7 +195,7 @@ fn get_schema_info_py_invalid_schema_path_errors() {
             .getattr("_schema_store")
             .unwrap();
         let err = {
-            let args = ("eos_config", vec!["hostname", "INVALID"]);
+            let args = (SchemaName::EosConfig, vec!["hostname", "INVALID"]);
             module.call_method1("get_schema_info", args).unwrap_err()
         };
 

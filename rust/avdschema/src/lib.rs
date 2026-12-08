@@ -125,7 +125,6 @@ pub use self::schema::list;
 pub use self::schema::str;
 pub use self::schema_key::InvalidSchemaKey;
 pub use self::schema_key::SchemaKey;
-pub use self::schema_name::ArchivedSchemaName;
 pub use self::schema_name::InvalidSchemaName;
 pub use self::schema_name::SchemaName;
 pub use self::schema_path::SchemaPath;

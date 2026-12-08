@@ -13,9 +13,14 @@ The intended public import surface is the small set of Python wrapper modules:
 
 ```python
 from pyavd_utils.passwords import cbc_encrypt
-from pyavd_utils.schema_store import init_store_from_file
+from pyavd_utils.schema_store import SchemaName, init_store_from_file
 from pyavd_utils.validation import validate_json
 ```
+
+Runtime validation and schema lookup accept `SchemaName` members, such as
+`validate_json(data_as_json, SchemaName.EosConfig)`. Import `SchemaName` from
+`pyavd_utils.schema_store`; the validation module does not re-export it.
+Generation APIs in `pyavd-utils-gen` accept strings independently.
 
 The compiled binding module and its nested modules are implementation details.
 They may change without compatibility guarantees.
