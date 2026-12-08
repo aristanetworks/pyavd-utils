@@ -36,15 +36,12 @@ impl StoreSource {
     /// schema names to documents. Deserialization accepts root-only properties and preserves
     /// the input line and column in errors. The supplied name is used for reference resolution.
     pub fn from_schema_json(
-        schema_name: &str,
+        schema_name: crate::SchemaName,
         schema_json: &str,
     ) -> Result<Self, serde_json::Error> {
         let schema = serde_json::from_str::<SourceRootSchema>(schema_json)?;
         Ok(Self {
-            schemas: HashMap::from([(
-                crate::SchemaName::new(schema_name).map_err(serde::de::Error::custom)?,
-                schema,
-            )]),
+            schemas: HashMap::from([(schema_name, schema)]),
         })
     }
 
@@ -55,13 +52,11 @@ impl StoreSource {
         schema_names
     }
 
-    pub fn get(&self, schema_name: &str) -> Result<&SourceRootDict, SchemaStoreError> {
-        let name = crate::SchemaName::new(schema_name)
-            .map_err(|_error| SchemaStoreError::InvalidSchemaName(schema_name.to_owned()))?;
+    pub fn get(&self, schema_name: crate::SchemaName) -> Result<&SourceRootDict, SchemaStoreError> {
         self.schemas
-            .get(&name)
+            .get(&schema_name)
             .map(SourceRootSchema::as_dict)
-            .ok_or_else(|| SchemaStoreError::InvalidSchemaName(schema_name.to_owned()))
+            .ok_or(SchemaStoreError::InvalidSchemaName(schema_name))
     }
 
     /// Create a new store instance based on the schema files in the given paths.
@@ -130,7 +125,7 @@ impl Load for StoreSource {}
 #[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum SchemaStoreError {
     #[display("Schema name '{_0}' not found in the schema store.")]
-    InvalidSchemaName(String),
+    InvalidSchemaName(crate::SchemaName),
 }
 
 #[cfg(test)]
@@ -265,7 +260,7 @@ mod tests {
         assert!(
             crate::Store::compile(&source)
                 .unwrap()
-                .get("cv_deploy")
+                .get(crate::SchemaName::CvDeploy)
                 .is_some()
         );
         #[cfg(feature = "yaml")]
@@ -325,7 +320,7 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let root = store.get("cv_deploy").unwrap();
+        let root = store.get(crate::SchemaName::CvDeploy).unwrap();
         assert_eq!(root.schema_id.as_deref(), Some("cv_deploy"));
         assert_eq!(root.schema_schema.as_deref(), Some("avd_meta_schema"));
         assert_eq!(
@@ -352,7 +347,7 @@ mod tests {
         )
         .unwrap();
 
-        let root = store.get("cv_deploy").unwrap();
+        let root = store.get(crate::SchemaName::CvDeploy).unwrap();
         assert!(root.base.description.is_none());
         assert!(root.base.required.is_none());
         assert!(matches!(

@@ -6,10 +6,7 @@
 
 #![deny(missing_docs)]
 
-use std::borrow::Borrow;
 use std::fmt;
-use std::hash::Hash;
-use std::hash::Hasher;
 use std::str::FromStr;
 
 /// A supported AVD schema. Historical names resolve to the same identity.
@@ -21,12 +18,15 @@ use std::str::FromStr;
     Eq,
     PartialOrd,
     Ord,
+    Hash,
     rkyv::Archive,
     rkyv::Serialize,
     rkyv::Deserialize,
     serde::Deserialize,
 )]
-#[rkyv(derive(Clone, Copy, Debug, PartialEq, Eq))]
+#[rkyv(derive(Clone, Copy, Debug, PartialEq, Eq, Hash))]
+// Match rkyv's discriminant type so native and archived keys hash identically.
+#[repr(u8)]
 #[serde(try_from = "String")]
 pub enum SchemaName {
     /// AVD Design inputs.
@@ -77,28 +77,14 @@ impl ArchivedSchemaName {
     }
 }
 
-// Native and archived keys must match borrowed string lookups.
-impl Hash for SchemaName {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
-impl Hash for ArchivedSchemaName {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.as_str().hash(state);
-    }
-}
-
-impl Borrow<str> for SchemaName {
-    fn borrow(&self) -> &str {
-        self.as_str()
-    }
-}
-
-impl Borrow<str> for ArchivedSchemaName {
-    fn borrow(&self) -> &str {
-        self.as_str()
+impl From<SchemaName> for ArchivedSchemaName {
+    fn from(value: SchemaName) -> Self {
+        match value {
+            SchemaName::AvdDesign => Self::AvdDesign,
+            SchemaName::CvDeploy => Self::CvDeploy,
+            SchemaName::EosConfig => Self::EosConfig,
+            SchemaName::EosDesignsFactsProtocol => Self::EosDesignsFactsProtocol,
+        }
     }
 }
 
@@ -174,6 +160,11 @@ mod tests {
         ] {
             let schema_name = SchemaName::new(name).unwrap();
             assert_eq!(schema_name, expected);
+            let archived = super::ArchivedSchemaName::from(schema_name);
+            assert_eq!(
+                rkyv::hash::hash_value::<_, rkyv::hash::FxHasher64>(&schema_name),
+                rkyv::hash::hash_value::<_, rkyv::hash::FxHasher64>(&archived),
+            );
             let serialized = serde_json::to_string(&schema_name).unwrap();
             assert_eq!(serialized, format!("\"{}\"", expected.as_str()));
             assert_eq!(
@@ -249,7 +240,7 @@ mod tests {
         ] {
             let reference: crate::SchemaPath =
                 serde_json::from_str(&format!("\"{historic}#/keys/value\"")).unwrap();
-            assert_eq!(reference.schema_name(), canonical);
+            assert_eq!(reference.schema_name(), canonical.parse().unwrap());
             assert_eq!(
                 serde_json::to_string(&reference).unwrap(),
                 format!("\"{canonical}#/keys/value\"")
@@ -270,26 +261,18 @@ mod tests {
         }
     }
 
+    #[cfg(feature = "dump_load_files")]
     #[test]
-    fn string_entrypoints_report_invalid_root_names_before_lookup_or_io() {
-        let source = StoreSource::from_json("{}").unwrap();
-        assert!(matches!(
-            crate::Store::compile_schema(&source, "invalid.name"),
-            Err(crate::StoreError::Compile(crate::CompileError::InvalidSchemaName(error)))
-                if error.value == "invalid.name"
-        ));
-        #[cfg(feature = "dump_load_files")]
-        {
-            for name in ["invalid.name", "avd_meta_schema"] {
-                let paths = std::collections::HashMap::from([(
-                    name.to_owned(),
-                    std::path::PathBuf::from("nonexistent-schema.json"),
-                )]);
-                assert!(matches!(
-                    StoreSource::new_from_paths(paths),
-                    Err(crate::LoadError::InvalidSchemaName(error)) if error.value == name
-                ));
-            }
+    fn path_inputs_report_invalid_root_names_before_io() {
+        for name in ["invalid.name", "avd_meta_schema"] {
+            let paths = std::collections::HashMap::from([(
+                name.to_owned(),
+                std::path::PathBuf::from("nonexistent-schema.json"),
+            )]);
+            assert!(matches!(
+                StoreSource::new_from_paths(paths),
+                Err(crate::LoadError::InvalidSchemaName(error)) if error.value == name
+            ));
         }
     }
 }

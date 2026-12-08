@@ -47,7 +47,11 @@ mod tests {
                 ..Default::default()
             };
             let result = store
-                .validate_value(&input, "cv_deploy", Some(&configuration))
+                .validate_value(
+                    &input,
+                    avdschema::SchemaName::CvDeploy,
+                    Some(&configuration),
+                )
                 .expect("schema should exist");
             // Invalid items remain in the output with their original metadata.
             assert_eq!(result.result.errors.len(), usize::from(validate_items));

@@ -54,10 +54,18 @@ mod tests {
             let serialized = input.to_string();
             // JSON is also YAML: the same document exercises both value adapters.
             let json = store
-                .validate_json(&serialized, "cv_deploy", Some(&configuration))
+                .validate_json(
+                    &serialized,
+                    avdschema::SchemaName::CvDeploy,
+                    Some(&configuration),
+                )
                 .expect("valid JSON input should be accepted by the adapter");
             let yaml = store
-                .validate_yaml(&serialized, "cv_deploy", Some(&configuration))
+                .validate_yaml(
+                    &serialized,
+                    avdschema::SchemaName::CvDeploy,
+                    Some(&configuration),
+                )
                 .expect("JSON-compatible YAML input should be accepted by the adapter");
             assert_eq!(json.input_diagnostics.as_slice(), []);
             assert_eq!(yaml.input_diagnostics.as_slice(), []);
@@ -237,10 +245,18 @@ mod tests {
             ..Default::default()
         };
         let json = store
-            .validate_json("null", "cv_deploy", Some(&configuration))
+            .validate_json(
+                "null",
+                avdschema::SchemaName::CvDeploy,
+                Some(&configuration),
+            )
             .expect("valid JSON input should be accepted by the adapter");
         let yaml = store
-            .validate_yaml("null", "cv_deploy", Some(&configuration))
+            .validate_yaml(
+                "null",
+                avdschema::SchemaName::CvDeploy,
+                Some(&configuration),
+            )
             .expect("valid YAML input should be accepted by the adapter");
         assert_eq!(json.input_diagnostics.as_slice(), []);
         assert_eq!(yaml.input_diagnostics.as_slice(), []);
@@ -355,7 +371,7 @@ mod tests {
                 let output = store
                     .validate_value(
                         &json!({"relaxed": {}, "nested": {}}),
-                        "cv_deploy",
+                        avdschema::SchemaName::CvDeploy,
                         Some(&Configuration {
                             ignore_required_keys_on_root_dict,
                             ..Default::default()
@@ -456,7 +472,7 @@ mod tests {
         let output = store
             .validate_value(
                 &json!({"relaxed": {"items": [{"id": null}]}}),
-                "eos_designs_facts_protocol",
+                avdschema::SchemaName::EosDesignsFactsProtocol,
                 Some(&Configuration {
                     ignore_required_keys_on_root_dict: true,
                     ..Default::default()

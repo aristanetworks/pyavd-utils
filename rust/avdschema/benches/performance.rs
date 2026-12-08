@@ -7,6 +7,7 @@
 use std::hint::black_box;
 
 use avdschema::Load as _;
+use avdschema::SchemaName;
 use avdschema::Store;
 use avdschema::StoreSource;
 use criterion::Criterion;
@@ -44,7 +45,7 @@ fn benchmark_compile_store(criterion: &mut Criterion) {
     Store::compile_to_file(&source, &archive).expect("benchmark archive must be written");
     let store = Store::from_file(&archive).expect("benchmark archive must load");
     assert!(
-        store.get("eos_config").is_some(),
+        store.get(SchemaName::EosConfig).is_some(),
         "benchmark archive must contain eos_config"
     );
     drop(store);
@@ -61,13 +62,15 @@ fn benchmark_get_list_primary_key(criterion: &mut Criterion) {
     let data_path = vec!["ethernet_interfaces".to_owned()];
 
     assert!(
-        matches!(store.get_schema_info("eos_config", &data_path),
+        matches!(store.get_schema_info(SchemaName::EosConfig, &data_path),
         Ok(Some(info)) if info.primary_key == Some("name")),
         "benchmark list must have primary key name"
     );
     criterion.bench_function("avdschema/get_list_primary_key", |bencher| {
         bencher.iter(|| {
-            black_box(store.get_schema_info(black_box("eos_config"), black_box(&data_path)))
+            black_box(
+                store.get_schema_info(black_box(SchemaName::EosConfig), black_box(&data_path)),
+            )
         });
     });
 }

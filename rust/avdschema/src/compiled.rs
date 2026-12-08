@@ -458,8 +458,6 @@ impl std::fmt::Display for SchemaDiagnostics {
 /// Error raised while compiling or archiving a schema store.
 #[derive(Debug, derive_more::Display)]
 pub enum CompileError {
-    /// A requested root name is outside the supported schema-name grammar.
-    InvalidSchemaName(crate::InvalidSchemaName),
     /// One or more source-schema diagnostics prevented compilation.
     #[display("{_0}")]
     InvalidSchema(SchemaDiagnostics),
@@ -515,14 +513,14 @@ impl<'a> Compiler<'a> {
 
     fn compile(mut self) -> Result<CompiledStore, CompileError> {
         for name in self.source.schema_names() {
-            let root =
-                self.source
-                    .get(name.as_str())
-                    .map_err(|error| SchemaDiagnostic::Reference {
-                        schema_path: SchemaPath::root(*name),
-                        reference: SchemaPath::root(*name),
-                        error: error.into(),
-                    })?;
+            let root = self
+                .source
+                .get(*name)
+                .map_err(|error| SchemaDiagnostic::Reference {
+                    schema_path: SchemaPath::root(*name),
+                    reference: SchemaPath::root(*name),
+                    error: error.into(),
+                })?;
             let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(*name))?;
             self.output.roots.insert(*name, id);
         }
@@ -538,14 +536,15 @@ impl<'a> Compiler<'a> {
 
     /// Compile dynamic keys for the AVD Design root.
     fn compile_avd_design_root(&mut self, name: crate::SchemaName) -> Result<(), CompileError> {
-        let Some(SchemaId::Dict(index)) = self.output.roots.get("avd_design") else {
+        let Some(SchemaId::Dict(index)) = self.output.roots.get(&crate::SchemaName::AvdDesign)
+        else {
             return Ok(());
         };
         let index = *index;
         let schema_path = SchemaPath::root(name);
         let root = self
             .source
-            .get(name.as_str())
+            .get(name)
             .map_err(|error| SchemaDiagnostic::Reference {
                 schema_path: schema_path.clone(),
                 reference: schema_path.clone(),
@@ -581,14 +580,14 @@ impl<'a> Compiler<'a> {
         mut self,
         schema_name: crate::SchemaName,
     ) -> Result<CompiledStore, CompileError> {
-        let root =
-            self.source
-                .get(schema_name.as_str())
-                .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(schema_name),
-                    reference: SchemaPath::root(schema_name),
-                    error: error.into(),
-                })?;
+        let root = self
+            .source
+            .get(schema_name)
+            .map_err(|error| SchemaDiagnostic::Reference {
+                schema_path: SchemaPath::root(schema_name),
+                reference: SchemaPath::root(schema_name),
+                error: error.into(),
+            })?;
         let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(schema_name))?;
         self.output.roots.insert(schema_name, id);
         if schema_name == crate::SchemaName::AvdDesign {
@@ -1240,7 +1239,16 @@ mod tests {
         let archived = rkyv::access::<ArchivedCompiledStore, RkyvError>(&first_bytes)
             .expect("archive should pass byte validation");
         assert_eq!(archived.roots.len(), store.schema_names().len());
-        assert!(archived.roots.get("eos_config").is_some());
+        for name in store.schema_names() {
+            let id = archived
+                .roots
+                .get(&crate::schema_name::ArchivedSchemaName::from(*name))
+                .expect("each compiled root should be found in the archive");
+            assert_eq!(
+                rkyv::deserialize::<SchemaId, RkyvError>(id).unwrap(),
+                first.roots[name],
+            );
+        }
     }
 
     #[test]
@@ -1261,14 +1269,13 @@ mod tests {
             )
             .unwrap();
             let compiled = CompiledStore::compile(&source).unwrap();
-            assert!(compiled.roots.contains_key("avd_design"));
-            assert!(compiled.roots.contains_key("eos_config"));
-            assert!(!compiled.roots.contains_key("eos_designs"));
-            assert!(!compiled.roots.contains_key("eos_cli_config_gen"));
+            assert!(compiled.roots.contains_key(&crate::SchemaName::AvdDesign));
+            assert!(compiled.roots.contains_key(&crate::SchemaName::EosConfig));
+            assert_eq!(compiled.roots.len(), 3);
             let runtime = crate::Store::compile(&source).unwrap();
             for name in ["avd_design", "eos_designs"] {
                 assert!(matches!(
-                    runtime.get(name),
+                    runtime.get(name.parse().unwrap()),
                     Some(crate::SchemaView::AvdDesignRoot(_))
                 ));
                 let selected =
@@ -1284,7 +1291,8 @@ mod tests {
                 assert!(selected.avd_design_root.is_some());
             }
             for name in ["eos_config", "eos_cli_config_gen"] {
-                let Some(crate::SchemaView::Dict(schema)) = runtime.get(name) else {
+                let Some(crate::SchemaView::Dict(schema)) = runtime.get(name.parse().unwrap())
+                else {
                     panic!("EOS Config should be a dictionary");
                 };
                 assert!(schema.key("hostname").is_some());
@@ -1326,15 +1334,15 @@ mod tests {
         let compiled = CompiledStore::compile(&source).expect("inherited schemas should compile");
         let base = compiled
             .roots
-            .get("cv_deploy")
+            .get(&crate::SchemaName::CvDeploy)
             .expect("base root should exist");
         let first = compiled
             .roots
-            .get("eos_designs_facts_protocol")
+            .get(&crate::SchemaName::EosDesignsFactsProtocol)
             .expect("first root should exist");
         let second = compiled
             .roots
-            .get("eos_config")
+            .get(&crate::SchemaName::EosConfig)
             .expect("second root should exist");
 
         assert_eq!(first, base);
@@ -1360,7 +1368,8 @@ mod tests {
         .unwrap();
 
         let compiled = CompiledStore::compile(&source).unwrap();
-        let Some(SchemaId::Dict(test_index)) = compiled.roots.get("cv_deploy") else {
+        let Some(SchemaId::Dict(test_index)) = compiled.roots.get(&crate::SchemaName::CvDeploy)
+        else {
             panic!("test root should be a dictionary")
         };
         let test = &compiled.dicts[usize::try_from(*test_index).unwrap()];
@@ -1390,7 +1399,8 @@ mod tests {
 
         let compiled =
             CompiledStore::compile(&source).expect("equivalent source schemas should compile");
-        let Some(SchemaId::Dict(root_index)) = compiled.roots.get("cv_deploy") else {
+        let Some(SchemaId::Dict(root_index)) = compiled.roots.get(&crate::SchemaName::CvDeploy)
+        else {
             panic!("test root should be a dictionary")
         };
         let root = compiled
@@ -1421,7 +1431,7 @@ mod tests {
                 error: SchemaResolverError::SchemaStore(
                     SchemaStoreError::InvalidSchemaName(name)
                 ),
-            } if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()) && reference == &SchemaPath::root("eos_config".parse().unwrap()) && name == "eos_config"
+            } if schema_path == &SchemaPath::root("cv_deploy".parse().unwrap()) && reference == &SchemaPath::root("eos_config".parse().unwrap()) && *name == crate::SchemaName::EosConfig
         ));
         assert_eq!(
             invalid_reference_diagnostic.to_string(),

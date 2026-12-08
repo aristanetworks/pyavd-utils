@@ -89,14 +89,14 @@ pub struct SchemaExplorerRow {
 /// pruning saves occurrence expansion, not the initial compilation work.
 pub fn generate_schema_explorer_rows(
     source: &StoreSource,
-    schema_names: &[String],
+    schema_names: &[crate::SchemaName],
 ) -> Result<Vec<SchemaExplorerRow>, CompileError> {
     let mut rows = Vec::new();
     for schema_name in schema_names {
-        let traverser = SchemaTraverser::compile(source, schema_name)?;
+        let traverser = SchemaTraverser::compile(source, *schema_name)?;
         let mut projection = ExplorerProjection {
             compiled: traverser.compiled(),
-            module: schema_name,
+            module: schema_name.as_str(),
             stack: Vec::new(),
             rows: &mut rows,
         };
@@ -251,7 +251,7 @@ fn field_row(
     let cross_ref = if hidden {
         occurrence
             .references()
-            .find(|reference| reference.schema_name() != module)
+            .find(|reference| reference.schema_name().as_str() != module)
             .map(ToString::to_string)
     } else {
         None

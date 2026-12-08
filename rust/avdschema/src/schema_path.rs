@@ -59,7 +59,7 @@ pub enum SchemaPathElement {
 /// use avdschema::{SchemaPath, SchemaPathElement};
 ///
 /// let path: SchemaPath = "avd_design#/keys/devices/items".parse()?;
-/// assert_eq!(path.schema_name(), "avd_design");
+/// assert_eq!(path.schema_name(), avdschema::SchemaName::AvdDesign);
 /// assert_eq!(path.elements().last(), Some(&SchemaPathElement::Items));
 /// assert_eq!(path.to_string(), "avd_design#/keys/devices/items");
 /// # Ok::<(), avdschema::SchemaPathParseError>(())
@@ -87,8 +87,8 @@ impl SchemaPath {
             reason = "JsonSchema::schema_name names the Rust type; this accessor names the addressed AVD schema"
         )
     )]
-    pub fn schema_name(&self) -> &str {
-        self.schema.as_str()
+    pub fn schema_name(&self) -> crate::SchemaName {
+        self.schema
     }
 
     /// Structural edges from the named root to this location.
@@ -302,13 +302,16 @@ mod tests {
         });
         let source = StoreSource::from_json(&json.to_string()).unwrap();
         let reference = source
-            .get("cv_deploy")
+            .get(crate::SchemaName::CvDeploy)
             .unwrap()
             .base
             .schema_ref
             .as_ref()
             .unwrap();
-        assert_eq!(reference.schema_name(), "eos_designs_facts_protocol");
+        assert_eq!(
+            reference.schema_name(),
+            crate::SchemaName::EosDesignsFactsProtocol
+        );
         assert_eq!(
             reference.elements(),
             &[SchemaPathElement::Key {
@@ -414,7 +417,7 @@ mod tests {
             assert_eq!(path.to_string(), reference);
         }
         let path: SchemaPath = "cv_deploy#/keys/keys/keys/items/items".parse().unwrap();
-        assert_eq!(path.schema_name(), "cv_deploy");
+        assert_eq!(path.schema_name(), crate::SchemaName::CvDeploy);
         assert_eq!(
             path.elements(),
             &[

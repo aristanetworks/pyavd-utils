@@ -170,7 +170,11 @@ fn get_compiled_test_schema(archive: &Store) -> SchemaView<'_> {
 
 fn get_compiled_test_root<'store>(archive: &'store Store, schema_name: &str) -> SchemaView<'store> {
     archive
-        .get(schema_name)
+        .get(
+            schema_name
+                .parse()
+                .expect("test schema name must be supported"),
+        )
         .expect("compiled test root should be present")
 }
 

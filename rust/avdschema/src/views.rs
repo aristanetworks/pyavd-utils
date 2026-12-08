@@ -775,7 +775,7 @@ mod tests {
         )
         .expect("pattern schemas should compile");
 
-        let Some(SchemaView::Dict(patterns)) = store.get("cv_deploy") else {
+        let Some(SchemaView::Dict(patterns)) = store.get(crate::SchemaName::CvDeploy) else {
             panic!("patterns root should compile as a dictionary")
         };
         let Some(SchemaView::Str(alternation)) = patterns.key("alternation") else {
@@ -802,7 +802,9 @@ mod tests {
     #[test]
     fn views_expose_effective_metadata() {
         let store = metadata_store();
-        let root_view = store.get("avd_design").expect("test root should exist");
+        let root_view = store
+            .get(crate::SchemaName::AvdDesign)
+            .expect("test root should exist");
         assert_eq!(root_view.display_name(), Some("Test schema"));
         assert_eq!(root_view.description(), None);
         assert!(!root_view.required());
@@ -925,7 +927,7 @@ mod tests {
         let store =
             Store::from_json(&json!({"cv_deploy": {"type": "dict", "keys": keys}}).to_string())
                 .unwrap();
-        let Some(SchemaView::Dict(root)) = store.get("cv_deploy") else {
+        let Some(SchemaView::Dict(root)) = store.get(crate::SchemaName::CvDeploy) else {
             panic!("test root should be a dict")
         };
 

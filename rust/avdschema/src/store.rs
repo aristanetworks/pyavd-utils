@@ -114,9 +114,10 @@ impl Store {
     }
 
     /// Compile one named root and its reachable schema nodes into owned bytes.
-    pub fn compile_schema(source: &StoreSource, schema_name: &str) -> Result<Self, StoreError> {
-        let schema_name =
-            crate::SchemaName::new(schema_name).map_err(crate::CompileError::InvalidSchemaName)?;
+    pub fn compile_schema(
+        source: &StoreSource,
+        schema_name: crate::SchemaName,
+    ) -> Result<Self, StoreError> {
         let bytes = CompiledStore::compile_schema(source, schema_name)?.to_bytes()?;
         Self::from_bytes(ArchiveBytes::Owned(bytes))
     }
@@ -148,9 +149,8 @@ impl Store {
         })
     }
 
-    /// Return the root schema view for a schema name, including AVD aliases.
-    pub fn get(&self, schema_name: &str) -> Option<SchemaView<'_>> {
-        let schema_name = crate::SchemaName::new(schema_name).ok()?;
+    /// Return the root schema view for a supported schema.
+    pub fn get(&self, schema_name: crate::SchemaName) -> Option<SchemaView<'_>> {
         if schema_name == crate::SchemaName::AvdDesign {
             return self
                 .archived()
@@ -161,7 +161,7 @@ impl Store {
         }
         self.archived()
             .roots
-            .get(schema_name.as_str())
+            .get(&crate::schema_name::ArchivedSchemaName::from(schema_name))
             .copied()
             .map(|id| crate::views::schema_view(self, id))
     }
@@ -265,7 +265,9 @@ fn validate_integrity(store: &ArchivedCompiledStore) -> Result<(), StoreError> {
             validate_schema_id(store, *id)?;
         }
     }
-    let expected_root = store.roots.get("avd_design");
+    let expected_root = store
+        .roots
+        .get(&crate::schema_name::ArchivedSchemaName::AvdDesign);
     match (expected_root, store.avd_design_root.as_ref()) {
         (None, None) => {}
         (Some(ArchivedSchemaId::Dict(index)), Some(root)) if *index == root.schema => {
@@ -403,7 +405,10 @@ mod tests {
         encoder.write_all(source.as_bytes()).unwrap();
         let bytes = encoder.finish().unwrap();
         let store = Store::from_gz_bytes(&bytes).unwrap();
-        assert!(matches!(store.get("cv_deploy"), Some(SchemaView::Dict(_))));
+        assert!(matches!(
+            store.get(crate::SchemaName::CvDeploy),
+            Some(SchemaView::Dict(_))
+        ));
     }
 
     #[cfg(feature = "mmap")]
@@ -420,7 +425,7 @@ mod tests {
         std::fs::write(&archive, bytes.as_slice()).unwrap();
         let mapped_store = Store::from_file(&archive).unwrap();
         assert!(matches!(
-            mapped_store.get("cv_deploy"),
+            mapped_store.get(crate::SchemaName::CvDeploy),
             Some(SchemaView::Dict(_))
         ));
 

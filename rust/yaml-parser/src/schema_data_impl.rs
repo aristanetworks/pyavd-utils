@@ -333,7 +333,8 @@ items:
             r#"{"eos_config":{"type":"dict"},"avd_design":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"int"},"network_services_keys.name":{"type":"bool"},"custom_node_type_keys.key":{"type":"str"}}}}"#,
         )
         .unwrap();
-        let Some(SchemaView::AvdDesignRoot(schema)) = store.get("avd_design") else {
+        let Some(SchemaView::AvdDesignRoot(schema)) = store.get(avdschema::SchemaName::AvdDesign)
+        else {
             panic!("test schema should be a dictionary")
         };
 
@@ -375,7 +376,8 @@ items:
     #[test]
     fn schema_keys_include_dynamic_keys_for_parsed_yaml() {
         let store = test_store();
-        let Some(SchemaView::AvdDesignRoot(schema)) = store.get("avd_design") else {
+        let Some(SchemaView::AvdDesignRoot(schema)) = store.get(avdschema::SchemaName::AvdDesign)
+        else {
             panic!("eos_config should be a dictionary")
         };
         let doc = parse_single_document(
@@ -409,12 +411,17 @@ key2: value
         );
 
         let root = store
-            .get_schema_from_path("avd_design", &[], &doc.value, None)
+            .get_schema_from_path(avdschema::SchemaName::AvdDesign, &[], &doc.value, None)
             .unwrap();
         assert!(matches!(root, Some(SchemaView::AvdDesignRoot(_))));
 
         let static_key = store
-            .get_schema_from_path("avd_design", &["key2".to_owned()], &doc.value, None)
+            .get_schema_from_path(
+                avdschema::SchemaName::AvdDesign,
+                &["key2".to_owned()],
+                &doc.value,
+                None,
+            )
             .unwrap();
         let Some(SchemaView::Str(static_key)) = static_key else {
             panic!("key2 should be a string")
@@ -422,7 +429,12 @@ key2: value
         assert_eq!(static_key.common().description(), Some("this is from key2"));
 
         let dynamic_key = store
-            .get_schema_from_path("avd_design", &["two".to_owned()], &doc.value, None)
+            .get_schema_from_path(
+                avdschema::SchemaName::AvdDesign,
+                &["two".to_owned()],
+                &doc.value,
+                None,
+            )
             .unwrap();
         let Some(SchemaView::Int(dynamic_key)) = dynamic_key else {
             panic!("two should be a dynamic integer key")

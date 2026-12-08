@@ -71,10 +71,10 @@ impl From<CompileError> for DocumentationGenerationError {
 /// Generate all legacy Markdown schema tables for one named schema.
 pub fn generate_markdown_documentation(
     store: &StoreSource,
-    schema_name: &str,
+    schema_name: crate::SchemaName,
 ) -> Result<Vec<(String, String)>, DocumentationGenerationError> {
     let traverser = SchemaTraverser::compile(store, schema_name)?;
-    let mut projection = DocumentationProjection::new(traverser.compiled(), schema_name);
+    let mut projection = DocumentationProjection::new(traverser.compiled(), schema_name.as_str());
     traverser.traverse(
         &mut projection,
         TraversalConfig {

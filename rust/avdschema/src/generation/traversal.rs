@@ -222,19 +222,16 @@ impl<'a> SchemaTraverser<'a> {
     /// Compile the selected schema and prepare it for one or more traversals.
     pub(crate) fn compile(
         source: &'a StoreSource,
-        schema_name: &'a str,
+        schema_name: crate::SchemaName,
     ) -> Result<Self, CompileError> {
-        let schema_name =
-            crate::SchemaName::new(schema_name).map_err(CompileError::InvalidSchemaName)?;
         let compiled = CompiledStore::compile_schema(source, schema_name)?;
-        let root_source =
-            source
-                .get(schema_name.as_str())
-                .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(schema_name),
-                    reference: SchemaPath::root(schema_name),
-                    error: error.into(),
-                })?;
+        let root_source = source
+            .get(schema_name)
+            .map_err(|error| SchemaDiagnostic::Reference {
+                schema_path: SchemaPath::root(schema_name),
+                reference: SchemaPath::root(schema_name),
+                error: error.into(),
+            })?;
         let root_id =
             *compiled
                 .roots
@@ -559,7 +556,8 @@ mod tests {
             }"#,
         )
         .unwrap();
-        let traverser = SchemaTraverser::compile(&store, "eos_designs_facts_protocol").unwrap();
+        let traverser =
+            SchemaTraverser::compile(&store, crate::SchemaName::EosDesignsFactsProtocol).unwrap();
         let mut visitor = RecordingVisitor::default();
 
         traverser

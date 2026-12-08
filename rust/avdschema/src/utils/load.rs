@@ -170,7 +170,7 @@ mod tests {
         ).unwrap();
         let source = StoreSource::from_yaml_file(&path).unwrap();
         let store = Store::compile(&source).unwrap();
-        let SchemaView::Dict(root) = store.get("cv_deploy").unwrap() else {
+        let SchemaView::Dict(root) = store.get(crate::SchemaName::CvDeploy).unwrap() else {
             panic!("expected root dictionary");
         };
         assert_eq!(
@@ -200,7 +200,7 @@ mod tests {
                 );
                 let source: StoreSource = yaml_parser::serde::from_str(&yaml).unwrap();
                 let store = Store::compile(&source).unwrap();
-                let SchemaView::Dict(root) = store.get("cv_deploy").unwrap() else {
+                let SchemaView::Dict(root) = store.get(crate::SchemaName::CvDeploy).unwrap() else {
                     panic!("expected root dictionary");
                 };
                 let child = root.key("child").unwrap();

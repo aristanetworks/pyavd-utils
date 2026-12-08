@@ -1646,7 +1646,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have warnings for key1 and key2
@@ -1673,7 +1673,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings
@@ -1694,7 +1694,7 @@ mod tests {
 
         // Don't set warn_eos_config_keys since we're validating eos_config
         let mut ctx = Context::new(None);
-        let schema = store.get("eos_config").unwrap();
+        let schema = store.get(avdschema::SchemaName::EosConfig).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings
@@ -1715,7 +1715,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings since key3 exists in both schemas
@@ -1743,7 +1743,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings - these special keys are silently ignored
@@ -1870,11 +1870,19 @@ mod tests {
             let (yaml, parse_errors) = parse(&value.to_string());
             assert_eq!(parse_errors.as_slice(), []);
             for result in [
-                crate::validation::store::StoreValidate::validate_value(&store, &value, root, None)
-                    .unwrap()
-                    .result,
                 crate::validation::store::StoreValidate::validate_value(
-                    &store, &yaml[0], root, None,
+                    &store,
+                    &value,
+                    root.parse().unwrap(),
+                    None,
+                )
+                .unwrap()
+                .result,
+                crate::validation::store::StoreValidate::validate_value(
+                    &store,
+                    &yaml[0],
+                    root.parse().unwrap(),
+                    None,
                 )
                 .unwrap()
                 .result,

@@ -84,11 +84,15 @@ pub(crate) mod _schema_store {
         schema_name: &str,
         data_path: Vec<String>,
     ) -> PyResult<Option<SchemaInfo>> {
-        if !matches!(schema_name, "eos_config" | "avd_design") {
-            return Err(PyRuntimeError::new_err(format!(
-                "Schema name '{schema_name}' is not supported by get_schema_info. Supported schema names are 'eos_config' and 'avd_design'."
-            )));
-        }
+        let schema_name = match schema_name {
+            "eos_config" => avdschema::SchemaName::EosConfig,
+            "avd_design" => avdschema::SchemaName::AvdDesign,
+            _ => {
+                return Err(PyRuntimeError::new_err(format!(
+                    "Schema name '{schema_name}' is not supported by get_schema_info. Supported schema names are 'eos_config' and 'avd_design'."
+                )));
+            }
+        };
         get_store()?
             .get_schema_info(schema_name, &data_path)
             .map(|info| {

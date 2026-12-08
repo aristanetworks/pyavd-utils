@@ -57,15 +57,24 @@ pub(crate) mod _schema_generation {
         schema_names: &[String],
         destination: &Path,
     ) -> PyResult<HashMap<String, usize>> {
+        let schema_names = schema_names
+            .iter()
+            .map(avdschema::SchemaName::new)
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|err| {
+                PyRuntimeError::new_err(format!(
+                    "Error while generating Schema Explorer rows: {err}"
+                ))
+            })?;
         let mut counts = HashMap::new();
-        for name in schema_names {
-            if counts.insert(name.clone(), 0).is_some() {
+        for name in &schema_names {
+            if counts.insert(name.as_str().to_owned(), 0).is_some() {
                 return Err(PyValueError::new_err(
                     "Schema Explorer schema names must be unique",
                 ));
             }
         }
-        let rows = generate_schema_explorer_rows(store, schema_names).map_err(|err| {
+        let rows = generate_schema_explorer_rows(store, &schema_names).map_err(|err| {
             PyRuntimeError::new_err(format!(
                 "Error while generating Schema Explorer rows: {err}"
             ))
@@ -169,6 +178,11 @@ pub(crate) mod _schema_generation {
         schema_name: &str,
         destination: &Path,
     ) -> PyResult<()> {
+        let schema_name = avdschema::SchemaName::new(schema_name).map_err(|err| {
+            PyRuntimeError::new_err(format!(
+                "Error while generating schema documentation: {err}"
+            ))
+        })?;
         let generated = generate_markdown_documentation(store, schema_name).map_err(|err| {
             PyRuntimeError::new_err(format!(
                 "Error while generating schema documentation: {err}"
