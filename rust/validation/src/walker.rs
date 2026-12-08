@@ -11,8 +11,11 @@
 
 use std::borrow::Borrow as _;
 
+use avdschema::AvdDesignRootView;
 use avdschema::DictView;
+use avdschema::DynamicKeyOverrides;
 use avdschema::ListView;
+use avdschema::ResolvedKeys;
 use avdschema::SchemaView;
 use avdschema::Store;
 
@@ -44,12 +47,67 @@ const EOS_CLI_CONFIG_GEN_ROLE_KEYS: [&str; 8] = [
     "read_structured_config_from_file",
 ];
 
+/// Dictionary behavior shared by ordinary schemas and the AVD Design root.
+trait DictionarySchema<'store>: Copy {
+    fn dict(self) -> DictView<'store>;
+    fn has_schema_keys(self) -> bool;
+    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        self,
+        key: &str,
+        input: &M,
+        overrides: Option<&DynamicKeyOverrides>,
+        resolved: &mut Option<ResolvedKeys<'store>>,
+    ) -> Option<SchemaView<'store>>;
+}
+
+impl<'store> DictionarySchema<'store> for DictView<'store> {
+    fn dict(self) -> DictView<'store> {
+        self
+    }
+    fn has_schema_keys(self) -> bool {
+        self.has_schema_keys()
+    }
+    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        self,
+        _key: &str,
+        _input: &M,
+        _overrides: Option<&DynamicKeyOverrides>,
+        _resolved: &mut Option<ResolvedKeys<'store>>,
+    ) -> Option<SchemaView<'store>> {
+        None
+    }
+}
+
+impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
+    fn dict(self) -> DictView<'store> {
+        self.dict()
+    }
+    fn has_schema_keys(self) -> bool {
+        self.has_schema_keys()
+    }
+    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        self,
+        key: &str,
+        input: &M,
+        overrides: Option<&DynamicKeyOverrides>,
+        resolved: &mut Option<ResolvedKeys<'store>>,
+    ) -> Option<SchemaView<'store>> {
+        resolved
+            .get_or_insert_with(|| {
+                let input = input.as_schema_data_mapping();
+                self.resolve_keys(input, overrides)
+            })
+            .get(key)
+    }
+}
+
 pub(crate) struct Validator<'context, 'store> {
     context: &'context mut Context,
     schema_store: &'store Store,
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
+    /// Bind a walker to the schema store and validation context.
     pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
         Self {
             context,
@@ -57,7 +115,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Validate the complete value tree rooted at `schema`.
+    /// Validate the complete value tree rooted at `schema`, starting with an empty path.
+    ///
+    /// Append diagnostics to the context and return rebuilt data only when coercion output
+    /// is enabled. `None` is not a validity indicator; errors are recorded in the context.
     pub(crate) fn validate<V: ValidatableValue>(
         &mut self,
         schema: SchemaView<'store>,
@@ -66,6 +127,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         self.visit(schema, value, &mut ValidationState::default())
     }
 
+    /// Exercise traversal with a caller-supplied path and validation mode in unit tests.
     #[cfg(test)]
     pub(crate) fn validate_with_state<V: ValidatableValue>(
         &mut self,
@@ -76,6 +138,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         self.visit(schema, value, state)
     }
 
+    /// Dispatch the current node to its schema-type visitor without changing its path or mode.
     fn visit<V: ValidatableValue>(
         &mut self,
         schema: SchemaView<'store>,
@@ -88,9 +151,11 @@ impl<'context, 'store> Validator<'context, 'store> {
             SchemaView::Str(schema) => self.visit_str(schema, value, state),
             SchemaView::List(schema) => self.visit_list(schema, value, state),
             SchemaView::Dict(schema) => self.visit_dict(schema, value, state),
+            SchemaView::AvdDesignRoot(schema) => self.visit_dict(schema, value, state),
         }
     }
 
+    /// Validate a boolean node and optionally rebuild its accepted scalar or null value.
     fn visit_bool<V: ValidatableValue>(
         &mut self,
         schema: avdschema::BoolView<'_>,
@@ -112,6 +177,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate an integer node, including coercion and constraints, and optionally rebuild it.
     fn visit_int<V: ValidatableValue>(
         &mut self,
         schema: avdschema::IntView<'_>,
@@ -133,6 +199,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate a string node, including coercion and normalization, and optionally rebuild it.
     fn visit_str<V: ValidatableValue>(
         &mut self,
         schema: avdschema::StrView<'_>,
@@ -154,6 +221,10 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Validate the list and each item at its indexed path, optionally rebuilding the sequence.
+    ///
+    /// Container validation handles uniqueness; item checks and recursive visits handle
+    /// each value. Rebuilt entries retain the backend's item metadata.
     fn visit_list<V: ValidatableValue>(
         &mut self,
         schema: ListView<'store>,
@@ -200,13 +271,17 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced.map(|items| value.coerce_sequence(items))
     }
 
-    fn visit_dict<V: ValidatableValue>(
+    /// Validate a dictionary while scoping its declared relaxed-validation mode to its children.
+    ///
+    /// Visit entries before checking missing required keys to preserve diagnostic order,
+    /// then restore the caller's mode and optionally rebuild the backend mapping.
+    fn visit_dict<V: ValidatableValue, S: DictionarySchema<'store>>(
         &mut self,
-        schema: DictView<'store>,
+        schema: S,
         value: &V,
         state: &mut ValidationState,
     ) -> Option<V::Coerced> {
-        let mapping = match dict::validate_node(schema, value, self.context, state) {
+        let mapping = match dict::validate_node(schema.dict(), value, self.context, state) {
             NodeValidation::Valid(mapping) => mapping,
             NodeValidation::Null => {
                 return self
@@ -219,19 +294,28 @@ impl<'context, 'store> Validator<'context, 'store> {
         };
         // Relaxed validation only applies to the children of the node that declares it.
         let previous_relaxed_validation = state.relaxed_validation;
-        if schema.begin_relaxed_validation() {
+        if schema.dict().begin_relaxed_validation() {
             state.relaxed_validation = true;
         }
         let coerced_items = self.visit_mapping(schema, &mapping, state);
-        dict::finish_node_validation(schema, value, &mapping, self.context, state);
+        dict::finish_node_validation(schema.dict(), value, &mapping, self.context, state);
         state.relaxed_validation = previous_relaxed_validation;
 
         coerced_items.map(|items| value.coerce_mapping(items))
     }
 
-    fn visit_mapping<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    /// Visit mapping entries with static-key precedence and lazy data-dependent resolution.
+    ///
+    /// The first static lookup miss at the AVD Design root resolves its dynamic names.
+    /// Unknown keys follow the dictionary's policy.
+    /// Rebuilt entries retain their original keys and backend metadata.
+    fn visit_mapping<
+        'data,
+        M: crate::validatable::ValidatableMapping<'data>,
+        S: DictionarySchema<'store>,
+    >(
         &mut self,
-        schema: DictView<'store>,
+        schema: S,
         input: &M,
         state: &mut ValidationState,
     ) -> Option<Vec<<M::Value as ValidatableValue>::CoercedMappingItem>> {
@@ -258,11 +342,8 @@ impl<'context, 'store> Validator<'context, 'store> {
         } else {
             None
         };
-        let resolved_dynamic_keys = avdschema::resolve_dynamic_keys(
-            schema,
-            input.as_schema_data_mapping(),
-            self.context.configuration.dynamic_key_overrides.as_deref(),
-        );
+        // Resolve dynamic names once, when the first non-static key needs them.
+        let mut resolved_keys = None;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -274,8 +355,35 @@ impl<'context, 'store> Validator<'context, 'store> {
             let key_source = pair.key_source();
             state.path.push(path_key.to_owned());
 
-            let Some(input_schema_key) = schema_key.as_deref() else {
-                if !schema.allow_other_keys() {
+            let coerced_value = if let Some(key) = schema_key.as_deref() {
+                let key_schema = schema.dict().key(key).or_else(|| {
+                    schema.resolve_non_static_key(
+                        key,
+                        input,
+                        self.context.configuration.dynamic_key_overrides.as_deref(),
+                        &mut resolved_keys,
+                    )
+                });
+                if let Some(key_schema) = key_schema {
+                    self.visit_key(
+                        key_schema,
+                        input_value,
+                        input,
+                        state,
+                        (key_span, key_source),
+                    )
+                } else {
+                    self.report_unknown_key(
+                        schema.dict(),
+                        state,
+                        path_key,
+                        (key_span, key_source),
+                        eos_config_schema,
+                    );
+                    None
+                }
+            } else {
+                if !schema.dict().allow_other_keys() {
                     self.context.add_error_with_span(
                         state,
                         key_span,
@@ -283,54 +391,8 @@ impl<'context, 'store> Validator<'context, 'store> {
                         Violation::UnexpectedKey(),
                     );
                 }
-                if let Some(ref mut items) = coerced_items {
-                    items.push(pair.coerced_item(input_value.clone_to_coerced()));
-                }
-                state.path.pop();
-                continue;
-            };
-
-            let key_schema = if let Some(key_schema) = schema.key(input_schema_key) {
-                Some(key_schema)
-            } else if let Some(key_schema) = resolved_dynamic_keys.get(input_schema_key).copied() {
-                Some(key_schema)
-            } else if input_schema_key.starts_with('_') {
-                None
-            } else {
-                if !schema.allow_other_keys() {
-                    self.context.add_error_with_span(
-                        state,
-                        key_span.clone(),
-                        key_source,
-                        Violation::UnexpectedKey(),
-                    );
-                } else if let Some(eos_config_schema) = eos_config_schema
-                    && eos_config_schema.key(input_schema_key).is_some()
-                    && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_schema_key)
-                {
-                    self.context.add_warning_with_span(
-                        state,
-                        key_span.clone(),
-                        key_source,
-                        IgnoredEosConfigKey {},
-                    );
-                }
                 None
             };
-            let coerced_value = key_schema.and_then(|key_schema| {
-                if dict::check_deprecation(
-                    key_schema,
-                    key_span,
-                    key_source,
-                    input,
-                    self.context,
-                    state,
-                ) {
-                    None
-                } else {
-                    self.visit(key_schema, input_value, state)
-                }
-            });
 
             if let Some(ref mut items) = coerced_items {
                 let coerced_value = coerced_value.unwrap_or_else(|| input_value.clone_to_coerced());
@@ -339,5 +401,58 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.pop();
         }
         coerced_items
+    }
+
+    /// Check a resolved key's deprecation before recursively validating its value.
+    ///
+    /// The caller has already pushed the original key onto the path. A removed-key error
+    /// stops value traversal; warnings and coexistence errors allow other checks to continue.
+    fn visit_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        &mut self,
+        schema: SchemaView<'store>,
+        value: &M::Value,
+        input: &M,
+        state: &mut ValidationState,
+        key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+    ) -> Option<<M::Value as ValidatableValue>::Coerced> {
+        let (key_span, key_source) = key_location;
+        if dict::check_deprecation(schema, key_span, key_source, input, self.context, state) {
+            None
+        } else {
+            self.visit(schema, value, state)
+        }
+    }
+
+    /// Apply unknown-key diagnostics after static and dynamic resolution have failed.
+    ///
+    /// Ignore underscore-prefixed keys. Reject other keys when the dictionary disallows
+    /// them, or use the optional EOS target to warn about ignored EOS configuration keys,
+    /// excluding the recognized role-control keys.
+    fn report_unknown_key(
+        &mut self,
+        schema: DictView<'store>,
+        state: &ValidationState,
+        input_key: &str,
+        key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+        eos_config_schema: Option<DictView<'store>>,
+    ) {
+        if input_key.starts_with('_') {
+            return;
+        }
+        let (key_span, key_source) = key_location;
+        if !schema.allow_other_keys() {
+            self.context.add_error_with_span(
+                state,
+                key_span,
+                key_source,
+                Violation::UnexpectedKey(),
+            );
+        } else if let Some(eos_config_schema) = eos_config_schema
+            && eos_config_schema.key(input_key).is_some()
+            && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_key)
+        {
+            self.context
+                .add_warning_with_span(state, key_span, key_source, IgnoredEosConfigKey {});
+        }
     }
 }

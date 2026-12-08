@@ -121,7 +121,7 @@ impl PendingAstWrapQueue {
 ///
 /// The emitter does not own the tokens directly; all tokenization and
 /// buffering is handled by [`TokenCursor`], which in turn owns a
-/// streaming [`Lexer`]. The emitter tracks only a logical position
+/// streaming [`Lexer`](crate::lexer::Lexer). The emitter tracks only a logical position
 /// (`pos`) into that cursor and focuses on higher-level YAML
 /// structure, indentation, and error recovery.
 pub(crate) struct Emitter<'input> {
