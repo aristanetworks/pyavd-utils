@@ -331,7 +331,8 @@ fn benchmark_yaml_validation(
     reason = "benchmark setup must fail loudly when generated fixtures are invalid"
 )]
 fn benchmark_key_paths(criterion: &mut Criterion) {
-    use avdschema::SchemaName::{AvdDesign, EosConfig};
+    use avdschema::SchemaName::AvdDesign;
+    use avdschema::SchemaName::EosConfig;
     use serde_json::json;
 
     let fields: serde_json::Map<_, _> = (0..64)
