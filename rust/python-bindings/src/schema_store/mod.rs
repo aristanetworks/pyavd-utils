@@ -34,6 +34,8 @@ fn already_initialized_error() -> pyo3::PyErr {
 /// Shared schema store helpers.
 #[pyo3::pymodule]
 pub(crate) mod _schema_store {
+    #[pymodule_export]
+    use avdschema::SchemaName;
     use pyo3::pyclass;
 
     use super::PathBuf;
@@ -45,9 +47,6 @@ pub(crate) mod _schema_store {
     use super::get_store;
     use super::info;
     use super::pyfunction;
-
-    #[pymodule_export]
-    use avdschema::SchemaName;
 
     /// Minimal metadata for a resolved schema node.
     #[pyclass(frozen, get_all)]
