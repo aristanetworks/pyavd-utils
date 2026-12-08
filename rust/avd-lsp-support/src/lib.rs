@@ -38,6 +38,8 @@ pub mod schema {
     pub use avdschema::DynamicKeySource;
     pub use avdschema::IntView;
     pub use avdschema::ListView;
+    pub use avdschema::ResolvedRootKey;
+    pub use avdschema::ResolvedRootKeys;
     pub use avdschema::RootKeySource;
     pub use avdschema::SchemaPathError;
     pub use avdschema::SchemaValueView;
@@ -87,6 +89,8 @@ mod tests {
     use super::schema::DynamicKeyOverrides;
     use super::schema::IntView;
     use super::schema::ListView;
+    use super::schema::ResolvedRootKey;
+    use super::schema::ResolvedRootKeys;
     use super::schema::SchemaName;
     use super::schema::SchemaPathError;
     use super::schema::SchemaValueView;
@@ -130,6 +134,8 @@ mod tests {
         let _: Option<DynamicKeyOverrides> = None;
         let _: Option<IntView<'_>> = None;
         let _: Option<ListView<'_>> = None;
+        let _: Option<ResolvedRootKey> = None;
+        let _: Option<ResolvedRootKeys> = None;
         let _: Option<SchemaPathError> = None;
         let _: Option<SchemaValueView<'_>> = None;
         let _: Option<SchemaView<'_>> = None;
