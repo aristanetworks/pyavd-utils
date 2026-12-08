@@ -6,6 +6,7 @@
 
 use avdschema::DynamicKeySource;
 use avdschema::RootKeySource;
+use avdschema::SchemaName;
 use avdschema::SchemaView;
 use avdschema::Store;
 use serde_json::json;
@@ -15,7 +16,7 @@ use crate::StoreValidate as _;
 use crate::StoreValidateInput as _;
 
 fn store() -> Store {
-    Store::from_json(&json!({"test": {
+    Store::from_json(&json!({"avd_design": {
         "type": "dict",
         "keys": {
             "node_type_keys": {"type": "list",
@@ -46,7 +47,7 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
         "connected_endpoints_keys": [{"key": "removed"}],
         "nodes": [{"name": "leaf"}], "shared": "42", "fixed": "static",
         "_private_nodes": null, "nested": {"local": true}
-    }), "test", None).unwrap();
+    }), SchemaName::AvdDesign, None).unwrap();
     assert!(
         output.result.errors.is_empty(),
         "{:?}",
@@ -57,26 +58,30 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
     for key in ["nodes", "_private_nodes", "absent"] {
         assert_eq!(
             resolved[key].source,
-            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
+            RootKeySource::Dynamic {
+                dynamic_key_source: DynamicKeySource::NodeTypes
+            }
         );
     }
     assert_eq!(
         resolved["shared"].source,
-        RootKeySource::Dynamic(DynamicKeySource::CustomNodeTypes)
+        RootKeySource::Dynamic {
+            dynamic_key_source: DynamicKeySource::CustomNodeTypes
+        }
     );
     assert_eq!(resolved.len(), 4);
     let target = store.schema(resolved["nodes"].schema_id).unwrap();
     assert!(matches!(target, SchemaView::List(_)));
     assert_eq!(target.id(), resolved["nodes"].schema_id);
     let list = store
-        .get_schema_info("test", &["nodes".into()], Some(&resolved))
+        .get_schema_info(SchemaName::AvdDesign, &["nodes".into()], Some(&resolved))
         .unwrap()
         .unwrap();
     assert_eq!(list.schema_type, "list");
     assert_eq!(list.primary_key, Some("name"));
     let leaf = store
         .get_schema_info(
-            "test",
+            SchemaName::AvdDesign,
             &["nodes".into(), "0".into(), "name".into()],
             Some(&resolved),
         )
@@ -85,7 +90,7 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
     assert_eq!(leaf.schema_type, "str");
     assert_eq!(
         store
-            .get_schema_info("test", &["shared".into()], Some(&resolved))
+            .get_schema_info(SchemaName::AvdDesign, &["shared".into()], Some(&resolved))
             .unwrap()
             .unwrap()
             .schema_type,
@@ -99,7 +104,7 @@ fn yaml_documents_have_independent_root_maps() {
     let output = store
         .validate_yaml(
             "node_type_keys: [{key: one}]\none: []\n---\nnode_type_keys: [{key: two}]\ntwo: []\n",
-            "test",
+            SchemaName::AvdDesign,
             None,
         )
         .unwrap();
@@ -110,7 +115,9 @@ fn yaml_documents_have_independent_root_maps() {
         assert_eq!(document.result.resolved_root_keys.len(), 1);
         assert_eq!(
             document.result.resolved_root_keys[name].source,
-            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
+            RootKeySource::Dynamic {
+                dynamic_key_source: DynamicKeySource::NodeTypes
+            }
         );
     }
 }
@@ -160,23 +167,28 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
         input[declaration] = json!([{(field): *key}]);
         input[*key] = value.clone();
     }
-    let store = Store::from_json(&json!({"test": schema}).to_string()).unwrap();
+    let store = Store::from_json(&json!({"avd_design": schema}).to_string()).unwrap();
     for return_coerced_data in [false, true] {
         let configuration = Configuration {
             return_coerced_data,
             ..Default::default()
         };
         let output = store
-            .validate_value(&input, "test", Some(&configuration))
+            .validate_value(&input, SchemaName::AvdDesign, Some(&configuration))
             .unwrap();
         assert_eq!(output.result.errors.as_slice(), []);
         assert_eq!(output.coerced.is_some(), return_coerced_data);
         let resolved = output.result.resolved_root_keys;
         assert_eq!(resolved.len(), cases.len());
         for (source, key, target, _) in &cases {
-            assert_eq!(resolved[*key].source, RootKeySource::Dynamic(*source));
+            assert_eq!(
+                resolved[*key].source,
+                RootKeySource::Dynamic {
+                    dynamic_key_source: *source
+                }
+            );
             let info = store
-                .get_schema_info("test", &[(*key).to_owned()], Some(&resolved))
+                .get_schema_info(SchemaName::AvdDesign, &[(*key).to_owned()], Some(&resolved))
                 .unwrap()
                 .unwrap();
             assert_eq!(info.schema_type, target["type"].as_str().unwrap());
@@ -194,7 +206,7 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
 fn unknown_root_keys_are_not_recorded_as_schema_selections() {
     for allow_other_keys in [false, true] {
         let store = Store::from_json(
-            &json!({"test": {
+            &json!({"avd_design": {
                 "type": "dict",
                 "allow_other_keys": allow_other_keys,
                 "keys": {"node_type_keys": {
@@ -212,7 +224,7 @@ fn unknown_root_keys_are_not_recorded_as_schema_selections() {
                     "unknown": true,
                     "custom_structured_configuration_router_bgp": {"as": 65000}
                 }),
-                "test",
+                SchemaName::AvdDesign,
                 None,
             )
             .unwrap();
@@ -224,11 +236,13 @@ fn unknown_root_keys_are_not_recorded_as_schema_selections() {
         assert_eq!(resolved.len(), 1);
         assert_eq!(
             resolved["absent"].source,
-            RootKeySource::Dynamic(DynamicKeySource::NodeTypes)
+            RootKeySource::Dynamic {
+                dynamic_key_source: DynamicKeySource::NodeTypes
+            }
         );
         assert_eq!(
             store
-                .get_schema_info("test", &["absent".into()], Some(&resolved))
+                .get_schema_info(SchemaName::AvdDesign, &["absent".into()], Some(&resolved))
                 .unwrap()
                 .unwrap()
                 .schema_type,
@@ -240,7 +254,7 @@ fn unknown_root_keys_are_not_recorded_as_schema_selections() {
 #[test]
 fn unsupported_sources_are_rejected_when_loading_schema() {
     let error = Store::from_json(
-        r#"{"test":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"str"},"unsupported":{"type":"str"}}}}"#,
+        r#"{"avd_design":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"str"},"unsupported":{"type":"str"}}}}"#,
     )
     .unwrap_err();
     assert!(error.to_string().contains("unsupported"));

@@ -117,7 +117,7 @@ mod tests {
     use avdschema::SchemaView;
     use avdschema::Store;
     use avdschema::StoreSource;
-    use avdschema::resolve_root_key_matches;
+    use avdschema::resolve_root_keys;
     use schema_data::SchemaDataMapping as _;
     use schema_data::SchemaDataSequence as _;
     use schema_data::SchemaDataValue as _;
@@ -340,8 +340,7 @@ items:
 
         let string_doc = parse_single_document("node_type_keys: [{key: single}]\n");
         let string_dynamic_keys =
-            resolve_root_key_matches(schema, (&string_doc.value).as_mapping().unwrap(), None)
-                .unwrap();
+            resolve_root_keys(schema, (&string_doc.value).as_mapping().unwrap(), None);
         assert_eq!(
             string_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
             vec!["single".to_owned()]
@@ -351,26 +350,26 @@ items:
             "network_services_keys: [{name: one}, {name: two}, {name: 7}, {name: true}, {name: 1.5}, {name: 1.0}, {name: 1e0}, {name: null}, {name: {}}]\n",
         );
         let sequence_dynamic_keys =
-            resolve_root_key_matches(schema, (&sequence_doc.value).as_mapping().unwrap(), None)
-                .unwrap();
+            resolve_root_keys(schema, (&sequence_doc.value).as_mapping().unwrap(), None);
         assert_eq!(
             sequence_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
             vec!["one", "two"]
         );
 
-        let wrong_type_doc = parse_single_document("custom_node_type_keys: [{key: 7}]\n");
-        let wrong_type_dynamic_keys =
-            resolve_root_key_matches(schema, (&wrong_type_doc.value).as_mapping().unwrap(), None)
-                .unwrap();
-        assert!(wrong_type_dynamic_keys.is_empty());
+        for value in ["7", "true", "1.5", "1.0", "1e0", "null", "{}"] {
+            let wrong_type_doc =
+                parse_single_document(&format!("custom_node_type_keys: [{{key: {value}}}]\n"));
+            let wrong_type_dynamic_keys =
+                resolve_root_keys(schema, (&wrong_type_doc.value).as_mapping().unwrap(), None);
+            assert!(wrong_type_dynamic_keys.is_empty(), "accepted {value}");
+        }
 
         let missing_root_doc = parse_single_document("other: value\n");
-        let missing_root_dynamic_keys = resolve_root_key_matches(
+        let missing_root_dynamic_keys = resolve_root_keys(
             schema,
             (&missing_root_doc.value).as_mapping().unwrap(),
             None,
-        )
-        .unwrap();
+        );
         assert!(missing_root_dynamic_keys.is_empty());
     }
 
@@ -390,8 +389,7 @@ key2: value
 ",
         );
 
-        let dynamic_keys =
-            resolve_root_key_matches(schema, (&doc.value).as_mapping().unwrap(), None).unwrap();
+        let dynamic_keys = resolve_root_keys(schema, (&doc.value).as_mapping().unwrap(), None);
 
         assert_eq!(schema.dict().keys().count() + dynamic_keys.len(), 4);
         assert!(schema.dict().key("key2").is_some());

@@ -59,11 +59,11 @@ impl<'a> SchemaCursor<'a> {
     fn view(self) -> SchemaView<'a> {
         match self.id {
             SchemaId::Bool(index) => SchemaView::Bool(BoolView {
-                cursor: self,
+                index,
                 schema: table_get(&self.store.archived().bools, index),
             }),
             SchemaId::Int(index) => SchemaView::Int(IntView {
-                cursor: self,
+                index,
                 schema: table_get(&self.store.archived().ints, index),
             }),
             SchemaId::Str(index) => SchemaView::Str(StrView {
@@ -82,6 +82,7 @@ impl<'a> SchemaCursor<'a> {
 /// Borrow a dictionary by its verified table index.
 pub(crate) fn dict_view(store: &Store, index: u32) -> DictView<'_> {
     DictView {
+        id: SchemaId::Dict(index),
         store,
         schema: table_get(&store.archived().dicts, index),
     }
@@ -105,14 +106,15 @@ pub enum SchemaView<'a> {
 }
 
 impl<'a> SchemaView<'a> {
-    /// Identifier of this effective schema within its owning store.
+    /// Identifier of this schema within its owning store.
     pub fn id(self) -> SchemaId {
         match self {
-            Self::Bool(view) => view.cursor.id,
-            Self::Int(view) => view.cursor.id,
+            Self::Bool(view) => SchemaId::Bool(view.index),
+            Self::Int(view) => SchemaId::Int(view.index),
             Self::Str(view) => view.cursor.id,
             Self::List(view) => view.cursor.id,
-            Self::Dict(view) => view.cursor.id,
+            Self::Dict(view) => view.id,
+            Self::AvdDesignRoot(view) => view.dict().id,
         }
     }
 
@@ -361,7 +363,7 @@ macro_rules! scalar_view {
         #[doc = $documentation]
         #[derive(Clone, Copy, Debug)]
         pub struct $name<'a> {
-            cursor: SchemaCursor<'a>,
+            index: u32,
             schema: &'a $schema,
         }
 
@@ -547,6 +549,7 @@ impl<'a> ListView<'a> {
 /// Borrowed view of a dictionary schema.
 #[derive(Clone, Copy, Debug)]
 pub struct DictView<'a> {
+    id: SchemaId,
     store: &'a Store,
     schema: &'a ArchivedDictSchema,
 }
@@ -595,28 +598,29 @@ impl<'a> DictView<'a> {
 #[derive(Clone, Copy, Debug)]
 pub struct AvdDesignRootView<'a> {
     schema: &'a ArchivedAvdDesignRoot,
-    dict: DictView<'a>,
+    store: &'a Store,
 }
 
 impl<'a> AvdDesignRootView<'a> {
+    pub(crate) fn store(self) -> &'a Store {
+        self.store
+    }
+
     /// Borrow the root and its static dictionary schema.
     pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Self {
-        Self {
-            schema,
-            dict: dict_view(store, schema.schema.to_native()),
-        }
+        Self { schema, store }
     }
 
     /// Return the root's static dictionary schema.
     pub fn dict(self) -> DictView<'a> {
-        self.dict
+        dict_view(self.store, self.schema.schema.to_native())
     }
 
     /// Return the schema associated with a dynamic-key source path.
     pub fn dynamic_key(self, path: &str) -> Option<SchemaView<'a>> {
         self.schema.dynamic_keys.get(path).map(|id| {
             SchemaCursor {
-                store: self.dict.store,
+                store: self.store,
                 id: native_schema_id(*id),
             }
             .view()
@@ -626,7 +630,7 @@ impl<'a> AvdDesignRootView<'a> {
     pub fn dynamic_keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
         self.schema.dynamic_keys.iter().map(|(key, id)| {
             let view = SchemaCursor {
-                store: self.dict.store,
+                store: self.store,
                 id: native_schema_id(*id),
             }
             .view();
@@ -683,8 +687,8 @@ mod tests {
     use super::*;
     #[test]
     fn schema_ids_round_trip_every_view_variant() {
-        let store = Store::from_json(r#"{"test":{"type":"dict","keys":{"bool":{"type":"bool"},"int":{"type":"int"},"str":{"type":"str"},"list":{"type":"list"},"dict":{"type":"dict"}}}}"#).unwrap();
-        let Some(SchemaView::Dict(root)) = store.get("test") else {
+        let store = Store::from_json(r#"{"cv_deploy":{"type":"dict","keys":{"bool":{"type":"bool"},"int":{"type":"int"},"str":{"type":"str"},"list":{"type":"list"},"dict":{"type":"dict"}}}}"#).unwrap();
+        let Some(SchemaView::Dict(root)) = store.get(crate::SchemaName::CvDeploy) else {
             panic!("dictionary root")
         };
         for (_, view) in root.keys() {

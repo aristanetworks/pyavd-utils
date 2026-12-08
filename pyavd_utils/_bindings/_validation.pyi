@@ -3,9 +3,8 @@
 # that can be found in the LICENSE file.
 # Including docstrings since that is why we want this. Also allowing bad name style to match pyo3 output.
 # ruff: noqa: PYI021
+from pyavd_utils.schema_store import ResolvedRootKey as _ResolvedRootKey
 from pyavd_utils.schema_store import SchemaName as _SchemaName
-
-from pyavd_utils._bindings._schema_store import ResolvedRootKey
 
 class Configuration:
     """Configuration for validation behavior."""
@@ -91,7 +90,7 @@ class ValidationResult:
     violations: list[Violation]
     deprecations: list[Deprecation]
     ignored_eos_config_keys: list[IgnoredEosConfigKey]
-    resolved_root_keys: dict[str, ResolvedRootKey]
+    resolved_root_keys: dict[str, _ResolvedRootKey]
     """
     Concrete non-static root keys mapped to typed schema selection records.
 

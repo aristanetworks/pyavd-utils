@@ -51,13 +51,13 @@ const EOS_CLI_CONFIG_GEN_ROLE_KEYS: [&str; 8] = [
 trait DictionarySchema<'store>: Copy {
     fn dict(self) -> DictView<'store>;
     fn has_schema_keys(self) -> bool;
-    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
         self,
-        key: &str,
-        input: &M,
-        overrides: Option<&DynamicKeyOverrides>,
-        resolved: &mut Option<ResolvedKeys<'store>>,
-    ) -> Option<SchemaView<'store>>;
+        _input: &M,
+        _overrides: Option<&DynamicKeyOverrides>,
+    ) -> Option<ResolvedKeys<'store>> {
+        None
+    }
 }
 
 impl<'store> DictionarySchema<'store> for DictView<'store> {
@@ -66,15 +66,6 @@ impl<'store> DictionarySchema<'store> for DictView<'store> {
     }
     fn has_schema_keys(self) -> bool {
         self.has_schema_keys()
-    }
-    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
-        self,
-        _key: &str,
-        _input: &M,
-        _overrides: Option<&DynamicKeyOverrides>,
-        _resolved: &mut Option<ResolvedKeys<'store>>,
-    ) -> Option<SchemaView<'store>> {
-        None
     }
 }
 
@@ -85,19 +76,12 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     fn has_schema_keys(self) -> bool {
         self.has_schema_keys()
     }
-    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
         self,
-        key: &str,
         input: &M,
         overrides: Option<&DynamicKeyOverrides>,
-        resolved: &mut Option<ResolvedKeys<'store>>,
-    ) -> Option<SchemaView<'store>> {
-        resolved
-            .get_or_insert_with(|| {
-                let input = input.as_schema_data_mapping();
-                self.resolve_keys(input, overrides)
-            })
-            .get(key)
+    ) -> Option<ResolvedKeys<'store>> {
+        Some(self.resolve_keys(input.as_schema_data_mapping(), overrides))
     }
 }
 
@@ -334,11 +318,20 @@ impl<'context, 'store> Validator<'context, 'store> {
             return coerced_items;
         }
 
-        let eos_config_schema = self.eos_config_schema_for_mapping(state);
-        let resolved_root_keys = self
-            .resolve_mapping_root_keys(schema, input)
-            .inspect_err(|error| self.record_dynamic_key_error(state, error))
-            .ok()?;
+        let eos_config_schema = if state.path.is_empty()
+            && self.context.configuration.warn_eos_config_keys
+            && let Some(SchemaView::Dict(eos_config_schema)) =
+                self.schema_store.get(avdschema::SchemaName::EosConfig)
+        {
+            Some(eos_config_schema)
+        } else {
+            None
+        };
+        let resolved_keys = schema.resolve_root_keys(
+            input,
+            self.context.configuration.dynamic_key_overrides.as_deref(),
+        );
+
         for pair in input.iter() {
             let display_key = pair.display_key();
             let schema_key = pair.schema_key();
@@ -350,14 +343,10 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.push(path_key.to_owned());
 
             let coerced_value = if let Some(key) = schema_key.as_deref() {
-                let key_schema = schema.dict().key(key).or_else(|| {
-                    schema.resolve_non_static_key(
-                        key,
-                        input,
-                        self.context.configuration.dynamic_key_overrides.as_deref(),
-                        &mut resolved_keys,
-                    )
-                });
+                let key_schema = schema
+                    .dict()
+                    .key(key)
+                    .or_else(|| resolved_keys.as_ref().and_then(|keys| keys.get(key)));
                 if let Some(key_schema) = key_schema {
                     self.visit_key(
                         key_schema,
@@ -385,42 +374,6 @@ impl<'context, 'store> Validator<'context, 'store> {
                         Violation::UnexpectedKey(),
                     );
                 }
-                if let Some(ref mut items) = coerced_items {
-                    items.push(pair.coerced_item(input_value.clone_to_coerced()));
-                }
-                state.path.pop();
-                continue;
-            };
-
-            let key_schema = if let Some(key_schema) = schema.key(input_schema_key) {
-                Some(key_schema)
-            } else if let Some(key_schema) = resolved_root_keys
-                .as_ref()
-                .and_then(|keys| keys.get(input_schema_key))
-                .and_then(|resolved| self.schema_store.schema(resolved.schema_id))
-            {
-                Some(key_schema)
-            } else if input_schema_key.starts_with('_') {
-                None
-            } else {
-                if !schema.allow_other_keys() {
-                    self.context.add_error_with_span(
-                        state,
-                        key_span.clone(),
-                        key_source,
-                        Violation::UnexpectedKey(),
-                    );
-                } else if let Some(eos_config_schema) = eos_config_schema
-                    && eos_config_schema.key(input_schema_key).is_some()
-                    && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_schema_key)
-                {
-                    self.context.add_warning_with_span(
-                        state,
-                        key_span.clone(),
-                        key_source,
-                        IgnoredEosConfigKey {},
-                    );
-                }
                 None
             };
 
@@ -430,73 +383,64 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
-        self.record_root_keys(schema, resolved_root_keys, state);
+        if state.path.is_empty()
+            && let Some(keys) = resolved_keys
+        {
+            self.context.result.resolved_root_keys = keys.into_root_keys();
+        }
         coerced_items
     }
 
-    /// Skip dynamic resolution for static dictionaries, including their nested children.
-    fn resolve_mapping_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
-        &self,
-        schema: DictView<'store>,
+    /// Check a resolved key's deprecation before recursively validating its value.
+    ///
+    /// The caller has already pushed the original key onto the path. A removed-key error
+    /// stops value traversal; warnings and coexistence errors allow other checks to continue.
+    fn visit_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        &mut self,
+        schema: SchemaView<'store>,
+        value: &M::Value,
         input: &M,
-    ) -> Result<Option<avdschema::ResolvedRootKeys>, avdschema::UnsupportedDynamicKeySource> {
-        if !schema.has_dynamic_keys() {
-            return Ok(None);
-        }
-        avdschema::resolve_root_keys(
-            schema,
-            input.as_schema_data_mapping(),
-            self.context.configuration.dynamic_key_overrides.as_deref(),
-        )
-        .map(Some)
-    }
-
-    /// Select the schema used to warn about ignored EOS Config keys at the root.
-    fn eos_config_schema_for_mapping(&self, state: &ValidationState) -> Option<DictView<'store>> {
-        if state.path.is_empty()
-            && self.context.configuration.warn_eos_config_keys
-            && let Some(SchemaView::Dict(schema)) = self.schema_store.get("eos_config")
-        {
-            Some(schema)
-        } else {
+        state: &mut ValidationState,
+        key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+    ) -> Option<<M::Value as ValidatableValue>::Coerced> {
+        let (key_span, key_source) = key_location;
+        if dict::check_deprecation(schema, key_span, key_source, input, self.context, state) {
             None
         } else {
             self.visit(schema, value, state)
         }
     }
 
-    /// Record a dynamic-key source error without attributing it to an input location.
-    fn record_dynamic_key_error(
-        &mut self,
-        state: &ValidationState,
-        error: &avdschema::UnsupportedDynamicKeySource,
-    ) {
-        self.context.add_error_with_span(
-            state,
-            None,
-            None,
-            crate::feedback::ErrorIssue::InternalError {
-                message: error.to_string(),
-            },
-        );
-    }
-
-    /// Retain root schema selections after visiting children, without borrowing their input.
-    /// Nested dictionaries must not replace the document's root selections.
-    fn record_root_keys(
+    /// Apply unknown-key diagnostics after static and dynamic resolution have failed.
+    ///
+    /// Ignore underscore-prefixed keys. Reject other keys when the dictionary disallows
+    /// them, or use the optional EOS target to warn about ignored EOS configuration keys,
+    /// excluding the recognized role-control keys.
+    fn report_unknown_key(
         &mut self,
         schema: DictView<'store>,
-        resolved_root_keys: Option<avdschema::ResolvedRootKeys>,
         state: &ValidationState,
         input_key: &str,
         key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
         eos_config_schema: Option<DictView<'store>>,
     ) {
-        if state.path.is_empty()
-            && let Some(mut resolved_root_keys) = resolved_root_keys
+        if input_key.starts_with('_') {
+            return;
+        }
+        let (key_span, key_source) = key_location;
+        if !schema.allow_other_keys() {
+            self.context.add_error_with_span(
+                state,
+                key_span,
+                key_source,
+                Violation::UnexpectedKey(),
+            );
+        } else if let Some(eos_config_schema) = eos_config_schema
+            && eos_config_schema.key(input_key).is_some()
+            && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_key)
         {
-            resolved_root_keys.retain(|key, _| schema.key(key).is_none());
-            self.context.result.resolved_root_keys = resolved_root_keys;
+            self.context
+                .add_warning_with_span(state, key_span, key_source, IgnoredEosConfigKey {});
         }
     }
 }

@@ -2,8 +2,8 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
-use avdschema::SchemaName;
 use avdschema::ResolvedRootKeys;
+use avdschema::SchemaName;
 use pyo3::types::PyAnyMethods as _;
 
 use super::get_path_and_message_from_py_violation;

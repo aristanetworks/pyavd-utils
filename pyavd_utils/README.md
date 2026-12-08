@@ -88,24 +88,23 @@ Validation results retain non-static root schema selections as immutable typed
 records. Dynamic declarations currently supply these selections:
 
 ```python
-from pyavd_utils.schema_store import DynamicRootKeySource, get_schema_info
+from pyavd_utils.schema_store import DynamicKeySource, RootKeySource, SchemaName, get_schema_info
 from pyavd_utils.validation import validate_json
 
 # Initialize the store first, then validate a document declaring the corporate root.
 result = validate_json(
     '{"network_services_keys": [{"name": "corporate"}], "corporate": []}',
-    "avd_design",
+    SchemaName.AvdDesign,
 )
 selection = result.resolved_root_keys["corporate"]
-assert isinstance(selection.source, DynamicRootKeySource)
-assert selection.source.kind == "dynamic"
-assert selection.source.dynamic_key_source == "network_services_keys.name"
-info = get_schema_info("avd_design", ["corporate"], resolved_root_keys=result.resolved_root_keys)
+assert isinstance(selection.source, RootKeySource.Dynamic)
+assert selection.source.dynamic_key_source == DynamicKeySource.NetworkServices
+info = get_schema_info(SchemaName.AvdDesign, ["corporate"], resolved_root_keys=result.resolved_root_keys)
 ```
 
-`RootKeySource` describes the applicable source record. `DynamicKeySource` remains
-the literal declaration path used by `DynamicRootKeySource`. Store-local schema
-IDs stay internal. Pass results back with the same schema root and version.
+`RootKeySource.Dynamic` carries a `DynamicKeySource` enum member identifying the
+declaration. These types are imported from `pyavd_utils.schema_store`. Store-local
+schema IDs stay internal. Pass results back with the same schema root and version.
 Static keys take precedence. Selected names are retained even when their payload
 is absent or null; allowed and invalid unknown keys have no schema selection and
 are excluded. Prefix-based custom structured configuration is not resolved yet.

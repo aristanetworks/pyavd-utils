@@ -17,6 +17,7 @@ criterion = { workspace = true }
 test_schema_store = { path = "../test_schema_store" }
 
 [dependencies]
+derive_more = { workspace = true, features = ["from"] }
 avdschema = { path = "../avdschema", default-features = false, features = [
     "mmap",
     "python",

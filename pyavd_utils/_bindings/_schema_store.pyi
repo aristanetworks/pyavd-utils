@@ -4,22 +4,47 @@
 # Including docstrings since that is why we want this.
 # ruff: noqa: PYI021
 from pathlib import Path
-from typing import ClassVar, Literal
+from typing import ClassVar, Literal, final
 
-from pyavd_utils._types import DynamicKeySource, RootKeySource
+@final
+class SchemaName:
+    """Supported AVD schema identities."""
 
-class DynamicRootKeySource:
-    """Immutable source record for a dynamic declaration."""
+    AvdDesign: ClassVar[SchemaName]
+    CvDeploy: ClassVar[SchemaName]
+    EosConfig: ClassVar[SchemaName]
+    EosDesignsFactsProtocol: ClassVar[SchemaName]
 
-    kind: ClassVar[Literal["dynamic"]]
-    """Discriminator identifying the applicable source metadata."""
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __int__(self) -> int: ...
 
-    def __init__(self, dynamic_key_source: DynamicKeySource) -> None:
-        """Raise ValueError for an unsupported declaration source."""
+@final
+class DynamicKeySource:
+    """AVD Design declarations supplying dynamic-key schemas."""
 
+    NodeTypes: ClassVar[DynamicKeySource]
+    CustomNodeTypes: ClassVar[DynamicKeySource]
+    ConnectedEndpoints: ClassVar[DynamicKeySource]
+    CustomConnectedEndpoints: ClassVar[DynamicKeySource]
+    NetworkServices: ClassVar[DynamicKeySource]
+
+    def __eq__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+    def __int__(self) -> int: ...
+
+class RootKeySource:
+    """How a non-static AVD Design root key selects its schema."""
+
+    Dynamic: ClassVar[type[_DynamicRootKeySource]]
+
+class _DynamicRootKeySource(RootKeySource):
+    """Selection supplied by a dynamic-key declaration."""
+
+    def __init__(self, dynamic_key_source: DynamicKeySource) -> None: ...
     @property
-    def dynamic_key_source(self) -> DynamicKeySource:
-        """Canonical dynamic declaration path, for example network_services_keys.name."""
+    def dynamic_key_source(self) -> DynamicKeySource: ...
+    def __eq__(self, other: object) -> bool: ...
 
 class ResolvedRootKey:
     """Immutable schema selection record without store-local identifiers."""

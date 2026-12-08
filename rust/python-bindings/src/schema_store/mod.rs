@@ -35,6 +35,10 @@ fn already_initialized_error() -> pyo3::PyErr {
 #[pyo3::pymodule]
 pub(crate) mod _schema_store {
     #[pymodule_export]
+    use avdschema::DynamicKeySource;
+    #[pymodule_export]
+    use avdschema::RootKeySource;
+    #[pymodule_export]
     use avdschema::SchemaName;
     use pyo3::pyclass;
     use pyo3::pymethods;
@@ -56,72 +60,28 @@ pub(crate) mod _schema_store {
         pub primary_key: Option<String>,
     }
 
-    /// A root schema selection supplied by a dynamic-key declaration.
-    #[pyclass(from_py_object, frozen, eq, module = "pyavd_utils.schema_store")]
-    #[derive(Clone, Debug, PartialEq, Eq)]
-    pub(crate) struct DynamicRootKeySource {
-        source: avdschema::DynamicKeySource,
-    }
-
-    #[pymethods]
-    impl DynamicRootKeySource {
-        #[new]
-        fn new(dynamic_key_source: &str) -> PyResult<Self> {
-            avdschema::DynamicKeySource::try_from(dynamic_key_source)
-                .map(|source| Self { source })
-                .map_err(|error| pyo3::exceptions::PyValueError::new_err(error.to_string()))
-        }
-
-        #[classattr]
-        fn kind() -> &'static str {
-            "dynamic"
-        }
-
-        #[getter]
-        fn dynamic_key_source(&self) -> &'static str {
-            self.source.path()
-        }
-
-        fn __repr__(&self) -> String {
-            format!(
-                "DynamicRootKeySource(dynamic_key_source={:?})",
-                self.source.path()
-            )
-        }
-    }
-
-    /// Portable root schema selection metadata; store-local schema identifiers stay in Rust.
-    #[pyclass(from_py_object, frozen, eq, module = "pyavd_utils.schema_store")]
-    #[derive(Clone, Debug, PartialEq, Eq)]
+    /// Root schema selection metadata without store-local identifiers.
+    #[pyclass(
+        from_py_object,
+        frozen,
+        eq,
+        get_all,
+        module = "pyavd_utils.schema_store"
+    )]
+    #[derive(Clone, Debug, PartialEq, Eq, derive_more::From)]
     pub(crate) struct ResolvedRootKey {
-        source: avdschema::RootKeySource,
-    }
-
-    impl From<avdschema::ResolvedRootKey> for ResolvedRootKey {
-        fn from(value: avdschema::ResolvedRootKey) -> Self {
-            Self {
-                source: value.source,
-            }
-        }
+        source: RootKeySource,
     }
 
     #[pymethods]
     impl ResolvedRootKey {
         #[new]
-        fn new(source: DynamicRootKeySource) -> Self {
-            Self {
-                source: avdschema::RootKeySource::Dynamic(source.source),
-            }
-        }
-
-        #[getter]
-        fn source(&self) -> DynamicRootKeySource {
-            let avdschema::RootKeySource::Dynamic(source) = self.source;
-            DynamicRootKeySource { source }
+        fn new(source: RootKeySource) -> Self {
+            source.into()
         }
 
         fn __repr__(&self) -> String {
-            format!("ResolvedRootKey(source={})", self.source().__repr__())
+            format!("ResolvedRootKey(source={:?})", self.source)
         }
     }
 
@@ -164,23 +124,24 @@ pub(crate) mod _schema_store {
             )));
         }
         let store = get_store()?;
+        let root = match store.get(schema_name) {
+            Some(avdschema::SchemaView::AvdDesignRoot(root)) => Some(root),
+            _ => None,
+        };
         let resolved_root_keys = resolved_root_keys.map(|map| {
-            let mut resolved = avdschema::ResolvedRootKeys::default();
-            for (key, selection) in map {
-                let avdschema::RootKeySource::Dynamic(source) = selection.source;
-                if let Some(avdschema::SchemaView::Dict(root)) = store.get(schema_name)
-                    && let Some(schema) = root.dynamic_key(source.path())
-                {
-                    resolved.insert(
+            map.into_iter()
+                .filter_map(|(key, selection)| {
+                    let RootKeySource::Dynamic { dynamic_key_source } = selection.source;
+                    let schema = root?.dynamic_key(dynamic_key_source.path())?;
+                    Some((
                         key,
                         avdschema::ResolvedRootKey {
                             source: selection.source,
                             schema_id: schema.id(),
                         },
-                    );
-                }
-            }
-            resolved
+                    ))
+                })
+                .collect()
         });
         store
             .get_schema_info(schema_name, &data_path, resolved_root_keys.as_ref())

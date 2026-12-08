@@ -148,7 +148,7 @@ pub(crate) mod _validation {
                 resolved_root_keys: value
                     .resolved_root_keys
                     .into_iter()
-                    .map(|(key, resolved)| (key, ResolvedRootKey::from(resolved)))
+                    .map(|(key, resolved)| (key, ResolvedRootKey::from(resolved.source)))
                     .collect(),
                 ..Default::default()
             };

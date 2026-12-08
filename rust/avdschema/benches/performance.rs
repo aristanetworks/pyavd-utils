@@ -68,7 +68,11 @@ fn benchmark_get_list_primary_key(criterion: &mut Criterion) {
     );
     criterion.bench_function("avdschema/get_list_primary_key", |bencher| {
         bencher.iter(|| {
-            black_box(store.get_schema_info(black_box(SchemaName::EosConfig), black_box(&data_path), None))
+            black_box(store.get_schema_info(
+                black_box(SchemaName::EosConfig),
+                black_box(&data_path),
+                None,
+            ))
         });
     });
 }

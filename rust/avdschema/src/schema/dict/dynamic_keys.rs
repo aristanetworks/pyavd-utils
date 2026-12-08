@@ -16,7 +16,18 @@ use ordermap::OrderMap;
 /// These sources identify node types, connected endpoints, and network services. Concrete input
 /// key names remain unrestricted; this enum identifies the declaration supplying their schema,
 /// not those names.
+#[cfg_attr(
+    feature = "python",
+    allow(
+        clippy::unsafe_derive_deserialize,
+        reason = "PyO3 generates unsafe methods; deserialization accepts only declared enum variants"
+    )
+)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[cfg_attr(
+    feature = "python",
+    pyo3::pyclass(frozen, eq, hash, from_py_object, module = "pyavd_utils.schema_store")
+)]
 pub enum DynamicKeySource {
     /// Standard node types.
     #[serde(rename = "node_type_keys.key")]

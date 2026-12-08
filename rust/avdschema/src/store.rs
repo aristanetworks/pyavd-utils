@@ -259,7 +259,9 @@ fn validate_integrity(store: &ArchivedCompiledStore) -> Result<(), StoreError> {
     match (expected_root, store.avd_design_root.as_ref()) {
         (None, None) => {}
         (Some(ArchivedSchemaId::Dict(index)), Some(root)) if *index == root.schema => {
-            for id in root.dynamic_keys.values() {
+            for (source, id) in root.dynamic_keys.iter() {
+                crate::DynamicKeySource::try_from(source.as_str())
+                    .map_err(|error| StoreError::InvalidArchive(error.to_string()))?;
                 validate_schema_id(store, *id)?;
             }
         }
@@ -371,6 +373,17 @@ mod tests {
                 Err(StoreError::InvalidArchive(_))
             ));
         }
+        let mut invalid_source = compiled.clone();
+        invalid_source
+            .avd_design_root
+            .as_mut()
+            .unwrap()
+            .dynamic_keys
+            .insert("unsupported".into(), SchemaId::Int(0));
+        assert!(matches!(
+            Store::from_bytes(ArchiveBytes::Owned(invalid_source.to_bytes().unwrap())),
+            Err(StoreError::InvalidArchive(_))
+        ));
         let mut invalid = compiled;
         invalid
             .avd_design_root
