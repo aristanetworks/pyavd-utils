@@ -42,10 +42,9 @@ pub struct SchemaInfo<'a> {
 impl Store {
     /// Return minimal schema metadata at a data path.
     ///
-    /// Recorded selections resolve non-static keys without the input document. An empty map
-    /// disables dynamic lookup. Without a map, lookup uses empty input and schema defaults.
-    /// For `avd_design`, empty `node_type_keys`, `connected_endpoints_keys`, and
-    /// `network_services_keys` lists suppress the corresponding dynamic-key defaults.
+    /// With `resolved_root_keys`, only the recorded dynamic keys can resolve. Static keys
+    /// always take precedence. Without it, lookup uses schema defaults, except those for
+    /// `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
     /// Numeric path components traverse list items.
     pub fn get_schema_info(
         &self,

@@ -93,12 +93,10 @@ class ValidationResult:
     @property
     def resolved_root_keys(self) -> _ResolvedRootKeys | None:
         """
-        Opaque Rust-owned AVD Design selections, or None for other schema roots.
+        Resolved dynamic root keys for use with schema_store.get_schema_info.
 
-        AVD Design returns a handle even when no keys match. Pass it to schema_store.get_schema_info
-        with the same schema root. It retains selected keys present in the input, including null
-        or invalid values. Absent keys are excluded.
-        The underlying keys and schema identifiers stay in Rust.
+        AVD Design returns this object even when no dynamic keys match.
+        Other schemas return None.
         """
 
 class ValidatedDataResult:

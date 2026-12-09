@@ -56,7 +56,7 @@ pub(crate) mod _schema_store {
         pub primary_key: Option<String>,
     }
 
-    /// Opaque root schema selections retained by validation.
+    /// Dynamic root keys resolved by validation, for use with get_schema_info.
     #[pyclass(frozen, module = "pyavd_utils.schema_store")]
     #[derive(Debug, derive_more::From)]
     pub(crate) struct ResolvedRootKeys(avdschema::ResolvedRootKeys);
@@ -92,8 +92,10 @@ pub(crate) mod _schema_store {
     #[pyfunction]
     /// Return minimal schema metadata at the given data path.
     ///
-    /// Validation's opaque selections resolve root keys without the input document.
-    /// Without selections, lookup retains the empty-input schema-default resolution rules.
+    /// Pass a validation result's resolved_root_keys to resolve its dynamic root keys.
+    /// Static keys always take precedence. Supported schemas are EosConfig and AvdDesign.
+    /// Without resolved_root_keys, lookup uses schema defaults, except those for
+    /// node_type_keys, connected_endpoints_keys, and network_services_keys.
     #[pyo3(signature = (schema_name, data_path, resolved_root_keys=None))]
     pub(crate) fn get_schema_info(
         schema_name: SchemaName,
