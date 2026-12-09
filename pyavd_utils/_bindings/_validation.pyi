@@ -91,12 +91,13 @@ class ValidationResult:
     deprecations: list[Deprecation]
     ignored_eos_config_keys: list[IgnoredEosConfigKey]
     @property
-    def resolved_root_keys(self) -> _ResolvedRootKeys:
+    def resolved_root_keys(self) -> _ResolvedRootKeys | None:
         """
-        Opaque Rust-owned selections for subsequent schema lookup.
+        Opaque Rust-owned AVD Design selections, or None for other schema roots.
 
-        Pass this handle to schema_store.get_schema_info with the same schema root. It retains
-        selected keys present in the input, including null or invalid values. Absent keys are excluded.
+        AVD Design returns a handle even when no keys match. Pass it to schema_store.get_schema_info
+        with the same schema root. It retains selected keys present in the input, including null
+        or invalid values. Absent keys are excluded.
         The underlying keys and schema identifiers stay in Rust.
         """
 

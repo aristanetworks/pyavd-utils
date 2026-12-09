@@ -6,7 +6,7 @@ from json import dumps
 
 import pytest
 
-from pyavd_utils.schema_store import ResolvedRootKeys, SchemaName
+from pyavd_utils.schema_store import SchemaName
 from pyavd_utils.validation import get_validated_data, validate_json, validate_json_with_adhoc_schema
 
 
@@ -19,6 +19,7 @@ def test_validate_json() -> None:
     ]
     validation_result = validate_json('{"ethernet_interfaces": [{"name": "Ethernet1", "description": 12345}, {"name": "Ethernet1"}, {}]}', SchemaName.EosConfig)
 
+    assert validation_result.resolved_root_keys is None
     assert len(validation_result.violations) == len(expected_violations)
     for violation in validation_result.violations:
         assert (violation.path, violation.message) in expected_violations, f"Error not expected: {violation.path}, {violation.message}"
@@ -61,7 +62,7 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
     }
     assert not result.deprecations
     assert not result.ignored_eos_config_keys
-    assert isinstance(result.resolved_root_keys, ResolvedRootKeys)
+    assert result.resolved_root_keys is None
 
 
 def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:

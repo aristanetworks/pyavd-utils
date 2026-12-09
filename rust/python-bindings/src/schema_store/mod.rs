@@ -34,8 +34,6 @@ fn already_initialized_error() -> pyo3::PyErr {
 /// Shared schema store helpers.
 #[pyo3::pymodule]
 pub(crate) mod _schema_store {
-    use std::sync::Arc;
-
     #[pymodule_export]
     use avdschema::SchemaName;
     use pyo3::PyRef;
@@ -60,8 +58,8 @@ pub(crate) mod _schema_store {
 
     /// Opaque root schema selections retained by validation.
     #[pyclass(frozen, module = "pyavd_utils.schema_store")]
-    #[derive(Clone, Debug, Default, derive_more::From)]
-    pub(crate) struct ResolvedRootKeys(Arc<avdschema::ResolvedRootKeys>);
+    #[derive(Debug, derive_more::From)]
+    pub(crate) struct ResolvedRootKeys(avdschema::ResolvedRootKeys);
 
     impl ResolvedRootKeys {
         pub(crate) fn as_map(&self) -> &avdschema::ResolvedRootKeys {

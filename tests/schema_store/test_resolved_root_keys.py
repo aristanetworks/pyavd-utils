@@ -58,6 +58,7 @@ result = validate_json(document, SchemaName.AvdDesign)
 assert not result.violations
 selections = result.resolved_root_keys
 assert isinstance(selections, ResolvedRootKeys)
+assert result.resolved_root_keys is selections
 with pytest.raises(TypeError):
     ResolvedRootKeys()
 with pytest.raises(TypeError):
@@ -71,7 +72,10 @@ assert (info.schema_type, info.primary_key) == ("list", "name")
 info = get_schema_info(SchemaName.AvdDesign, ["nodes", "0", "name"], selections)
 assert (info.schema_type, info.primary_key) == ("str", None)
 assert get_schema_info(SchemaName.AvdDesign, ["unknown"], selections) is None
-coerced_selections = get_validated_data(document, SchemaName.AvdDesign).validation_result.resolved_root_keys
+coerced_result = get_validated_data(document, SchemaName.AvdDesign)
+assert coerced_result.validation_result is coerced_result.validation_result
+coerced_selections = coerced_result.validation_result.resolved_root_keys
+assert coerced_result.validation_result.resolved_root_keys is coerced_selections
 assert get_schema_info(SchemaName.AvdDesign, ["nodes"], coerced_selections).primary_key == "name"
 for payload in [{}, {"nodes": None}, {"nodes": False}]:
     other_document = json.dumps({"node_type_keys": [{"key": "nodes"}], **payload})
@@ -91,6 +95,7 @@ for payload in [{}, {"default_nodes": []}, {"default_nodes": None}, {"default_no
 empty_selections = validate_json(
     '{"node_type_keys": [], "custom_node_type_keys": []}', SchemaName.AvdDesign
 ).resolved_root_keys
+assert isinstance(empty_selections, ResolvedRootKeys)
 assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"]).primary_key == "name"
 assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"], empty_selections) is None
 static_info = get_schema_info(SchemaName.AvdDesign, ["node_type_keys"], selections)

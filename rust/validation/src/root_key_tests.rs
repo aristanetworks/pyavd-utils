@@ -60,7 +60,6 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
     assert_eq!(resolved["nodes"], resolved["_private_nodes"]);
     let target = store.schema(resolved["nodes"]).unwrap();
     assert!(matches!(target, SchemaView::List(_)));
-    assert_eq!(target.id(), resolved["nodes"]);
     let list = store
         .get_schema_info(SchemaName::AvdDesign, &["nodes".into()], Some(&resolved))
         .unwrap()

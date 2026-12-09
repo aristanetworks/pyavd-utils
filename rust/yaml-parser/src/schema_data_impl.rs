@@ -353,8 +353,11 @@ items:
         let sequence_dynamic_keys =
             resolve_root_keys(schema, (&sequence_doc.value).as_mapping().unwrap(), None);
         assert_eq!(
-            sequence_dynamic_keys.keys().cloned().collect::<Vec<_>>(),
-            vec!["one", "two"]
+            sequence_dynamic_keys
+                .keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["one", "two"])
         );
 
         for value in ["7", "true", "1.5", "1.0", "1e0", "null", "{}"] {

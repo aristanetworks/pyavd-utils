@@ -104,8 +104,11 @@ fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
         _ => Vec::new(),
     };
     assert_eq!(
-        result.resolved_root_keys.keys().collect::<Vec<_>>(),
-        expected.iter().collect::<Vec<_>>(),
+        result
+            .resolved_root_keys
+            .keys()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected.iter().collect::<std::collections::BTreeSet<_>>(),
         "key-path benchmark must retain the expected metadata for {case}"
     );
 }

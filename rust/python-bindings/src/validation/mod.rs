@@ -10,8 +10,6 @@ pub(crate) use _validation::first_input_diagnostic_as_pyerr;
 /// Schema validation helpers.
 #[pyo3::pymodule]
 pub(crate) mod _validation {
-    use std::sync::Arc;
-
     use ::validation::StoreValidate as _;
     use ::validation::StoreValidateInput as _;
     use ::validation::feedback::InputDiagnostic;
@@ -19,7 +17,9 @@ pub(crate) mod _validation {
     use avdschema::Store;
     use avdschema::StoreSource;
     use log::debug;
+    use pyo3::Py;
     use pyo3::PyResult;
+    use pyo3::Python;
     use pyo3::exceptions::PyRuntimeError;
     use pyo3::pyclass;
     use pyo3::pyfunction;
@@ -132,11 +132,10 @@ pub(crate) mod _validation {
         }
     }
 
-    #[pyclass(from_py_object, frozen, get_all)]
-    #[derive(Clone, Default)]
+    #[pyclass(frozen, get_all)]
     pub(crate) struct ValidationResult {
         /// Opaque root schema selections for subsequent lookup.
-        pub resolved_root_keys: ResolvedRootKeys,
+        pub resolved_root_keys: Option<Py<ResolvedRootKeys>>,
         pub violations: Vec<Violation>,
         pub deprecations: Vec<Deprecation>,
         pub ignored_eos_config_keys: Vec<IgnoredEosConfigKey>,
@@ -144,10 +143,19 @@ pub(crate) mod _validation {
 
     impl ValidationResult {
         pub(crate) fn from_validation_result(
+            py: Python<'_>,
             value: ::validation::ValidationResult,
+            schema_name: SchemaName,
         ) -> PyResult<ValidationResult> {
             let mut result = ValidationResult {
-                resolved_root_keys: Arc::new(value.resolved_root_keys).into(),
+                resolved_root_keys: if schema_name == SchemaName::AvdDesign {
+                    Some(Py::new(
+                        py,
+                        ResolvedRootKeys::from(value.resolved_root_keys),
+                    )?)
+                } else {
+                    None
+                },
                 violations: Vec::new(),
                 deprecations: Vec::new(),
                 ignored_eos_config_keys: Vec::new(),
@@ -227,13 +235,14 @@ pub(crate) mod _validation {
 
     #[pyclass(frozen, get_all)]
     pub(crate) struct ValidatedDataResult {
-        pub validation_result: ValidationResult,
+        pub validation_result: Py<ValidationResult>,
         pub validated_data: Option<String>,
     }
 
     #[pyfunction]
     #[pyo3(signature = (data_as_json, schema_name, configuration=None))]
     pub(crate) fn validate_json(
+        py: Python<'_>,
         data_as_json: &str,
         schema_name: SchemaName,
         configuration: Option<Configuration>,
@@ -247,19 +256,19 @@ pub(crate) mod _validation {
         if let Some(err) = first_input_diagnostic_as_pyerr(output.input_diagnostics.first()) {
             return Err(err);
         }
-        ValidationResult::from_validation_result(output.document.result)
+        ValidationResult::from_validation_result(py, output.document.result, schema_name)
     }
 
     #[pyfunction]
     #[pyo3(signature = (data_as_json, schema_name, configuration=None))]
     pub(crate) fn get_validated_data(
-        py: pyo3::Python<'_>,
+        py: Python<'_>,
         data_as_json: &str,
         schema_name: SchemaName,
         configuration: Option<Configuration>,
     ) -> PyResult<ValidatedDataResult> {
         debug!("python_bindings::get_validated_data Begin");
-        let result: PyResult<ValidatedDataResult> = py.detach(|| {
+        let result: PyResult<_> = py.detach(|| {
             let mut config: ::validation::Configuration =
                 configuration.map(Into::into).unwrap_or_default();
             config.return_coerced_data = true;
@@ -285,20 +294,23 @@ pub(crate) mod _validation {
             } else {
                 None
             };
-            Ok(ValidatedDataResult {
-                validation_result: ValidationResult::from_validation_result(
-                    output.document.result,
-                )?,
-                validated_data,
-            })
+            Ok((output.document.result, validated_data))
         });
+        let (validation_result, validated_data) = result?;
         debug!("python_bindings::get_validated_data End");
-        result
+        Ok(ValidatedDataResult {
+            validation_result: Py::new(
+                py,
+                ValidationResult::from_validation_result(py, validation_result, schema_name)?,
+            )?,
+            validated_data,
+        })
     }
 
     #[pyfunction]
     #[pyo3(signature = (data_as_json, schema_as_json, configuration=None))]
     pub(crate) fn validate_json_with_adhoc_schema(
+        py: Python<'_>,
         data_as_json: &str,
         schema_as_json: &str,
         configuration: Option<Configuration>,
@@ -319,6 +331,6 @@ pub(crate) mod _validation {
                 PyRuntimeError::new_err(format!("Error while validating the data: {err}"))
             })?;
 
-        ValidationResult::from_validation_result(output.result)
+        ValidationResult::from_validation_result(py, output.result, ADHOC_SCHEMA_NAME)
     }
 }

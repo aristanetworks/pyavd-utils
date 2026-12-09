@@ -9,6 +9,8 @@
 //! defaults, and optional caller overrides, so they are resolved for each operation rather than
 //! archived in [`Store`].
 
+use std::collections::HashMap;
+
 use ordermap::OrderMap;
 use schema_data::SchemaDataMapping;
 use schema_data::SchemaDataSequence as _;
@@ -27,7 +29,7 @@ use crate::Store;
 ///
 /// Each input key maps to the schema used to validate it. Use this map with the same store
 /// and root that produced it. Static keys and absent input keys are excluded.
-pub type ResolvedRootKeys = OrderMap<String, SchemaId>;
+pub type ResolvedRootKeys = HashMap<String, SchemaId>;
 
 /// Minimal metadata for a resolved schema node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,8 +218,11 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     overrides: Option<&DynamicKeyOverrides>,
 ) -> ResolvedRootKeys {
     let mut resolved = schema.resolve_keys(input, overrides);
+    let dict = schema.dict();
     for key in input.keys() {
-        resolved.select_non_static(key.as_ref());
+        if dict.key(key.as_ref()).is_none() {
+            resolved.select_non_static(key.as_ref());
+        }
     }
     resolved.into_root_keys()
 }
@@ -229,14 +234,14 @@ fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
     overrides: Option<&DynamicKeyOverrides>,
     mut visit: impl FnMut(&str, SchemaId),
 ) {
-    for (source, dynamic_schema) in schema.dynamic_keys() {
+    for (source, id, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
             .deprecation()
             .is_some_and(DeprecationView::removed)
         {
             continue;
         }
-        let mut visit_name = |key: &str| visit(key, dynamic_schema.id());
+        let mut visit_name = |key: &str| visit(key, id);
         if visit_dynamic_values(source, input, &mut visit_name).is_none()
             && let Some(defaults) = schema.default_dynamic_keys(source)
         {
@@ -245,7 +250,7 @@ fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
     }
     if let Some(overrides) = overrides {
         for (concrete_key, source) in overrides {
-            let Some(dynamic_schema) = schema.dynamic_key(*source) else {
+            let Some((id, dynamic_schema)) = schema.dynamic_key(*source) else {
                 continue;
             };
             if dynamic_schema
@@ -254,7 +259,7 @@ fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
             {
                 continue;
             }
-            visit(concrete_key, dynamic_schema.id());
+            visit(concrete_key, id);
         }
     }
 }
@@ -264,19 +269,38 @@ fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
 pub struct ResolvedKeys<'store> {
     schema: DictView<'store>,
     store: &'store Store,
-    keys: ResolvedRootKeys,
-    // Visited entries occupy the first selected_len positions, in input order.
-    selected_len: usize,
+    keys: OrderMap<String, SchemaId>,
+    // One bit per candidate, allocated on the first match.
+    matched: Vec<u64>,
 }
 
 impl<'store> ResolvedKeys<'store> {
     /// Return the schemas selected while visiting input keys.
-    pub fn into_root_keys(mut self) -> ResolvedRootKeys {
-        if self.selected_len == 0 {
+    #[expect(
+        clippy::as_conversions,
+        reason = "The set-bit count of a u64 is at most 64 and fits usize on every target."
+    )]
+    pub fn into_root_keys(self) -> ResolvedRootKeys {
+        if self.matched.is_empty() {
             return ResolvedRootKeys::new();
         }
-        self.keys.truncate(self.selected_len);
-        self.keys
+        let selected_count = self
+            .matched
+            .iter()
+            .map(|word| word.count_ones() as usize)
+            .sum();
+        let entries = self.keys.into_iter();
+        let mut selected = ResolvedRootKeys::with_capacity(selected_count);
+        for (index, (key, id)) in entries.enumerate() {
+            if self
+                .matched
+                .get(index >> 6)
+                .is_some_and(|word| word & (1_u64 << (index & 63)) != 0)
+            {
+                selected.insert(key, id);
+            }
+        }
+        selected
     }
 
     /// Look up a concrete key, preferring static keys over dynamic names.
@@ -291,14 +315,14 @@ impl<'store> ResolvedKeys<'store> {
         self.keys.get(key).and_then(|id| self.store.schema(*id))
     }
 
-    /// Record the schema used for a non-static input key.
+    /// Record the schema for an input key after static lookup has failed.
     #[inline]
     pub fn select_non_static(&mut self, key: &str) -> Option<SchemaView<'store>> {
         let (index, _, &id) = self.keys.get_full(key)?;
-        if index >= self.selected_len {
-            self.keys.swap_indices(index, self.selected_len);
-            self.selected_len += 1;
+        if self.matched.is_empty() {
+            self.matched.resize(self.keys.len().div_ceil(64), 0);
         }
+        *self.matched.get_mut(index >> 6)? |= 1_u64 << (index & 63);
         self.store.schema(id)
     }
 }
@@ -313,17 +337,15 @@ impl<'store> AvdDesignRootView<'store> {
     where
         M: SchemaDataMapping<'input>,
     {
-        let mut keys = ResolvedRootKeys::new();
+        let mut keys = OrderMap::new();
         visit_root_key_schemas(self, input, overrides, |key, id| {
-            if self.dict().key(key).is_none() {
-                keys.insert(key.to_owned(), id);
-            }
+            keys.insert(key.to_owned(), id);
         });
         ResolvedKeys {
             schema: self.dict(),
             store: self.store(),
             keys,
-            selected_len: 0,
+            matched: Vec::new(),
         }
     }
 }
@@ -434,8 +456,11 @@ mod tests {
         assert!(resolved.get("one").is_some());
         let selected = resolved.into_root_keys();
         assert_eq!(
-            selected.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["two", "three"]
+            selected
+                .keys()
+                .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["two", "three"])
         );
         let mut all_selected = root.resolve_keys(input, None);
         for key in ["three", "two", "one", "three"] {
@@ -446,9 +471,36 @@ mod tests {
                 .into_root_keys()
                 .keys()
                 .map(String::as_str)
-                .collect::<Vec<_>>(),
-            ["three", "two", "one"]
+                .collect::<std::collections::BTreeSet<_>>(),
+            std::collections::BTreeSet::from(["three", "two", "one"])
         );
+    }
+
+    #[test]
+    fn sparse_root_selections_release_unused_candidate_capacity() {
+        let store = navigation_store();
+        let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
+            panic!("AVD Design root")
+        };
+        let overrides = DynamicKeyOverrides::from_iter(
+            (0..4096).map(|index| (format!("tenant_{index}"), DynamicKeySource::NetworkServices)),
+        );
+        let input = json!({"tenant_4095": true});
+        for indices in [&[4095][..], &[4095, 64, 63, 0, 65][..]] {
+            let mut resolved = root.resolve_keys(input.as_object().unwrap(), Some(&overrides));
+            for index in indices.iter().chain(indices) {
+                assert!(matches!(
+                    resolved.select_non_static(&format!("tenant_{index}")),
+                    Some(SchemaView::Bool(_))
+                ));
+            }
+            let selected = resolved.into_root_keys();
+            assert_eq!(selected.len(), indices.len());
+            for index in indices {
+                assert!(selected.contains_key(&format!("tenant_{index}")));
+            }
+            assert!(selected.capacity() < 16);
+        }
     }
 
     fn navigation_store() -> Store {
@@ -768,6 +820,7 @@ mod tests {
                 "eos_config": {"type": "dict"},
                 "avd_design": {
                     "type": "dict",
+                    "keys": {"fixed": {"type": "str"}},
                     "dynamic_keys": {
                         "node_type_keys.key": {"type": "bool"},
                         "custom_node_type_keys.key": {
@@ -783,11 +836,12 @@ mod tests {
             panic!("test root should be a dict")
         };
         let input = json!({
-            "node_type_keys": [{"key": "live"}, {"key": "absent"}],
+            "node_type_keys": [{"key": "live"}, {"key": "absent"}, {"key": "fixed"}, {"key": "fixed"}],
             "custom_node_type_keys": [{"key": "gone"}],
-            "live": null, "forced": false, "forced_removed": true, "unknown": true
+            "fixed": "static", "live": null, "forced": false, "forced_removed": true, "unknown": true
         });
         let overrides = DynamicKeyOverrides::from_iter([
+            ("fixed".into(), DynamicKeySource::NodeTypes),
             ("forced".into(), DynamicKeySource::NodeTypes),
             ("absent_override".into(), DynamicKeySource::NodeTypes),
             ("forced_removed".into(), DynamicKeySource::CustomNodeTypes),
@@ -799,10 +853,10 @@ mod tests {
             input.as_object().expect("input should be a mapping"),
             Some(&overrides),
         );
-        assert_eq!(
-            resolved.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["live", "forced"]
-        );
+        assert_eq!(resolved.len(), 2);
+        assert!(resolved.contains_key("live"));
+        assert!(resolved.contains_key("forced"));
+        assert!(!resolved.contains_key("fixed"));
     }
 
     #[test]

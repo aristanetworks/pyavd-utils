@@ -11,6 +11,14 @@ use super::setup;
 use crate::validation::ValidationResult;
 use crate::validation::first_input_diagnostic_as_pyerr;
 
+fn convert_result(
+    result: ::validation::ValidationResult,
+    schema_name: SchemaName,
+) -> pyo3::PyResult<ValidationResult> {
+    super::setup_python();
+    pyo3::Python::attach(|py| ValidationResult::from_validation_result(py, result, schema_name))
+}
+
 #[test]
 fn validation_result_from_validation_result_maps_violation() {
     let result = ::validation::ValidationResult {
@@ -28,15 +36,14 @@ fn validation_result_from_validation_result_maps_violation() {
         infos: vec![],
     };
 
-    let py_result = ValidationResult::from_validation_result(result).unwrap();
+    let py_result = convert_result(result, SchemaName::AvdDesign).unwrap();
 
-    let selections = py_result.resolved_root_keys.as_map();
-    assert_eq!(selections.len(), 1);
-    assert_eq!(selections["nodes"], avdschema::SchemaId::List(7));
-    assert!(std::ptr::eq(
-        selections,
-        py_result.clone().resolved_root_keys.as_map(),
-    ));
+    pyo3::Python::attach(|py| {
+        let handle = py_result.resolved_root_keys.as_ref().unwrap().borrow(py);
+        let selections = handle.as_map();
+        assert_eq!(selections.len(), 1);
+        assert_eq!(selections["nodes"], avdschema::SchemaId::List(7));
+    });
     assert_eq!(py_result.violations.len(), 1);
     assert_eq!(py_result.violations[0].path, vec!["foo"]);
     assert_eq!(py_result.violations[0].message, "Invalid key.");
@@ -99,7 +106,7 @@ fn validation_result_from_validation_result_maps_removal_to_violation_and_deprec
         infos: vec![],
     };
 
-    let py_result = ValidationResult::from_validation_result(result).unwrap();
+    let py_result = convert_result(result, SchemaName::AvdDesign).unwrap();
 
     assert_eq!(py_result.violations.len(), 2);
     assert_eq!(py_result.violations[0].path, vec!["old_key"]);
@@ -142,7 +149,8 @@ fn ignored_key_response_preserves_source_and_span() {
         }],
         ..Default::default()
     };
-    let converted = ValidationResult::from_validation_result(result).unwrap();
+    let converted = convert_result(result, SchemaName::EosConfig).unwrap();
+    assert!(converted.resolved_root_keys.is_none());
     assert_eq!(converted.ignored_eos_config_keys.len(), 1);
     let warning = &converted.ignored_eos_config_keys[0];
     assert_eq!(warning.source.as_deref(), Some("fixture-a"));
@@ -166,7 +174,7 @@ fn validation_result_from_validation_result_internal_error_returns_pyerr() {
         infos: vec![],
     };
 
-    let Err(err) = ValidationResult::from_validation_result(result) else {
+    let Err(err) = convert_result(result, SchemaName::AvdDesign) else {
         panic!("expected internal error to convert into PyErr");
     };
 
