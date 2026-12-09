@@ -5,8 +5,8 @@
 //! Root dynamic-key declaration sources and caller-supplied concrete-key overrides.
 //!
 //! Source documents use [`DynamicKeySource`] as map keys, so unsupported declarations fail
-//! during deserialization. The canonical strings remain the authored JSON/YAML names and the
-//! keys in compiled schema tables. They describe paths through input data, not schema edges;
+//! during deserialization. Authored JSON/YAML uses source paths; compiled tables use enum values.
+//! Sources describe paths through input data, not schema edges;
 //! [`crate::SchemaPathElement::DynamicKey`] addresses the declaration itself.
 
 use ordermap::OrderMap;
@@ -23,7 +23,24 @@ use ordermap::OrderMap;
         reason = "PyO3 generates unsafe methods; deserialization accepts only declared enum variants"
     )
 )]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    rkyv::Portable,
+    rkyv::bytecheck::CheckBytes,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[rkyv(as = Self)]
+#[bytecheck(crate = rkyv::bytecheck)]
+#[repr(u8)]
 #[cfg_attr(
     feature = "python",
     pyo3::pyclass(frozen, eq, hash, from_py_object, module = "pyavd_utils.schema_store")
@@ -31,19 +48,19 @@ use ordermap::OrderMap;
 pub enum DynamicKeySource {
     /// Standard node types.
     #[serde(rename = "node_type_keys.key")]
-    NodeTypes,
+    NodeTypes = 0,
     /// Custom node types.
     #[serde(rename = "custom_node_type_keys.key")]
-    CustomNodeTypes,
+    CustomNodeTypes = 1,
     /// Standard connected endpoints.
     #[serde(rename = "connected_endpoints_keys.key")]
-    ConnectedEndpoints,
+    ConnectedEndpoints = 2,
     /// Custom connected endpoints.
     #[serde(rename = "custom_connected_endpoints_keys.key")]
-    CustomConnectedEndpoints,
+    CustomConnectedEndpoints = 3,
     /// Network services.
     #[serde(rename = "network_services_keys.name")]
-    NetworkServices,
+    NetworkServices = 4,
 }
 
 impl DynamicKeySource {
@@ -139,6 +156,11 @@ mod tests {
             let path = source.path();
             assert_eq!(DynamicKeySource::try_from(path).unwrap(), source);
             assert_eq!(source.components().join("."), path);
+            let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&source).unwrap();
+            assert_eq!(
+                rkyv::access::<DynamicKeySource, rkyv::rancor::Error>(&archived).unwrap(),
+                &source,
+            );
             let serialized = serde_json::to_string(&source).unwrap();
             assert_eq!(serialized, format!("\"{path}\""));
             assert_eq!(
@@ -160,6 +182,7 @@ mod tests {
 
     #[test]
     fn source_paths_reject_unknown_values() {
+        assert!(rkyv::access::<DynamicKeySource, rkyv::rancor::Error>(&[u8::MAX]).is_err());
         for path in ["unsupported", "node_type_keys", "NodeTypes", ""] {
             assert_eq!(DynamicKeySource::try_from(path).unwrap_err().path, path);
         }

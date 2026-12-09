@@ -235,32 +235,26 @@ pub enum SchemaPathError {
 /// Input values take precedence over schema defaults. Defaults are used only when the
 /// source root is absent; present sources with no usable values suppress them. Caller
 /// overrides are applied last. Removed dynamic-key schemas are excluded.
-#[allow(
-    clippy::expect_used,
-    clippy::missing_panics_doc,
-    reason = "dynamic source names are validated when compiling or loading the store"
-)]
 pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     schema: AvdDesignRootView<'_>,
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
 ) -> ResolvedRootKeys {
     let mut resolved = OrderMap::new();
-    for (path, dynamic_schema) in schema.dynamic_keys() {
+    for (source, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
             .deprecation()
             .is_some_and(DeprecationView::removed)
         {
             continue;
         }
-        let source = DynamicKeySource::try_from(path).expect("compiled dynamic-key source");
         let selection = ResolvedRootKey {
             source: source.into(),
             schema_id: dynamic_schema.id(),
         };
-        let values = dynamic_values_at_path(path, input).or_else(|| {
+        let values = dynamic_values_at_path(source, input).or_else(|| {
             schema
-                .default_dynamic_keys(path)
+                .default_dynamic_keys(source)
                 .map(|values| values.map(ToOwned::to_owned).collect())
         });
         for key in values.into_iter().flatten() {
@@ -269,7 +263,7 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     }
     if let Some(overrides) = overrides {
         for (concrete_key, source) in overrides {
-            let Some(dynamic_schema) = schema.dynamic_key(source.path()) else {
+            let Some(dynamic_schema) = schema.dynamic_key(*source) else {
                 continue;
             };
             if dynamic_schema
@@ -334,19 +328,19 @@ impl<'store> AvdDesignRootView<'store> {
     }
 }
 
-/// Read string dynamic names at a dotted path, preserving input order and duplicates.
+/// Read concrete dynamic names from a source, preserving input order and duplicates.
 ///
 /// Return `None` only when the source root is absent, allowing schema-default fallback.
 /// A present root with no reachable string values returns `Some` with no names, so
 /// missing descendants and unusable sources preserve the input's suppression of defaults.
-fn dynamic_values_at_path<'input, M>(key_path: &str, input: M) -> Option<Vec<String>>
+fn dynamic_values_at_path<'input, M>(source: DynamicKeySource, input: M) -> Option<Vec<String>>
 where
     M: SchemaDataMapping<'input>,
 {
-    let mut path = key_path.split('.');
-    let value = input.get(path.next()?)?;
+    let [root_key, value_key] = source.components();
+    let value = input.get(root_key)?;
     let mut values = Vec::new();
-    collect_dynamic_values(value, path, &mut values);
+    collect_dynamic_values(value, std::iter::once(value_key), &mut values);
     Some(values)
 }
 
@@ -397,7 +391,7 @@ mod tests {
             panic!("dictionary root")
         };
         let removed = root
-            .dynamic_key(DynamicKeySource::ConnectedEndpoints.path())
+            .dynamic_key(DynamicKeySource::ConnectedEndpoints)
             .unwrap();
         let map = [
             (
@@ -802,28 +796,38 @@ mod tests {
 
     #[test]
     fn dynamic_values_preserve_order_and_explicit_empty_sources() {
-        let input = json!({"source": {"groups": [
-            {"names": ["first", 123, true, null, {}, ["ignored"]]},
-            {"names": "last"},
+        let input = json!({"node_type_keys": [
+            {"key": ["first", 123, true, null, {}, ["ignored"]]},
+            {"key": "last"},
             {"other": "ignored"},
-            {"names": ["first", false, 1.5]},
-        ], "empty": [], "invalid": false, "integer": 7, "float": 1.0}});
+            {"key": ["first", false, 1.5]},
+        ]});
         let input = input.as_object().unwrap();
         assert_eq!(
-            dynamic_values_at_path("source.groups.names", input).unwrap(),
+            dynamic_values_at_path(DynamicKeySource::NodeTypes, input).unwrap(),
             ["first", "last", "first"]
         );
-        for path in [
-            "source.empty.names",
-            "source.invalid.names",
-            "source.invalid",
-            "source.integer",
-            "source.float",
-            "source.missing",
+        assert_eq!(
+            dynamic_values_at_path(DynamicKeySource::NetworkServices, input),
+            None
+        );
+        for value in [
+            json!([]),
+            json!(false),
+            json!(7),
+            json!(1.0),
+            json!({}),
+            json!([{}]),
         ] {
-            assert_eq!(dynamic_values_at_path(path, input), Some(Vec::new()));
+            let empty_source = json!({"node_type_keys": value});
+            assert_eq!(
+                dynamic_values_at_path(
+                    DynamicKeySource::NodeTypes,
+                    empty_source.as_object().unwrap()
+                ),
+                Some(Vec::new())
+            );
         }
-        assert_eq!(dynamic_values_at_path("missing.names", input), None);
     }
 
     #[test]

@@ -132,7 +132,7 @@ pub(crate) mod _schema_store {
             map.into_iter()
                 .filter_map(|(key, selection)| {
                     let RootKeySource::Dynamic { dynamic_key_source } = selection.source;
-                    let schema = root?.dynamic_key(dynamic_key_source.path())?;
+                    let schema = root?.dynamic_key(dynamic_key_source)?;
                     Some((
                         key,
                         avdschema::ResolvedRootKey {

@@ -616,9 +616,9 @@ impl<'a> AvdDesignRootView<'a> {
         dict_view(self.store, self.schema.schema.to_native())
     }
 
-    /// Return the schema associated with a dynamic-key source path.
-    pub fn dynamic_key(self, path: &str) -> Option<SchemaView<'a>> {
-        self.schema.dynamic_keys.get(path).map(|id| {
+    /// Return the schema associated with a dynamic-key source.
+    pub fn dynamic_key(self, source: crate::DynamicKeySource) -> Option<SchemaView<'a>> {
+        self.schema.dynamic_keys.get(&source).map(|id| {
             SchemaCursor {
                 store: self.store,
                 id: native_schema_id(*id),
@@ -626,22 +626,27 @@ impl<'a> AvdDesignRootView<'a> {
             .view()
         })
     }
-    /// Iterate over dynamic-key source paths in schema order.
-    pub fn dynamic_keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
+    /// Iterate over dynamic-key sources in schema order.
+    pub fn dynamic_keys(
+        self,
+    ) -> impl Iterator<Item = (crate::DynamicKeySource, SchemaView<'a>)> + 'a {
         self.schema.dynamic_keys.iter().map(|(key, id)| {
             let view = SchemaCursor {
                 store: self.store,
                 id: native_schema_id(*id),
             }
             .view();
-            (key.as_ref(), view)
+            (*key, view)
         })
     }
-    /// Iterate over default concrete keys for a dynamic-key source path.
-    pub fn default_dynamic_keys(self, path: &str) -> Option<impl Iterator<Item = &'a str> + 'a> {
+    /// Iterate over default concrete keys for a dynamic-key source.
+    pub fn default_dynamic_keys(
+        self,
+        source: crate::DynamicKeySource,
+    ) -> Option<impl Iterator<Item = &'a str> + 'a> {
         self.schema
             .default_dynamic_keys
-            .get(path)
+            .get(&source)
             .map(|values| values.iter().map(AsRef::as_ref))
     }
     /// Return whether the root declares static or dynamic keys.

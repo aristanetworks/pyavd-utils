@@ -230,8 +230,8 @@ impl Hash for DictSchema {
 #[rkyv(derive(Debug))]
 pub struct AvdDesignRoot {
     pub schema: u32,
-    pub dynamic_keys: IndexMap<String, SchemaId>,
-    pub default_dynamic_keys: IndexMap<String, Vec<String>>,
+    pub dynamic_keys: IndexMap<DynamicKeySource, SchemaId>,
+    pub default_dynamic_keys: IndexMap<DynamicKeySource, Vec<String>>,
 }
 
 /// Fully resolved schema DAG stored as typed flat tables.
@@ -553,7 +553,7 @@ impl<'a> Compiler<'a> {
                 .map(|map| {
                     map.iter().map(|(source, schema)| {
                         (
-                            source.path(),
+                            source,
                             schema,
                             SchemaPathElement::DynamicKey { source: *source },
                         )
@@ -783,12 +783,16 @@ impl<'a> Compiler<'a> {
         })
     }
 
-    fn compile_dict_children(
+    fn compile_dict_children<K>(
         &mut self,
-        maps: impl Iterator<Item = impl Iterator<Item = (&'a str, &'a SourceSchema, SchemaPathElement)>>,
+        maps: impl Iterator<Item = impl Iterator<Item = (&'a K, &'a SourceSchema, SchemaPathElement)>>,
         schema_path: &SchemaPath,
-    ) -> Result<IndexMap<String, SchemaId>, CompileError> {
-        let mut child_layers: IndexMap<&str, (SchemaPathElement, Vec<&SourceSchema>)> =
+    ) -> Result<IndexMap<K::Owned, SchemaId>, CompileError>
+    where
+        K: ?Sized + ToOwned + Eq + Hash + 'a,
+        K::Owned: Eq + Hash,
+    {
+        let mut child_layers: IndexMap<&K, (SchemaPathElement, Vec<&SourceSchema>)> =
             IndexMap::new();
         for map in maps {
             for (name, schema, element) in map {
@@ -1030,22 +1034,21 @@ impl From<Format> for CompiledStringFormat {
 }
 
 fn default_dynamic_keys(
-    dynamic_keys: &IndexMap<String, SchemaId>,
+    dynamic_keys: &IndexMap<DynamicKeySource, SchemaId>,
     compiler: &Compiler<'_>,
     layers: &[SourceLayer<'_>],
     schema_path: &SchemaPath,
-) -> Result<IndexMap<String, Vec<String>>, CompileError> {
+) -> Result<IndexMap<DynamicKeySource, Vec<String>>, CompileError> {
     let mut result = IndexMap::new();
     for source in layers
         .iter()
         .filter_map(|layer| dict_dynamic_keys(*layer))
         .flat_map(|map| map.keys())
     {
-        let path = source.path();
-        if result.contains_key(path) {
+        if result.contains_key(source) {
             continue;
         }
-        let Some(dynamic_schema) = dynamic_keys.get(path) else {
+        let Some(dynamic_schema) = dynamic_keys.get(source) else {
             continue;
         };
         if compiler.is_removed(*dynamic_schema) {
@@ -1074,7 +1077,7 @@ fn default_dynamic_keys(
             continue;
         };
         if let Some(values) = values_at_path(&default, std::iter::once(value_key)) {
-            result.insert(path.to_owned(), values);
+            result.insert(*source, values);
         }
     }
     Ok(result)
@@ -1214,6 +1217,7 @@ mod tests {
     use super::TEMPORARY_FILE_SEQUENCE;
     #[cfg(feature = "dump_load_files")]
     use super::write_atomically;
+    use crate::DynamicKeySource;
     use crate::Load as _;
     use crate::SchemaPath;
     use crate::SchemaPathElement;
@@ -1605,27 +1609,28 @@ mod tests {
         let root = compiled.avd_design_root.as_ref().unwrap();
 
         assert_eq!(
-            root.default_dynamic_keys.get("node_type_keys.key"),
+            root.default_dynamic_keys.get(&DynamicKeySource::NodeTypes),
             Some(&vec!["one".to_owned(), "two".to_owned()])
         );
         assert_eq!(
             root.default_dynamic_keys
-                .get("connected_endpoints_keys.key"),
+                .get(&DynamicKeySource::ConnectedEndpoints),
             Some(&vec!["server-a".to_owned(), "server-b".to_owned()])
         );
         assert_eq!(
-            root.default_dynamic_keys.get("network_services_keys.name"),
+            root.default_dynamic_keys
+                .get(&DynamicKeySource::NetworkServices),
             Some(&vec!["tenant-a".to_owned()])
         );
         assert!(
             !root
                 .default_dynamic_keys
-                .contains_key("custom_node_type_keys.key")
+                .contains_key(&DynamicKeySource::CustomNodeTypes)
         );
         assert!(
             !root
                 .default_dynamic_keys
-                .contains_key("custom_connected_endpoints_keys.key")
+                .contains_key(&DynamicKeySource::CustomConnectedEndpoints)
         );
 
         let missing_source = StoreSource::from_json(r#"{

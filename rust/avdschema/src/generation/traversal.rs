@@ -371,13 +371,12 @@ impl<'a> SchemaTraverser<'a> {
                     .filter(|_| path.elements().is_empty())
                     .into_iter()
                     .flat_map(|root| root.dynamic_keys.iter());
-                for (name, child_id) in dynamic_keys {
-                    let (source, declared) =
-                        dynamic_key_layers.get(name.as_str()).ok_or_else(|| {
-                            CompileError::from(SchemaDiagnostic::StructuralCycle {
-                                schema_path: path.clone(),
-                            })
-                        })?;
+                for (source, child_id) in dynamic_keys {
+                    let declared = dynamic_key_layers.get(source).ok_or_else(|| {
+                        CompileError::from(SchemaDiagnostic::StructuralCycle {
+                            schema_path: path.clone(),
+                        })
+                    })?;
                     self.visit(
                         declared,
                         *child_id,
@@ -414,15 +413,14 @@ fn dict_child_layers<'a>(
 
 fn dynamic_child_layers<'a>(
     layers: &[SourceLayer<'a>],
-) -> IndexMap<&'a str, (DynamicKeySource, Vec<SourceLayer<'a>>)> {
+) -> IndexMap<DynamicKeySource, Vec<SourceLayer<'a>>> {
     let mut children = IndexMap::new();
     for layer in layers {
         if let SourceLayer::Root(schema) = layer {
             for (source, child) in schema.dynamic_keys.iter().flat_map(|map| map.iter()) {
                 children
-                    .entry(source.path())
-                    .or_insert_with(|| (*source, Vec::new()))
-                    .1
+                    .entry(*source)
+                    .or_insert_with(Vec::new)
                     .push(SourceLayer::schema(child));
             }
         }
