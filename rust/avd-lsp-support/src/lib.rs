@@ -35,6 +35,7 @@
 pub mod schema {
     pub use avdschema::BoolView;
     pub use avdschema::DictView;
+    pub use avdschema::DynamicKeySource;
     pub use avdschema::IntView;
     pub use avdschema::ListView;
     pub use avdschema::ResolvedRootKeys;
@@ -85,8 +86,10 @@ mod tests {
     use super::schema::BoolView;
     use super::schema::DictView;
     use super::schema::DynamicKeyOverrides;
+    use super::schema::DynamicKeySource;
     use super::schema::IntView;
     use super::schema::ListView;
+    use super::schema::ResolvedRootKeys;
     use super::schema::SchemaName;
     use super::schema::SchemaPathError;
     use super::schema::SchemaValueView;
@@ -102,6 +105,7 @@ mod tests {
     use super::validation::ParseDiagnostic;
     use super::validation::Path;
     use super::validation::SourceSpan;
+    use super::validation::StoreValidate as _;
     use super::validation::WarningIssue;
     use super::yaml::CollectionStyle;
     use super::yaml::Event;
@@ -150,6 +154,38 @@ mod tests {
         let _: Option<Node<'_>> = None;
         let _: Option<Span> = None;
         let _: Option<Value<'_>> = None;
+    }
+
+    #[test]
+    fn typed_overrides_produce_reusable_root_selections() {
+        let store = Store::from_json(
+            r#"{
+            "avd_design": {"type": "dict", "dynamic_keys": {
+                "node_type_keys.key": {"type": "bool"}
+            }},
+            "eos_config": {"type": "dict"}
+        }"#,
+        )
+        .unwrap();
+        let overrides =
+            DynamicKeyOverrides::from_iter([("chosen".into(), DynamicKeySource::NodeTypes)]);
+        let configuration = Configuration {
+            dynamic_key_overrides: Some(std::sync::Arc::new(overrides)),
+            ..Default::default()
+        };
+        let (documents, errors) = parse("chosen: true\n");
+        assert_eq!(errors.as_slice(), []);
+        let output = store
+            .validate_value(&documents[0], SchemaName::AvdDesign, Some(&configuration))
+            .unwrap();
+        assert_eq!(output.result.errors.as_slice(), []);
+        let selections: &ResolvedRootKeys = &output.result.resolved_root_keys;
+        assert_eq!(selections.len(), 1);
+        let info = store
+            .get_schema_info(SchemaName::AvdDesign, &["chosen".into()], Some(selections))
+            .unwrap()
+            .unwrap();
+        assert_eq!(info.schema_type, "bool");
     }
 
     #[cfg(feature = "gzip")]
