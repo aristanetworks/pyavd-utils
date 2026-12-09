@@ -10,14 +10,14 @@ pub(crate) use _validation::first_input_diagnostic_as_pyerr;
 /// Schema validation helpers.
 #[pyo3::pymodule]
 pub(crate) mod _validation {
+    use std::sync::Arc;
+
     use ::validation::StoreValidate as _;
     use ::validation::StoreValidateInput as _;
     use ::validation::feedback::InputDiagnostic;
     use avdschema::SchemaName;
     use avdschema::Store;
     use avdschema::StoreSource;
-    use std::sync::Arc;
-
     use log::debug;
     use pyo3::PyResult;
     use pyo3::exceptions::PyRuntimeError;
