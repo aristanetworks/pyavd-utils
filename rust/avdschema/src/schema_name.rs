@@ -42,13 +42,13 @@ use std::str::FromStr;
 )]
 pub enum SchemaName {
     /// AVD Design inputs.
-    AvdDesign,
+    AvdDesign = 0,
     /// `CloudVision` deployment inputs.
-    CvDeploy,
+    CvDeploy = 1,
     /// EOS structured configuration.
-    EosConfig,
+    EosConfig = 2,
     /// Protocol describing AVD Design facts.
-    EosDesignsFactsProtocol,
+    EosDesignsFactsProtocol = 3,
 }
 
 impl SchemaName {
@@ -160,7 +160,7 @@ mod tests {
                     .to_string();
             let error = StoreSource::from_json(&source).unwrap_err().to_string();
             assert!(
-                error.contains(&format!("Duplicate source schema '{canonical}'")),
+                error.contains(&format!("Duplicate source schema '{canonical}': check for duplicate names or historical aliases")),
                 "{error}"
             );
             #[cfg(feature = "yaml")]
@@ -170,7 +170,7 @@ mod tests {
                     .unwrap_err()
                     .to_string();
                 assert!(
-                    yaml_error.contains(&format!("Duplicate source schema '{canonical}'")),
+                    yaml_error.contains(&format!("Duplicate source schema '{canonical}': check for duplicate names or historical aliases")),
                     "{yaml_error}"
                 );
             }

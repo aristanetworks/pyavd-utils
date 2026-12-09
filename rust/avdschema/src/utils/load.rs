@@ -118,7 +118,9 @@ where
 #[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum LoadError {
     /// Source paths contain multiple names for the same schema.
-    #[display("Duplicate source schema '{schema_name}'")]
+    #[display(
+        "Duplicate source schema '{schema_name}': check for duplicate names or historical aliases"
+    )]
     DuplicateSchemaName {
         schema_name: crate::SchemaName,
     },

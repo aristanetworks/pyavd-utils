@@ -12,7 +12,6 @@ use crate::dict::SourceRootDict;
 use crate::dict::root::SourceRootSchema;
 use crate::utils::dump::Dump;
 use crate::utils::load::Load;
-#[cfg(feature = "dump_load_files")]
 use crate::utils::load::LoadError;
 #[cfg(feature = "dump_load_files")]
 use crate::utils::load::LoadFromFragments as _;
@@ -109,9 +108,9 @@ impl<'de> Deserialize<'de> for StoreSource {
                         .map_err(serde::de::Error::custom)?;
                     let schema = map.next_value::<SourceRootSchema>()?;
                     if schemas.insert(name, schema).is_some() {
-                        return Err(serde::de::Error::custom(format_args!(
-                            "Duplicate source schema '{name}'"
-                        )));
+                        return Err(serde::de::Error::custom(LoadError::DuplicateSchemaName {
+                            schema_name: name,
+                        }));
                     }
                 }
                 Ok(StoreSource { schemas })
