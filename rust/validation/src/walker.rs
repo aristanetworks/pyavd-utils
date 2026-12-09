@@ -87,7 +87,7 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     ) -> Option<SchemaView<'store>> {
         resolved
             .get_or_insert_with(|| self.resolve_keys(input.as_schema_data_mapping(), overrides))
-            .get_non_static(key)
+            .select_non_static(key)
     }
 }
 
