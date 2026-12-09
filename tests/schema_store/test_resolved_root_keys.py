@@ -76,7 +76,18 @@ assert get_schema_info(SchemaName.AvdDesign, ["nodes"], coerced_selections).prim
 for payload in [{}, {"nodes": None}, {"nodes": False}]:
     other_document = json.dumps({"node_type_keys": [{"key": "nodes"}], **payload})
     other_selections = validate_json(other_document, SchemaName.AvdDesign).resolved_root_keys
-    assert get_schema_info(SchemaName.AvdDesign, ["nodes"], other_selections).primary_key == "name"
+    info = get_schema_info(SchemaName.AvdDesign, ["nodes"], other_selections)
+    if "nodes" in payload:
+        assert info.primary_key == "name"
+    else:
+        assert info is None
+for payload in [{}, {"default_nodes": []}, {"default_nodes": None}, {"default_nodes": False}]:
+    default_selections = validate_json(json.dumps(payload), SchemaName.AvdDesign).resolved_root_keys
+    info = get_schema_info(SchemaName.AvdDesign, ["default_nodes"], default_selections)
+    if "default_nodes" in payload:
+        assert info.primary_key == "name"
+    else:
+        assert info is None
 empty_selections = validate_json(
     '{"node_type_keys": [], "custom_node_type_keys": []}', SchemaName.AvdDesign
 ).resolved_root_keys

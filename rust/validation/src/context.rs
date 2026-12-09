@@ -217,10 +217,10 @@ pub struct ValidationResult {
     pub errors: Vec<Feedback<ErrorIssue>>,
     pub warnings: Vec<Feedback<WarningIssue>>,
     pub infos: Vec<Feedback<InfoIssue>>,
-    /// Non-static root schema selections, their sources, and effective schema identifiers.
+    /// Non-static input keys and the schema identifiers used to validate them.
     ///
-    /// Selected names may have absent or null payloads. Static keys are excluded. The map
-    /// describes schema selection, not validation success; errors must still be checked.
+    /// Absent and static keys are excluded. Present values may be null or invalid;
+    /// errors must still be checked.
     /// Reuse it only with the same schema store and root that produced this result.
     pub resolved_root_keys: avdschema::ResolvedRootKeys,
 }

@@ -5,7 +5,6 @@
 //! Resolved root sources remain usable without retaining the source document.
 
 use avdschema::DynamicKeySource;
-use avdschema::RootKeySource;
 use avdschema::SchemaName;
 use avdschema::SchemaView;
 use avdschema::Store;
@@ -55,24 +54,13 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
     );
     assert!(output.coerced.is_none());
     let resolved = output.result.resolved_root_keys;
-    for key in ["nodes", "_private_nodes", "absent"] {
-        assert_eq!(
-            resolved[key].source,
-            RootKeySource::Dynamic {
-                dynamic_key_source: DynamicKeySource::NodeTypes
-            }
-        );
-    }
-    assert_eq!(
-        resolved["shared"].source,
-        RootKeySource::Dynamic {
-            dynamic_key_source: DynamicKeySource::CustomNodeTypes
-        }
-    );
-    assert_eq!(resolved.len(), 4);
-    let target = store.schema(resolved["nodes"].schema_id).unwrap();
+    assert_eq!(resolved.len(), 3);
+    assert!(!resolved.contains_key("absent"));
+    assert!(!resolved.contains_key("fixed"));
+    assert_eq!(resolved["nodes"], resolved["_private_nodes"]);
+    let target = store.schema(resolved["nodes"]).unwrap();
     assert!(matches!(target, SchemaView::List(_)));
-    assert_eq!(target.id(), resolved["nodes"].schema_id);
+    assert_eq!(target.id(), resolved["nodes"]);
     let list = store
         .get_schema_info(SchemaName::AvdDesign, &["nodes".into()], Some(&resolved))
         .unwrap()
@@ -113,12 +101,10 @@ fn yaml_documents_have_independent_root_maps() {
     for (document, name) in output.documents.iter().zip(["one", "two"]) {
         assert_eq!(document.result.errors.as_slice(), []);
         assert_eq!(document.result.resolved_root_keys.len(), 1);
-        assert_eq!(
-            document.result.resolved_root_keys[name].source,
-            RootKeySource::Dynamic {
-                dynamic_key_source: DynamicKeySource::NodeTypes
-            }
-        );
+        assert!(matches!(
+            store.schema(document.result.resolved_root_keys[name]),
+            Some(SchemaView::List(_))
+        ));
     }
 }
 
@@ -180,13 +166,7 @@ fn every_dynamic_source_retains_usable_schema_ids_with_and_without_coercion() {
         assert_eq!(output.coerced.is_some(), return_coerced_data);
         let resolved = output.result.resolved_root_keys;
         assert_eq!(resolved.len(), cases.len());
-        for (source, key, target, _) in &cases {
-            assert_eq!(
-                resolved[*key].source,
-                RootKeySource::Dynamic {
-                    dynamic_key_source: *source
-                }
-            );
+        for (_, key, target, _) in &cases {
             let info = store
                 .get_schema_info(SchemaName::AvdDesign, &[(*key).to_owned()], Some(&resolved))
                 .unwrap()
@@ -233,20 +213,12 @@ fn unknown_root_keys_are_not_recorded_as_schema_selections() {
             if allow_other_keys { 0 } else { 2 }
         );
         let resolved = output.result.resolved_root_keys;
-        assert_eq!(resolved.len(), 1);
-        assert_eq!(
-            resolved["absent"].source,
-            RootKeySource::Dynamic {
-                dynamic_key_source: DynamicKeySource::NodeTypes
-            }
-        );
-        assert_eq!(
+        assert!(resolved.is_empty());
+        assert!(
             store
                 .get_schema_info(SchemaName::AvdDesign, &["absent".into()], Some(&resolved))
                 .unwrap()
-                .unwrap()
-                .schema_type,
-            "str"
+                .is_none()
         );
     }
 }

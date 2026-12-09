@@ -6,9 +6,7 @@
 
 use std::hint::black_box;
 
-use avdschema::DynamicKeySource;
 use avdschema::Load as _;
-use avdschema::RootKeySource;
 use avdschema::SchemaName;
 use avdschema::Store;
 use avdschema::StoreSource;
@@ -102,7 +100,6 @@ fn check_diagnostics(result: &validation::ValidationResult, expected_infos: usiz
 
 fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
     let expected = match case {
-        "avd_static" => vec!["tenant".to_owned()],
         "dynamic" => (0..32).map(|index| format!("tenant_{index}")).collect(),
         _ => Vec::new(),
     };
@@ -111,12 +108,6 @@ fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
         expected.iter().collect::<Vec<_>>(),
         "key-path benchmark must retain the expected metadata for {case}"
     );
-    assert!(result.resolved_root_keys.values().all(|resolved| {
-        resolved.source
-            == RootKeySource::Dynamic {
-                dynamic_key_source: DynamicKeySource::NetworkServices,
-            }
-    }));
 }
 
 #[expect(

@@ -96,8 +96,8 @@ class ValidationResult:
         Opaque Rust-owned selections for subsequent schema lookup.
 
         Pass this handle to schema_store.get_schema_info with the same schema root. It retains
-        selected names even when their payload is absent or null, including when validation reports
-        errors. The underlying keys, sources and schema identifiers stay in Rust.
+        selected keys present in the input, including null or invalid values. Absent keys are excluded.
+        The underlying keys and schema identifiers stay in Rust.
         """
 
 class ValidatedDataResult:

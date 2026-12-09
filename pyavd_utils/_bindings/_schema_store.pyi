@@ -55,7 +55,7 @@ def get_schema_info(
             an empty path returns metadata for the root dictionary.
         resolved_root_keys: Opaque selections from validation against the same schema root.
             Lookup borrows the Rust selections without inspecting input data or resolving
-            defaults. Static keys take precedence; removed schemas do not resolve.
+            defaults. Static keys take precedence; out-of-range schema identifiers do not resolve.
 
     Raises:
         TypeError: If resolved_root_keys is not a ResolvedRootKeys handle.

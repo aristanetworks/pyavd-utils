@@ -37,9 +37,7 @@ pub mod schema {
     pub use avdschema::DictView;
     pub use avdschema::IntView;
     pub use avdschema::ListView;
-    pub use avdschema::ResolvedRootKey;
     pub use avdschema::ResolvedRootKeys;
-    pub use avdschema::RootKeySource;
     pub use avdschema::SchemaName;
     pub use avdschema::SchemaPathError;
     pub use avdschema::SchemaValueView;

@@ -51,11 +51,13 @@ const EOS_CLI_CONFIG_GEN_ROLE_KEYS: [&str; 8] = [
 trait DictionarySchema<'store>: Copy {
     fn dict(self) -> DictView<'store>;
     fn has_schema_keys(self) -> bool;
-    fn resolve_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
         self,
+        _key: &str,
         _input: &M,
         _overrides: Option<&DynamicKeyOverrides>,
-    ) -> Option<ResolvedKeys<'store>> {
+        _resolved: &mut Option<ResolvedKeys<'store>>,
+    ) -> Option<SchemaView<'store>> {
         None
     }
 }
@@ -76,12 +78,16 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     fn has_schema_keys(self) -> bool {
         self.has_schema_keys()
     }
-    fn resolve_root_keys<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
         self,
+        key: &str,
         input: &M,
         overrides: Option<&DynamicKeyOverrides>,
-    ) -> Option<ResolvedKeys<'store>> {
-        Some(self.resolve_keys(input.as_schema_data_mapping(), overrides))
+        resolved: &mut Option<ResolvedKeys<'store>>,
+    ) -> Option<SchemaView<'store>> {
+        resolved
+            .get_or_insert_with(|| self.resolve_keys(input.as_schema_data_mapping(), overrides))
+            .get_non_static(key)
     }
 }
 
@@ -325,10 +331,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         } else {
             None
         };
-        let resolved_keys = schema.resolve_root_keys(
-            input,
-            self.context.configuration.dynamic_key_overrides.as_deref(),
-        );
+        let mut resolved_keys = None;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -341,10 +344,14 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.push(path_key.to_owned());
 
             let coerced_value = if let Some(key) = schema_key.as_deref() {
-                let key_schema = match &resolved_keys {
-                    Some(keys) => keys.get(key),
-                    None => schema.dict().key(key),
-                };
+                let key_schema = schema.dict().key(key).or_else(|| {
+                    schema.resolve_non_static_key(
+                        key,
+                        input,
+                        self.context.configuration.dynamic_key_overrides.as_deref(),
+                        &mut resolved_keys,
+                    )
+                });
                 if let Some(key_schema) = key_schema {
                     self.visit_key(
                         key_schema,

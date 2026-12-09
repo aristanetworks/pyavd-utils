@@ -100,10 +100,10 @@ info = get_schema_info(SchemaName.AvdDesign, ["corporate"], resolved_root_keys=r
 ```
 
 `ResolvedRootKeys` is imported from `pyavd_utils.schema_store` for type annotations.
-Its keys, sources and schema IDs remain in Rust; lookup borrows the original map.
+Its keys and schema IDs remain in Rust; lookup borrows the original map.
 Use the handle with the same schema root that produced it. Static keys take precedence.
-Selected names are retained even when their payload is absent or null; allowed and
-invalid unknown keys have no schema selection and are excluded. Prefix-based custom
+Only selected keys present in the input are retained, including null or invalid values.
+Absent keys and unknown keys without a schema are excluded. Prefix-based custom
 structured configuration is not resolved yet.
 
 ## Documentation sources

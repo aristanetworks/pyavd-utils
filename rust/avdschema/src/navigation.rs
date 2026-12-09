@@ -25,33 +25,9 @@ use crate::Store;
 
 /// Owned non-static root-key schema selections for one document.
 ///
-/// Each concrete key maps to its source and effective schema identifier. Use these records
-/// with the same schema store and root that produced them. They contain selected names even
-/// when their payload is absent or null;
-/// static keys take precedence and are excluded. Nested dynamic keys are not represented.
-pub type ResolvedRootKeys = OrderMap<String, ResolvedRootKey>;
-
-/// How a non-static root key selected its schema.
-///
-/// This describes schema selection only. Unknown keys that are allowed or invalid have no
-/// schema selection and are not represented here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::From)]
-pub enum RootKeySource {
-    /// A concrete name selected through an AVD dynamic-key declaration.
-    Dynamic {
-        /// Declaration supplying this key’s schema.
-        dynamic_key_source: DynamicKeySource,
-    },
-}
-
-/// Owned schema selection for a concrete non-static root key.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ResolvedRootKey {
-    /// How this root key selected its schema.
-    pub source: RootKeySource,
-    /// Effective target in the schema store that produced the result.
-    pub schema_id: SchemaId,
-}
+/// Each input key maps to the schema used to validate it. Use this map with the same store
+/// and root that produced it. Static keys and absent input keys are excluded.
+pub type ResolvedRootKeys = OrderMap<String, SchemaId>;
 
 /// Minimal metadata for a resolved schema node.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,7 +79,7 @@ impl Store {
     /// Resolve a data path using already identified root dynamic keys, without input data.
     ///
     /// The supplied map is authoritative: no dynamic defaults are resolved. Static root keys
-    /// still take precedence. Out-of-range identifiers and removed dynamic schemas do not resolve.
+    /// still take precedence. Out-of-range identifiers do not resolve.
     /// The records must come from validation against the same schema store and root.
     pub fn get_schema_from_path_with_resolved_keys(
         &self,
@@ -126,8 +102,7 @@ impl Store {
             if !supports_root_keys {
                 return None;
             }
-            self.schema(resolved_root_keys.get(root_key)?.schema_id)
-                .filter(|schema| !schema.deprecation().is_some_and(DeprecationView::removed))
+            self.schema(*resolved_root_keys.get(root_key)?)
         });
         schema.map_or(Ok(None), |schema| follow_path(schema, path))
     }
@@ -163,9 +138,11 @@ impl Store {
         let root_child = match view {
             SchemaView::Dict(schema) => schema.key(root_key),
             SchemaView::AvdDesignRoot(schema) => schema.dict().key(root_key).or_else(|| {
-                schema
-                    .resolve_keys(input, dynamic_key_overrides)
-                    .get_non_static(root_key)
+                let selections =
+                    resolve_root_keys_matching(schema, input, dynamic_key_overrides, |key| {
+                        key == root_key
+                    });
+                self.schema(*selections.get(root_key)?)
             }),
             _ => return Err(SchemaPathError::SchemaNotDict),
         };
@@ -226,7 +203,7 @@ pub enum SchemaPathError {
     InvalidTraversal,
 }
 
-/// Resolve the concrete keys covered by the AVD Design root's dynamic keys.
+/// Resolve dynamic keys present in the input to their effective schemas.
 ///
 /// Input values take precedence over schema defaults. Defaults are used only when the
 /// source root is absent; present sources with no usable values suppress them. Caller
@@ -236,6 +213,16 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
 ) -> ResolvedRootKeys {
+    resolve_root_keys_matching(schema, input, overrides, |key| input.get(key).is_some())
+}
+
+/// Resolve dynamic names needed by validation or a navigation query.
+fn resolve_root_keys_matching<'input, M: SchemaDataMapping<'input>>(
+    schema: AvdDesignRootView<'_>,
+    input: M,
+    overrides: Option<&DynamicKeyOverrides>,
+    include: impl Fn(&str) -> bool,
+) -> ResolvedRootKeys {
     let mut resolved = OrderMap::new();
     for (source, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
@@ -244,12 +231,10 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
         {
             continue;
         }
-        let selection = ResolvedRootKey {
-            source: source.into(),
-            schema_id: dynamic_schema.id(),
-        };
         let mut insert = |key: &str| {
-            resolved.insert(key.to_owned(), selection);
+            if include(key) && schema.dict().key(key).is_none() {
+                resolved.insert(key.to_owned(), dynamic_schema.id());
+            }
         };
         if visit_dynamic_values(source, input, &mut insert).is_none()
             && let Some(defaults) = schema.default_dynamic_keys(source)
@@ -268,16 +253,11 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
             {
                 continue;
             }
-            resolved.insert(
-                concrete_key.clone(),
-                ResolvedRootKey {
-                    source: (*source).into(),
-                    schema_id: dynamic_schema.id(),
-                },
-            );
+            if include(concrete_key) && schema.dict().key(concrete_key).is_none() {
+                resolved.insert(concrete_key.clone(), dynamic_schema.id());
+            }
         }
     }
-    resolved.retain(|key, _| schema.dict().key(key).is_none());
     resolved
 }
 
@@ -303,10 +283,8 @@ impl<'store> ResolvedKeys<'store> {
 
     /// Look up a resolved key after static lookup has failed.
     #[inline]
-    fn get_non_static(&self, key: &str) -> Option<SchemaView<'store>> {
-        self.keys
-            .get(key)
-            .and_then(|selection| self.store.schema(selection.schema_id))
+    pub fn get_non_static(&self, key: &str) -> Option<SchemaView<'store>> {
+        self.keys.get(key).and_then(|id| self.store.schema(*id))
     }
 }
 
@@ -385,61 +363,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn supplied_map_cannot_override_static_keys_or_resolve_removed_schemas() {
-        let store = Store::from_json(r#"{"avd_design":{"type":"dict","keys":{"fixed":{"type":"str"}},"dynamic_keys":{"connected_endpoints_keys.key":{"type":"str","deprecation":{"warning":false,"removed":true}}}}}"#).unwrap();
-        let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
-            panic!("dictionary root")
-        };
-        let removed = root
-            .dynamic_key(DynamicKeySource::ConnectedEndpoints)
-            .unwrap();
-        let map = [
-            (
-                "fixed".into(),
-                ResolvedRootKey {
-                    source: RootKeySource::Dynamic {
-                        dynamic_key_source: DynamicKeySource::ConnectedEndpoints,
-                    },
-                    schema_id: removed.id(),
-                },
-            ),
-            (
-                "removed".into(),
-                ResolvedRootKey {
-                    source: RootKeySource::Dynamic {
-                        dynamic_key_source: DynamicKeySource::ConnectedEndpoints,
-                    },
-                    schema_id: removed.id(),
-                },
-            ),
-            (
-                "unknown".into(),
-                ResolvedRootKey {
-                    source: RootKeySource::Dynamic {
-                        dynamic_key_source: DynamicKeySource::NodeTypes,
-                    },
-                    schema_id: SchemaId::Dict(u32::MAX),
-                },
-            ),
-        ]
-        .into_iter()
-        .collect();
-        assert_eq!(
+    fn supplied_map_preserves_static_precedence_and_checks_identifier_bounds() {
+        let store = navigation_store();
+        let map = ResolvedRootKeys::from_iter([
+            ("name".into(), SchemaId::Bool(0)),
+            ("invalid".into(), SchemaId::Bool(u32::MAX)),
+        ]);
+        assert!(matches!(
             store
-                .get_schema_info(crate::SchemaName::AvdDesign, &["fixed".into()], Some(&map))
+                .get_schema_from_path_with_resolved_keys(
+                    crate::SchemaName::AvdDesign,
+                    &["name".into()],
+                    &map
+                )
+                .unwrap(),
+            Some(SchemaView::Str(_))
+        ));
+        assert!(
+            store
+                .get_schema_from_path_with_resolved_keys(
+                    crate::SchemaName::AvdDesign,
+                    &["invalid".into()],
+                    &map
+                )
                 .unwrap()
-                .unwrap()
-                .schema_type,
-            "str"
+                .is_none()
         );
-        for name in ["removed", "unknown"] {
-            assert!(
-                store
-                    .get_schema_info(crate::SchemaName::AvdDesign, &[name.into()], Some(&map))
-                    .unwrap()
-                    .is_none()
-            );
-        }
     }
 
     fn navigation_store() -> Store {
@@ -774,11 +723,13 @@ mod tests {
             panic!("test root should be a dict")
         };
         let input = json!({
-            "node_type_keys": [{"key": "live"}],
-            "custom_node_type_keys": [{"key": "gone"}]
+            "node_type_keys": [{"key": "live"}, {"key": "absent"}],
+            "custom_node_type_keys": [{"key": "gone"}],
+            "live": null, "forced": false, "forced_removed": true, "unknown": true
         });
         let overrides = DynamicKeyOverrides::from_iter([
             ("forced".into(), DynamicKeySource::NodeTypes),
+            ("absent_override".into(), DynamicKeySource::NodeTypes),
             ("forced_removed".into(), DynamicKeySource::CustomNodeTypes),
             ("unknown".into(), DynamicKeySource::NetworkServices),
         ]);
