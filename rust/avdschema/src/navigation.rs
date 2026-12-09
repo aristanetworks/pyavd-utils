@@ -11,7 +11,6 @@
 
 use std::collections::HashMap;
 
-use ordermap::OrderMap;
 use schema_data::SchemaDataMapping;
 use schema_data::SchemaDataSequence as _;
 use schema_data::SchemaDataValue;
@@ -228,11 +227,11 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
 }
 
 /// Visit effective dynamic names in precedence order, applying overrides last.
-fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
-    schema: AvdDesignRootView<'_>,
+fn visit_root_key_schemas<'names, 'input: 'names, M: SchemaDataMapping<'input>>(
+    schema: AvdDesignRootView<'names>,
     input: M,
-    overrides: Option<&DynamicKeyOverrides>,
-    mut visit: impl FnMut(&str, SchemaId),
+    overrides: Option<&'names DynamicKeyOverrides>,
+    mut visit: impl FnMut(&'names str, SchemaId),
 ) {
     for (source, id, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
@@ -241,11 +240,10 @@ fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
         {
             continue;
         }
-        let mut visit_name = |key: &str| visit(key, id);
-        if visit_dynamic_values(source, input, &mut visit_name).is_none()
+        if visit_dynamic_values(source, input, |key| visit(key, id)).is_none()
             && let Some(defaults) = schema.default_dynamic_keys(source)
         {
-            defaults.for_each(visit_name);
+            defaults.for_each(|key| visit(key, id));
         }
     }
     if let Some(overrides) = overrides {
@@ -266,41 +264,17 @@ fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
 
 /// Concrete dynamic names for the AVD Design root, alongside its borrowed static keys.
 #[derive(Debug)]
-pub struct ResolvedKeys<'store> {
+pub struct ResolvedKeys<'store, 'names> {
     schema: DictView<'store>,
     store: &'store Store,
-    keys: OrderMap<String, SchemaId>,
-    // One bit per candidate, allocated on the first match.
-    matched: Vec<u64>,
+    keys: HashMap<&'names str, SchemaId>,
+    selected: ResolvedRootKeys,
 }
 
-impl<'store> ResolvedKeys<'store> {
+impl<'store> ResolvedKeys<'store, '_> {
     /// Return the schemas selected while visiting input keys.
-    #[expect(
-        clippy::as_conversions,
-        reason = "The set-bit count of a u64 is at most 64 and fits usize on every target."
-    )]
     pub fn into_root_keys(self) -> ResolvedRootKeys {
-        if self.matched.is_empty() {
-            return ResolvedRootKeys::new();
-        }
-        let selected_count = self
-            .matched
-            .iter()
-            .map(|word| word.count_ones() as usize)
-            .sum();
-        let entries = self.keys.into_iter();
-        let mut selected = ResolvedRootKeys::with_capacity(selected_count);
-        for (index, (key, id)) in entries.enumerate() {
-            if self
-                .matched
-                .get(index >> 6)
-                .is_some_and(|word| word & (1_u64 << (index & 63)) != 0)
-            {
-                selected.insert(key, id);
-            }
-        }
-        selected
+        self.selected
     }
 
     /// Look up a concrete key, preferring static keys over dynamic names.
@@ -318,34 +292,34 @@ impl<'store> ResolvedKeys<'store> {
     /// Record the schema for an input key after static lookup has failed.
     #[inline]
     pub fn select_non_static(&mut self, key: &str) -> Option<SchemaView<'store>> {
-        let (index, _, &id) = self.keys.get_full(key)?;
-        if self.matched.is_empty() {
-            self.matched.resize(self.keys.len().div_ceil(64), 0);
+        let (&name, &id) = self.keys.get_key_value(key)?;
+        if !self.selected.contains_key(name) {
+            self.selected.insert(name.to_owned(), id);
         }
-        *self.matched.get_mut(index >> 6)? |= 1_u64 << (index & 63);
         self.store.schema(id)
     }
 }
 
 impl<'store> AvdDesignRootView<'store> {
     /// Resolve dynamic names from input values, schema defaults, and caller overrides.
-    pub fn resolve_keys<'input, M>(
+    pub fn resolve_keys<'names, 'input: 'names, M>(
         self,
         input: M,
-        overrides: Option<&DynamicKeyOverrides>,
-    ) -> ResolvedKeys<'store>
+        overrides: Option<&'names DynamicKeyOverrides>,
+    ) -> ResolvedKeys<'store, 'names>
     where
+        'store: 'names,
         M: SchemaDataMapping<'input>,
     {
-        let mut keys = OrderMap::new();
+        let mut keys = HashMap::new();
         visit_root_key_schemas(self, input, overrides, |key, id| {
-            keys.insert(key.to_owned(), id);
+            keys.insert(key, id);
         });
         ResolvedKeys {
             schema: self.dict(),
             store: self.store(),
             keys,
-            matched: Vec::new(),
+            selected: ResolvedRootKeys::new(),
         }
     }
 }
