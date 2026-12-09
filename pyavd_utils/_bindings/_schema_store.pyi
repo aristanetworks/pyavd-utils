@@ -21,7 +21,7 @@ class SchemaName:
 
 @final
 class ResolvedRootKeys:
-    """Dynamic root keys resolved by validation, for use with get_schema_info."""
+    """Dynamic root keys resolved by validation, for use with `get_schema_info`."""
 
 class SchemaInfo:
     """Minimal metadata for a resolved schema node."""
@@ -32,7 +32,7 @@ class SchemaInfo:
 
     @property
     def primary_key(self) -> str | None:
-        """Primary key for a list schema, if configured; None for other types."""
+        """Primary key for a list schema, if configured; `None` for other types."""
 
 def get_schema_info(
     schema_name: SchemaName,
@@ -40,24 +40,24 @@ def get_schema_info(
     resolved_root_keys: ResolvedRootKeys | None = None,
 ) -> SchemaInfo | None:
     """
-    Return minimal metadata for the schema at the given data path, or None if unresolved.
+    Return minimal metadata for the schema at the given data path, or `None` if unresolved.
 
-    Pass a validation result's resolved_root_keys to resolve its dynamic root keys.
+    Pass a validation result's `resolved_root_keys` to resolve its dynamic root keys.
     Static keys always take precedence.
 
     Args:
-        schema_name: SchemaName.EosConfig or SchemaName.AvdDesign.
+        schema_name: `SchemaName.EosConfig` or `SchemaName.AvdDesign`.
         data_path: Path to the data model node. Numeric strings traverse list items;
             an empty path returns metadata for the root dictionary.
         resolved_root_keys: Dynamic keys resolved by validation against the same schema.
             When supplied, only these dynamic keys can resolve. When omitted, lookup uses
-            schema defaults, except those for node_type_keys, connected_endpoints_keys,
-            and network_services_keys.
+            schema defaults, except those for `node_type_keys`, `connected_endpoints_keys`,
+            and `network_services_keys`.
 
     Raises:
         RuntimeError: If the shared schema store has not been initialized, if the schema name is
             not supported, or if schema resolution fails for reasons other than an unresolved
-            schema path. Schema walk failures, such as unresolved nested-list paths, return None.
+            schema path. Schema walk failures, such as unresolved nested-list paths, return `None`.
     """
 
 def init_store_from_file(file: Path) -> None:

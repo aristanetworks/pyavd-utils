@@ -93,10 +93,10 @@ class ValidationResult:
     @property
     def resolved_root_keys(self) -> _ResolvedRootKeys | None:
         """
-        Resolved dynamic root keys for use with schema_store.get_schema_info.
+        Resolved dynamic root keys for use with `schema_store.get_schema_info`.
 
         AVD Design returns this object even when no dynamic keys match.
-        Other schemas return None.
+        Other schemas return `None`.
         """
 
 class ValidatedDataResult:
