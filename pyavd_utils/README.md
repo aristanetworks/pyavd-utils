@@ -103,8 +103,7 @@ info = get_schema_info(SchemaName.AvdDesign, ["corporate"], resolved_root_keys=r
 Its keys and schema IDs remain in Rust; lookup borrows the original map.
 Use the handle with the same schema root that produced it. Static keys take precedence.
 Only selected keys present in the input are retained, including null or invalid values.
-Absent keys and unknown keys without a schema are excluded. Prefix-based custom
-structured configuration is not resolved yet.
+Absent keys and unknown keys without a schema are excluded.
 
 ## Documentation sources
 

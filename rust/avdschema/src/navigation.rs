@@ -138,11 +138,13 @@ impl Store {
         let root_child = match view {
             SchemaView::Dict(schema) => schema.key(root_key),
             SchemaView::AvdDesignRoot(schema) => schema.dict().key(root_key).or_else(|| {
-                let selections =
-                    resolve_root_keys_matching(schema, input, dynamic_key_overrides, |key| {
-                        key == root_key
-                    });
-                self.schema(*selections.get(root_key)?)
+                let mut selected = None;
+                visit_root_key_schemas(schema, input, dynamic_key_overrides, |key, id| {
+                    if key == root_key {
+                        selected = Some(id);
+                    }
+                });
+                self.schema(selected?)
             }),
             _ => return Err(SchemaPathError::SchemaNotDict),
         };
@@ -220,14 +222,13 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     resolved.into_root_keys()
 }
 
-/// Resolve dynamic names needed by validation or a navigation query.
-fn resolve_root_keys_matching<'input, M: SchemaDataMapping<'input>>(
+/// Visit effective dynamic names in precedence order, applying overrides last.
+fn visit_root_key_schemas<'input, M: SchemaDataMapping<'input>>(
     schema: AvdDesignRootView<'_>,
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
-    include: impl Fn(&str) -> bool,
-) -> ResolvedRootKeys {
-    let mut resolved = OrderMap::new();
+    mut visit: impl FnMut(&str, SchemaId),
+) {
     for (source, dynamic_schema) in schema.dynamic_keys() {
         if dynamic_schema
             .deprecation()
@@ -235,15 +236,11 @@ fn resolve_root_keys_matching<'input, M: SchemaDataMapping<'input>>(
         {
             continue;
         }
-        let mut insert = |key: &str| {
-            if include(key) && schema.dict().key(key).is_none() {
-                resolved.insert(key.to_owned(), dynamic_schema.id());
-            }
-        };
-        if visit_dynamic_values(source, input, &mut insert).is_none()
+        let mut visit_name = |key: &str| visit(key, dynamic_schema.id());
+        if visit_dynamic_values(source, input, &mut visit_name).is_none()
             && let Some(defaults) = schema.default_dynamic_keys(source)
         {
-            defaults.for_each(insert);
+            defaults.for_each(visit_name);
         }
     }
     if let Some(overrides) = overrides {
@@ -257,12 +254,9 @@ fn resolve_root_keys_matching<'input, M: SchemaDataMapping<'input>>(
             {
                 continue;
             }
-            if include(concrete_key) && schema.dict().key(concrete_key).is_none() {
-                resolved.insert(concrete_key.clone(), dynamic_schema.id());
-            }
+            visit(concrete_key, dynamic_schema.id());
         }
     }
-    resolved
 }
 
 /// Concrete dynamic names for the AVD Design root, alongside its borrowed static keys.
@@ -271,13 +265,18 @@ pub struct ResolvedKeys<'store> {
     schema: DictView<'store>,
     store: &'store Store,
     keys: ResolvedRootKeys,
-    selected: ResolvedRootKeys,
+    // Visited entries occupy the first selected_len positions, in input order.
+    selected_len: usize,
 }
 
 impl<'store> ResolvedKeys<'store> {
     /// Return the schemas selected while visiting input keys.
-    pub fn into_root_keys(self) -> ResolvedRootKeys {
-        self.selected
+    pub fn into_root_keys(mut self) -> ResolvedRootKeys {
+        if self.selected_len == 0 {
+            return ResolvedRootKeys::new();
+        }
+        self.keys.truncate(self.selected_len);
+        self.keys
     }
 
     /// Look up a concrete key, preferring static keys over dynamic names.
@@ -289,21 +288,18 @@ impl<'store> ResolvedKeys<'store> {
     /// Look up a resolved key after static lookup has failed.
     #[inline]
     pub fn get_non_static(&self, key: &str) -> Option<SchemaView<'store>> {
-        self.keys
-            .get(key)
-            .or_else(|| self.selected.get(key))
-            .and_then(|id| self.store.schema(*id))
+        self.keys.get(key).and_then(|id| self.store.schema(*id))
     }
 
     /// Record the schema used for a non-static input key.
     #[inline]
     pub fn select_non_static(&mut self, key: &str) -> Option<SchemaView<'store>> {
-        if let Some((key, id)) = self.keys.swap_remove_entry(key) {
-            self.selected.insert(key, id);
-            self.store.schema(id)
-        } else {
-            self.selected.get(key).and_then(|id| self.store.schema(*id))
+        let (index, _, &id) = self.keys.get_full(key)?;
+        if index >= self.selected_len {
+            self.keys.swap_indices(index, self.selected_len);
+            self.selected_len += 1;
         }
+        self.store.schema(id)
     }
 }
 
@@ -317,11 +313,17 @@ impl<'store> AvdDesignRootView<'store> {
     where
         M: SchemaDataMapping<'input>,
     {
+        let mut keys = ResolvedRootKeys::new();
+        visit_root_key_schemas(self, input, overrides, |key, id| {
+            if self.dict().key(key).is_none() {
+                keys.insert(key.to_owned(), id);
+            }
+        });
         ResolvedKeys {
             schema: self.dict(),
             store: self.store(),
-            keys: resolve_root_keys_matching(self, input, overrides, |_| true),
-            selected: ResolvedRootKeys::new(),
+            keys,
+            selected_len: 0,
         }
     }
 }
@@ -418,8 +420,8 @@ mod tests {
             panic!("AVD Design root")
         };
         let input = json!({
-            "network_services_keys": [{"name": "one"}, {"name": "two"}, {"name": "absent"}],
-            "one": true, "two": false
+            "network_services_keys": [{"name": "one"}, {"name": "absent"}, {"name": "two"}, {"name": "three"}],
+            "three": null, "two": false, "one": true
         });
         let input = input.as_object().unwrap();
         assert!(root.resolve_keys(input, None).into_root_keys().is_empty());
@@ -427,10 +429,25 @@ mod tests {
         assert!(resolved.get("one").is_some());
         assert!(resolved.select_non_static("two").is_some());
         assert!(resolved.select_non_static("two").is_some());
+        assert!(resolved.select_non_static("unknown").is_none());
+        assert!(resolved.select_non_static("three").is_some());
+        assert!(resolved.get("one").is_some());
         let selected = resolved.into_root_keys();
         assert_eq!(
             selected.keys().map(String::as_str).collect::<Vec<_>>(),
-            ["two"]
+            ["two", "three"]
+        );
+        let mut all_selected = root.resolve_keys(input, None);
+        for key in ["three", "two", "one", "three"] {
+            assert!(all_selected.select_non_static(key).is_some());
+        }
+        assert_eq!(
+            all_selected
+                .into_root_keys()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            ["three", "two", "one"]
         );
     }
 

@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
-//! Resolved root sources remain usable without retaining the source document.
+//! Root schema selections remain usable without retaining the input document.
 
 use avdschema::DynamicKeySource;
 use avdschema::SchemaName;
