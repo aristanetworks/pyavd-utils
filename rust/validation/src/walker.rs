@@ -288,11 +288,9 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items.map(|items| value.coerce_mapping(items))
     }
 
-    /// Visit mapping entries with static-key precedence and lazy data-dependent resolution.
+    /// Visit mapping entries with static-key precedence and resolved AVD root keys.
     ///
-    /// The first static lookup miss at the AVD Design root resolves its dynamic names.
-    /// Unknown keys follow the dictionary's policy.
-    /// Rebuilt entries retain their original keys and backend metadata.
+    /// Unknown keys follow the dictionary's policy. Rebuilt entries retain their keys and metadata.
     fn visit_mapping<
         'data,
         M: crate::validatable::ValidatableMapping<'data>,
@@ -343,10 +341,10 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.push(path_key.to_owned());
 
             let coerced_value = if let Some(key) = schema_key.as_deref() {
-                let key_schema = schema
-                    .dict()
-                    .key(key)
-                    .or_else(|| resolved_keys.as_ref().and_then(|keys| keys.get(key)));
+                let key_schema = match &resolved_keys {
+                    Some(keys) => keys.get(key),
+                    None => schema.dict().key(key),
+                };
                 if let Some(key_schema) = key_schema {
                     self.visit_key(
                         key_schema,

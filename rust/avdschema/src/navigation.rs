@@ -165,7 +165,7 @@ impl Store {
             SchemaView::AvdDesignRoot(schema) => schema.dict().key(root_key).or_else(|| {
                 schema
                     .resolve_keys(input, dynamic_key_overrides)
-                    .get(root_key)
+                    .get_non_static(root_key)
             }),
             _ => return Err(SchemaPathError::SchemaNotDict),
         };
@@ -248,13 +248,13 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
             source: source.into(),
             schema_id: dynamic_schema.id(),
         };
-        let values = dynamic_values_at_path(source, input).or_else(|| {
-            schema
-                .default_dynamic_keys(source)
-                .map(|values| values.map(ToOwned::to_owned).collect())
-        });
-        for key in values.into_iter().flatten() {
-            resolved.insert(key, selection);
+        let mut insert = |key: &str| {
+            resolved.insert(key.to_owned(), selection);
+        };
+        if visit_dynamic_values(source, input, &mut insert).is_none()
+            && let Some(defaults) = schema.default_dynamic_keys(source)
+        {
+            defaults.for_each(insert);
         }
     }
     if let Some(overrides) = overrides {
@@ -298,11 +298,15 @@ impl<'store> ResolvedKeys<'store> {
     /// Look up a concrete key, preferring static keys over dynamic names.
     #[inline]
     pub fn get(&self, key: &str) -> Option<SchemaView<'store>> {
-        self.schema.key(key).or_else(|| {
-            self.keys
-                .get(key)
-                .and_then(|selection| self.store.schema(selection.schema_id))
-        })
+        self.schema.key(key).or_else(|| self.get_non_static(key))
+    }
+
+    /// Look up a resolved key after static lookup has failed.
+    #[inline]
+    fn get_non_static(&self, key: &str) -> Option<SchemaView<'store>> {
+        self.keys
+            .get(key)
+            .and_then(|selection| self.store.schema(selection.schema_id))
     }
 }
 
@@ -324,38 +328,38 @@ impl<'store> AvdDesignRootView<'store> {
     }
 }
 
-/// Read concrete dynamic names from a source, preserving input order and duplicates.
+/// Visit concrete dynamic names in input order, including duplicates.
 ///
-/// Return `None` only when the source root is absent, allowing schema-default fallback.
-/// A present root with no reachable string values returns `Some` with no names, so
-/// missing descendants and unusable sources preserve the input's suppression of defaults.
-fn dynamic_values_at_path<'input, M>(source: DynamicKeySource, input: M) -> Option<Vec<String>>
+/// Missing sources return `None` to allow defaults. Present sources suppress defaults,
+/// even when they supply no usable names.
+fn visit_dynamic_values<'input, M>(
+    source: DynamicKeySource,
+    input: M,
+    mut visit: impl FnMut(&'input str),
+) -> Option<()>
 where
     M: SchemaDataMapping<'input>,
 {
     let [root_key, value_key] = source.components();
     let value = input.get(root_key)?;
-    let mut values = Vec::new();
-    collect_dynamic_values(value, std::iter::once(value_key), &mut values);
-    Some(values)
+    visit_dynamic_values_at_path(value, std::iter::once(value_key), &mut visit);
+    Some(())
 }
 
-/// Collect string names and lists of strings at a path, branching over lists of dictionaries.
-fn collect_dynamic_values<'input, 'path, V: SchemaDataValue<'input>>(
+/// Visit string names and lists of strings at a path, branching over lists of dictionaries.
+fn visit_dynamic_values_at_path<'input, 'path, V: SchemaDataValue<'input>>(
     value: V,
     mut path: impl Iterator<Item = &'path str> + Clone,
-    values: &mut Vec<String>,
+    visit: &mut impl FnMut(&'input str),
 ) {
     let Some(component) = path.next() else {
         if let Some(name) = value.as_str() {
-            values.push(name.to_owned());
+            visit(name);
         } else if let Some(sequence) = value.as_sequence() {
-            values.extend(
-                sequence
-                    .iter()
-                    .filter_map(SchemaDataValue::as_str)
-                    .map(ToOwned::to_owned),
-            );
+            sequence
+                .iter()
+                .filter_map(SchemaDataValue::as_str)
+                .for_each(visit);
         }
         return;
     };
@@ -363,13 +367,13 @@ fn collect_dynamic_values<'input, 'path, V: SchemaDataValue<'input>>(
         .as_mapping()
         .and_then(|mapping| mapping.get(component))
     {
-        collect_dynamic_values(child, path, values);
+        visit_dynamic_values_at_path(child, path, visit);
     } else if let Some(sequence) = value.as_sequence() {
         for child in sequence
             .iter()
             .filter_map(|item| item.as_mapping().and_then(|mapping| mapping.get(component)))
         {
-            collect_dynamic_values(child, path.clone(), values);
+            visit_dynamic_values_at_path(child, path.clone(), visit);
         }
     }
 }
@@ -799,14 +803,17 @@ mod tests {
             {"key": ["first", false, 1.5]},
         ]});
         let input = input.as_object().unwrap();
+        let mut values = Vec::new();
+        let mut collect = |name: &str| values.push(name.to_owned());
         assert_eq!(
-            dynamic_values_at_path(DynamicKeySource::NodeTypes, input).unwrap(),
-            ["first", "last", "first"]
+            visit_dynamic_values(DynamicKeySource::NodeTypes, input, &mut collect),
+            Some(())
         );
         assert_eq!(
-            dynamic_values_at_path(DynamicKeySource::NetworkServices, input),
+            visit_dynamic_values(DynamicKeySource::NetworkServices, input, &mut collect),
             None
         );
+        assert_eq!(values, ["first", "last", "first"]);
         for value in [
             json!([]),
             json!(false),
@@ -817,11 +824,12 @@ mod tests {
         ] {
             let empty_source = json!({"node_type_keys": value});
             assert_eq!(
-                dynamic_values_at_path(
+                visit_dynamic_values(
                     DynamicKeySource::NodeTypes,
-                    empty_source.as_object().unwrap()
+                    empty_source.as_object().unwrap(),
+                    |_| panic!("unusable sources must not emit names"),
                 ),
-                Some(Vec::new())
+                Some(())
             );
         }
     }
