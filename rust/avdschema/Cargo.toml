@@ -19,6 +19,7 @@ derive_more = { workspace = true, features = [
     "from",
 ] }
 flate2 = { version = "1.1.0", optional = true }
+pyo3 = { workspace = true, optional = true }
 ordermap = { workspace = true, features = ["serde"] }
 # Patterns are compiled as UTF-8 strings, while broad Unicode properties stay disabled.
 fancy-regex = { workspace = true, features = ["std", "variable-lookbehinds"] }
@@ -61,6 +62,8 @@ regex-perf = ["fancy-regex/perf"]
 mmap = ["dep:mmap-guard"]
 # Load and dump legacy xz-compressed schema source files.
 xz2 = ["dump_load_files", "dep:xz2"]
+# Expose schema identities to the runtime Python bindings.
+python = ["dep:pyo3"]
 # Load and dump YAML source schemas through serde.
 yaml = ["dep:yaml-parser"]
 

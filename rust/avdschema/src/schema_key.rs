@@ -137,9 +137,9 @@ mod tests {
     fn source_dictionaries_and_definitions_reject_invalid_names_during_loading() {
         for name in ["", "with-dash", "with.dot", "space key", "é"] {
             for document in [
-                serde_json::json!({"root": {"type": "dict", "keys": {name: {"type": "str"}}}}),
-                serde_json::json!({"root": {"type": "dict", "$defs": {name: {"type": "str"}}}}),
-                serde_json::json!({"root": {"type": "dict", "keys": {"outer": {"type": "dict", "keys": {name: {"type": "str"}}}}}}),
+                serde_json::json!({"cv_deploy": {"type": "dict", "keys": {name: {"type": "str"}}}}),
+                serde_json::json!({"cv_deploy": {"type": "dict", "$defs": {name: {"type": "str"}}}}),
+                serde_json::json!({"cv_deploy": {"type": "dict", "keys": {"outer": {"type": "dict", "keys": {name: {"type": "str"}}}}}}),
             ] {
                 let error = StoreSource::from_json(&document.to_string())
                     .unwrap_err()
@@ -156,7 +156,7 @@ mod tests {
     #[cfg(feature = "yaml")]
     #[test]
     fn yaml_source_keys_use_the_same_checked_type() {
-        let valid = "root:\n  type: dict\n  keys:\n    MIB_family_name:\n      type: str\n";
+        let valid = "cv_deploy:\n  type: dict\n  keys:\n    MIB_family_name:\n      type: str\n";
         let source: StoreSource = yaml_parser::serde::from_str(valid).unwrap();
         let serialized = yaml_parser::serde::to_string(&source).unwrap();
         assert_eq!(

@@ -3,7 +3,7 @@
 # that can be found in the LICENSE file.
 # Including docstrings since that is why we want this. Also allowing bad name style to match pyo3 output.
 # ruff: noqa: PYI021
-from typing import Literal
+from pyavd_utils.schema_store import SchemaName as _SchemaName
 
 class Configuration:
     """Configuration for validation behavior."""
@@ -98,15 +98,15 @@ class ValidatedDataResult:
 
 def validate_json(
     data_as_json: str,
-    schema_name: Literal["eos_config", "avd_design", "cv_deploy"],
+    schema_name: _SchemaName,
     configuration: Configuration | None = None,
 ) -> ValidationResult:
     """
-    Validate data against a schema specified by name.
+    Validate data against the selected schema.
 
     Args:
         data_as_json: Structured data dumped as JSON.
-        schema_name: The name of the schema to validate against.
+        schema_name: The schema to validate against.
         configuration: Optional configuration for validation behavior.
 
     Returns:
@@ -115,17 +115,17 @@ def validate_json(
 
 def get_validated_data(
     data_as_json: str,
-    schema_name: Literal["eos_config", "avd_design", "cv_deploy"],
+    schema_name: _SchemaName,
     configuration: Configuration | None = None,
 ) -> ValidatedDataResult:
     """
-    Validate data against a schema specified by name and return the data after coercion and validation.
+    Validate data against the selected schema and return the data after coercion and validation.
 
     This returned data is the type-coerced data encoded as JSON, which also contains default values that got inserted during validation.
 
     Args:
         data_as_json: Structured data dumped as JSON.
-        schema_name: The name of the schema to validate against.
+        schema_name: The schema to validate against.
         configuration: Optional configuration for validation behavior.
 
     Returns:

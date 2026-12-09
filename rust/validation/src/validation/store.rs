@@ -49,7 +49,7 @@ where
     fn validate_value(
         &self,
         value: &V,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<ValidationOutput<V::Coerced>, StoreValidateError>;
 }
@@ -59,14 +59,14 @@ pub trait StoreValidateInput {
     fn validate_json(
         &self,
         json: &str,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<InputValidationResult<Value>, StoreValidateError>;
 
     fn validate_yaml(
         &self,
         yaml: &str,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<YamlValidationResult<Node<'static>>, StoreValidateError>;
 
@@ -75,7 +75,7 @@ pub trait StoreValidateInput {
         &self,
         yaml: &str,
         source: Option<std::sync::Arc<str>>,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<YamlValidationResult<Node<'static>>, StoreValidateError>;
 }
@@ -87,14 +87,14 @@ where
     fn validate_value(
         &self,
         value: &V,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<ValidationOutput<V::Coerced>, StoreValidateError> {
         debug!("Validating value");
         let mut ctx = Context::new(configuration);
-        let schema = self.get(schema_name).ok_or_else(|| {
-            avdschema::SchemaStoreError::InvalidSchemaName(schema_name.to_owned())
-        })?;
+        let schema = self
+            .get(schema_name)
+            .ok_or(avdschema::SchemaStoreError::InvalidSchemaName(schema_name))?;
         let coerced = Validator::new(self, &mut ctx).validate(schema, value);
         debug!("Validating value done");
         Ok(ValidationOutput {
@@ -108,13 +108,13 @@ impl StoreValidateInput for Store {
     fn validate_json(
         &self,
         json: &str,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<InputValidationResult<Value>, StoreValidateError> {
         debug!("Validating JSON");
-        let _ = self.get(schema_name).ok_or_else(|| {
-            avdschema::SchemaStoreError::InvalidSchemaName(schema_name.to_owned())
-        })?;
+        let _ = self
+            .get(schema_name)
+            .ok_or(avdschema::SchemaStoreError::InvalidSchemaName(schema_name))?;
         let value: Value = match serde_json::from_str(json) {
             Ok(value) => value,
             Err(parse_error) => {
@@ -143,7 +143,7 @@ impl StoreValidateInput for Store {
     fn validate_yaml(
         &self,
         yaml: &str,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<YamlValidationResult<Node<'static>>, StoreValidateError> {
         self.validate_yaml_with_source(yaml, None, schema_name, configuration)
@@ -153,13 +153,13 @@ impl StoreValidateInput for Store {
         &self,
         yaml: &str,
         source: Option<std::sync::Arc<str>>,
-        schema_name: &str,
+        schema_name: avdschema::SchemaName,
         configuration: Option<&Configuration>,
     ) -> Result<YamlValidationResult<Node<'static>>, StoreValidateError> {
         debug!("Validating YAML");
-        let _ = self.get(schema_name).ok_or_else(|| {
-            avdschema::SchemaStoreError::InvalidSchemaName(schema_name.to_owned())
-        })?;
+        let _ = self
+            .get(schema_name)
+            .ok_or(avdschema::SchemaStoreError::InvalidSchemaName(schema_name))?;
         let (yaml_docs, parse_errors) = parse_with_source(yaml, source);
         debug!("Deserialization of YAML done");
 
@@ -212,7 +212,7 @@ mod tests {
     fn get_null_contract_archive() -> Store {
         Store::from_json(
             r#"{
-                "test": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {
                         "boolean": {"type": "bool"},
@@ -231,7 +231,7 @@ mod tests {
     fn validate_yaml_err() {
         let input = "key3:\n  some_key: some_value\n";
         let store = get_test_archive();
-        let result = store.validate_yaml(input, "avd_design", None);
+        let result = store.validate_yaml(input, avdschema::SchemaName::AvdDesign, None);
         assert!(result.is_ok());
         let output = result.unwrap();
         assert_eq!(output.input_diagnostics.as_slice(), []);
@@ -256,13 +256,14 @@ mod tests {
     fn validate_yaml_invalid_schema() {
         let input = "";
         let store = get_test_archive();
-        let result = store.validate_yaml(input, "invalid_schema", None);
+        let result =
+            store.validate_yaml(input, avdschema::SchemaName::EosDesignsFactsProtocol, None);
         assert!(matches!(
             result,
             Err(StoreValidateError::SchemaStore(
                 avdschema::SchemaStoreError::InvalidSchemaName(schema)
             ))
-                if schema == "invalid_schema"
+                if schema == avdschema::SchemaName::EosDesignsFactsProtocol
         ));
     }
 
@@ -270,7 +271,7 @@ mod tests {
     fn validate_yaml_parse_error_is_returned_as_feedback() {
         let input = "[\n---\nfoo: bar\n";
         let store = get_test_archive();
-        let result = store.validate_yaml(input, "avd_design", None);
+        let result = store.validate_yaml(input, avdschema::SchemaName::AvdDesign, None);
         assert!(result.is_ok());
         let output = result.unwrap();
 
@@ -292,7 +293,7 @@ mod tests {
     fn validate_yaml_parse_error_without_document_is_returned_as_feedback() {
         let input = "*undefined_alias";
         let store = get_test_archive();
-        let result = store.validate_yaml(input, "avd_design", None);
+        let result = store.validate_yaml(input, avdschema::SchemaName::AvdDesign, None);
         assert!(result.is_ok());
         let output = result.unwrap();
 
@@ -314,7 +315,7 @@ mod tests {
     fn validate_yaml_multiple_documents() {
         let input = "foo: bar\n---\nkey3:\n  some_key: some_value\n";
         let store = get_test_archive();
-        let result = store.validate_yaml(input, "avd_design", None);
+        let result = store.validate_yaml(input, avdschema::SchemaName::AvdDesign, None);
         assert!(result.is_ok());
         let output = result.unwrap();
         assert_eq!(output.documents.len(), 2);
@@ -344,7 +345,11 @@ mod tests {
             ..Default::default()
         };
         let result = store
-            .validate_yaml(input, "avd_design", Some(&configuration))
+            .validate_yaml(
+                input,
+                avdschema::SchemaName::AvdDesign,
+                Some(&configuration),
+            )
             .unwrap();
 
         assert_eq!(result.input_diagnostics.as_slice(), []);
@@ -379,13 +384,14 @@ mod tests {
     fn validate_json_invalid_schema() {
         let input = "{}";
         let store = get_test_archive();
-        let result = store.validate_json(input, "invalid_schema", None);
+        let result =
+            store.validate_json(input, avdschema::SchemaName::EosDesignsFactsProtocol, None);
         assert!(matches!(
             result,
             Err(StoreValidateError::SchemaStore(
                 avdschema::SchemaStoreError::InvalidSchemaName(schema)
             ))
-                if schema == "invalid_schema"
+                if schema == avdschema::SchemaName::EosDesignsFactsProtocol
         ));
     }
 
@@ -399,7 +405,11 @@ mod tests {
             ..Default::default()
         };
         let result = store
-            .validate_json(input, "avd_design", Some(&configuration))
+            .validate_json(
+                input,
+                avdschema::SchemaName::AvdDesign,
+                Some(&configuration),
+            )
             .unwrap();
 
         assert_eq!(result.input_diagnostics.as_slice(), []);
@@ -414,7 +424,9 @@ mod tests {
     fn validate_json_parse_error_is_returned_as_feedback() {
         let input = "{\"foo\":";
         let store = get_test_archive();
-        let result = store.validate_json(input, "avd_design", None).unwrap();
+        let result = store
+            .validate_json(input, avdschema::SchemaName::AvdDesign, None)
+            .unwrap();
         assert_eq!(result.document.result.errors.as_slice(), []);
         assert_eq!(result.document.result.warnings.as_slice(), []);
         assert_eq!(result.document.result.infos.as_slice(), []);
@@ -431,13 +443,14 @@ mod tests {
     fn validate_value_invalid_schema() {
         let input = serde_json::json!({});
         let store = get_test_archive();
-        let result = store.validate_value(&input, "invalid_schema", None);
+        let result =
+            store.validate_value(&input, avdschema::SchemaName::EosDesignsFactsProtocol, None);
         assert!(matches!(
             result,
             Err(StoreValidateError::SchemaStore(
                 avdschema::SchemaStoreError::InvalidSchemaName(schema)
             ))
-                if schema == "invalid_schema"
+                if schema == avdschema::SchemaName::EosDesignsFactsProtocol
         ));
     }
 
@@ -451,7 +464,11 @@ mod tests {
             ..Default::default()
         };
         let result = store
-            .validate_value(&input, "avd_design", Some(&configuration))
+            .validate_value(
+                &input,
+                avdschema::SchemaName::AvdDesign,
+                Some(&configuration),
+            )
             .unwrap();
 
         assert_eq!(result.result.errors.as_slice(), []);
@@ -474,7 +491,7 @@ mod tests {
         };
 
         let allowed = store
-            .validate_value(&input, "test", Some(&allow_nulls))
+            .validate_value(&input, avdschema::SchemaName::CvDeploy, Some(&allow_nulls))
             .unwrap();
         assert_eq!(allowed.result.errors.as_slice(), []);
         assert_eq!(allowed.coerced, Some(input.clone()));
@@ -485,7 +502,11 @@ mod tests {
             ..Default::default()
         };
         let restricted = store
-            .validate_value(&input, "test", Some(&restrict_nulls))
+            .validate_value(
+                &input,
+                avdschema::SchemaName::CvDeploy,
+                Some(&restrict_nulls),
+            )
             .unwrap();
         let errors_by_path = restricted
             .result
@@ -519,17 +540,17 @@ mod tests {
     fn relaxed_reference_suppresses_nested_required_key_errors() {
         let store = Store::from_json(
             r#"{
-                "base": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"required": {"type": "str", "required": true}}
                 },
-                "test": {
+                "eos_designs_facts_protocol": {
                     "type": "dict",
                     "keys": {
-                        "strict": {"type": "dict", "$ref": "base#"},
+                        "strict": {"type": "dict", "$ref": "cv_deploy#"},
                         "relaxed": {
                             "type": "dict",
-                            "$ref": "base#",
+                            "$ref": "cv_deploy#",
                             "relaxed_validation": true
                         }
                     }
@@ -540,7 +561,7 @@ mod tests {
         let output = store
             .validate_value(
                 &serde_json::json!({"strict": {}, "relaxed": {}}),
-                "test",
+                avdschema::SchemaName::EosDesignsFactsProtocol,
                 None,
             )
             .unwrap();
@@ -563,7 +584,9 @@ mod tests {
     fn yaml_feedback_span_is_populated() {
         let input = "key3:\n  some_key: some_value\n";
         let store = get_test_archive();
-        let result = store.validate_yaml(input, "avd_design", None).unwrap();
+        let result = store
+            .validate_yaml(input, avdschema::SchemaName::AvdDesign, None)
+            .unwrap();
         let Some(feedback) = result.documents[0].result.errors.first() else {
             panic!("expected validation feedback")
         };
@@ -573,7 +596,7 @@ mod tests {
     #[test]
     fn yaml_feedback_distinguishes_key_value_and_container_sources() {
         let store = Store::from_json(
-            r#"{"test": {"type": "dict", "keys": {
+            r#"{"cv_deploy": {"type": "dict", "keys": {
             "number": {"type": "int"},
             "old": {"type": "str", "deprecation": {"warning": true}},
             "gone": {"type": "str", "deprecation": {"warning": true, "removed": true}},
@@ -595,7 +618,9 @@ mod tests {
             pair.key.source = Some("key-fixture".into());
             pair.value.source = Some("value-fixture".into());
         }
-        let output = store.validate_value(document, "test", None).unwrap();
+        let output = store
+            .validate_value(document, avdschema::SchemaName::CvDeploy, None)
+            .unwrap();
         assert_eq!(output.result.errors.len(), 4);
         for error in output.result.errors {
             let expected_source = match error.issue {
@@ -631,7 +656,7 @@ mod tests {
             .validate_yaml_with_source(
                 "key3: 123",
                 Some(source.clone()),
-                "avd_design",
+                avdschema::SchemaName::AvdDesign,
                 Some(&config),
             )
             .unwrap();
@@ -660,7 +685,7 @@ mod tests {
         ));
 
         let json = store
-            .validate_json(r#"{"key3": {}}"#, "avd_design", None)
+            .validate_json(r#"{"key3": {}}"#, avdschema::SchemaName::AvdDesign, None)
             .unwrap();
         assert_ne!(json.document.result.errors.as_slice(), []);
         for feedback in json.document.result.errors {
@@ -671,9 +696,10 @@ mod tests {
 
     #[test]
     fn duplicate_keys_keep_each_key_source() {
-        let store =
-            Store::from_json(r#"{"test": {"type": "dict", "keys": {"number": {"type": "int"}}}}"#)
-                .unwrap();
+        let store = Store::from_json(
+            r#"{"cv_deploy": {"type": "dict", "keys": {"number": {"type": "int"}}}}"#,
+        )
+        .unwrap();
         let (mut documents, errors) = yaml_parser::parse("number: 1\nnumber: 2\n");
         assert_eq!(errors.as_slice(), []);
         let document = &mut documents[0];
@@ -682,7 +708,9 @@ mod tests {
         };
         pairs[0].key.source = Some("fixture-a".into());
         pairs[1].key.source = Some("fixture-b".into());
-        let output = store.validate_value(document, "test", None).unwrap();
+        let output = store
+            .validate_value(document, avdschema::SchemaName::CvDeploy, None)
+            .unwrap();
         assert_eq!(output.result.errors.len(), 2);
         let sources: Vec<_> = output
             .result
@@ -696,7 +724,7 @@ mod tests {
     #[test]
     fn uniqueness_feedback_preserves_both_sources() {
         let store = Store::from_json(
-            r#"{"test": {"type": "dict", "keys": {
+            r#"{"cv_deploy": {"type": "dict", "keys": {
             "items": {"type": "list", "primary_key": "name", "items": {
                 "type": "dict", "keys": {"name": {"type": "str"}}
             }}
@@ -719,7 +747,9 @@ mod tests {
             panic!("expected mapping");
         };
         second[0].value.source = Some("fixture-b".into());
-        let output = store.validate_value(document, "test", None).unwrap();
+        let output = store
+            .validate_value(document, avdschema::SchemaName::CvDeploy, None)
+            .unwrap();
         assert_eq!(output.result.errors.len(), 2);
         for (feedback, (source, other)) in output
             .result

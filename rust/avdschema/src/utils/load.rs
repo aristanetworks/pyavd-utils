@@ -117,7 +117,14 @@ where
 
 #[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum LoadError {
-    /// A supplied schema root name is outside the supported compatibility grammar.
+    /// Source paths contain multiple names for the same schema.
+    #[display(
+        "Duplicate source schema '{schema_name}': check for duplicate names or historical aliases"
+    )]
+    DuplicateSchemaName {
+        schema_name: crate::SchemaName,
+    },
+    /// A supplied root name is not a supported AVD schema.
     InvalidSchemaName(crate::InvalidSchemaName),
     JsonError(serde_json::Error),
     #[cfg(feature = "yaml")]
@@ -161,11 +168,11 @@ mod tests {
         let path = get_tmp_file("test_plain_description_continuation.yml");
         std::fs::write(
             &path,
-            "probe:\n  type: dict\n  keys:\n    stateless:\n      type: bool\n      description: Take action, regardless of state. Should be set to\n        'true' for MSS-G.\n      default: true\n",
+            "cv_deploy:\n  type: dict\n  keys:\n    stateless:\n      type: bool\n      description: Take action, regardless of state. Should be set to\n        'true' for MSS-G.\n      default: true\n",
         ).unwrap();
         let source = StoreSource::from_yaml_file(&path).unwrap();
         let store = Store::compile(&source).unwrap();
-        let SchemaView::Dict(root) = store.get("probe").unwrap() else {
+        let SchemaView::Dict(root) = store.get(crate::SchemaName::CvDeploy).unwrap() else {
             panic!("expected root dictionary");
         };
         assert_eq!(
@@ -191,11 +198,11 @@ mod tests {
                 format!("!!int {number}"),
             ] {
                 let yaml = format!(
-                    "probe:\n  type: dict\n  keys:\n    child:\n      type: dict\n      default:\n        big: {scalar}\n"
+                    "cv_deploy:\n  type: dict\n  keys:\n    child:\n      type: dict\n      default:\n        big: {scalar}\n"
                 );
                 let source: StoreSource = yaml_parser::serde::from_str(&yaml).unwrap();
                 let store = Store::compile(&source).unwrap();
-                let SchemaView::Dict(root) = store.get("probe").unwrap() else {
+                let SchemaView::Dict(root) = store.get(crate::SchemaName::CvDeploy).unwrap() else {
                     panic!("expected root dictionary");
                 };
                 let child = root.key("child").unwrap();

@@ -45,10 +45,11 @@ const HEADER: &str = "# Copyright (c) 2026 Arista Networks, Inc.\n\
 from __future__ import annotations\n";
 
 /// Error raised while planning or rendering a generated artifact.
-#[derive(Debug, derive_more::Display)]
+#[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum GenerationError {
     /// Schema compilation failed.
     #[display("{_0}")]
+    #[from]
     Compile(CompileError),
     /// The selected generator requires a dictionary root.
     #[display(
@@ -84,22 +85,16 @@ pub enum GenerationError {
     },
 }
 
-impl From<CompileError> for GenerationError {
-    fn from(value: CompileError) -> Self {
-        Self::Compile(value)
-    }
-}
-
 /// Generate one of the known AVD Python models from its source schema.
 pub fn generate_python_models(
     store: &StoreSource,
     generated_class_name: &str,
 ) -> Result<String, GenerationError> {
     let schema_name = match generated_class_name {
-        "EosDesigns" | "AVDDesign" => "avd_design",
-        "EosCliConfigGen" | "EOSConfig" => "eos_config",
-        "EosDesignsFactsProtocol" => "eos_designs_facts_protocol",
-        "CvDeploy" => "cv_deploy",
+        "EosDesigns" | "AVDDesign" => crate::SchemaName::AvdDesign,
+        "EosCliConfigGen" | "EOSConfig" => crate::SchemaName::EosConfig,
+        "EosDesignsFactsProtocol" => crate::SchemaName::EosDesignsFactsProtocol,
+        "CvDeploy" => crate::SchemaName::CvDeploy,
         _ => {
             return Err(GenerationError::UnsupportedClassName {
                 class_name: generated_class_name.to_owned(),
@@ -107,7 +102,7 @@ pub fn generate_python_models(
         }
     };
     let traverser = SchemaTraverser::compile(store, schema_name)?;
-    let mut projection = PythonProjection::new(schema_name);
+    let mut projection = PythonProjection::new(schema_name.as_str());
     traverser.traverse(
         &mut projection,
         TraversalConfig {
@@ -122,7 +117,7 @@ pub fn generate_python_models(
         generated_class_name,
         Some(root_base(generated_class_name)),
     );
-    if schema_name == "avd_design" {
+    if schema_name == crate::SchemaName::AvdDesign {
         augment_eos_designs_root(traverser.compiled(), &root_node, &mut root)?;
     }
     let mut imports = ImportSet::default();
@@ -296,8 +291,7 @@ fn retained_model_reference(
         occurrence
             .pure_references()
             .find(|reference| {
-                crate::schema_name::canonical_schema_name(reference.schema_name())
-                    != model_schema_name
+                reference.schema_name().as_str() != model_schema_name
                     && !reference
                         .elements()
                         .iter()
@@ -1392,10 +1386,10 @@ fn field_name(value: &str) -> String {
 }
 
 fn class_name_from_ref(reference: &SchemaPath) -> String {
-    let root_class = match crate::schema_name::canonical_schema_name(reference.schema_name()) {
-        "avd_design" => "EosDesigns".to_owned(),
-        "eos_config" => "EosCliConfigGen".to_owned(),
-        name => class_name(name),
+    let root_class = match reference.schema_name() {
+        crate::SchemaName::AvdDesign => "EosDesigns".to_owned(),
+        crate::SchemaName::EosConfig => "EosCliConfigGen".to_owned(),
+        name => class_name(name.as_str()),
     };
     let mut parts = vec![root_class];
     for (index, element) in reference.elements().iter().enumerate() {

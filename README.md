@@ -52,9 +52,14 @@ Dynamic keys belong to the AVD Design root. Its compiled model and view keep dyn
 key declarations separate from ordinary dictionary schemas. Static keys use direct lookup;
 dynamic names are resolved from input values or schema defaults when needed.
 
-Compilation normalizes `eos_designs` and `eos_cli_config_gen` to `avd_design` and `eos_config`.
-Callers may use either spelling; a source store contains only one name from each pair.
-Source references retain their existing spelling.
+Stores accept four schemas: `avd_design`, `eos_config`, `eos_designs_facts_protocol`, and
+`cv_deploy`. Schema names and references normalize `eos_designs` and `eos_cli_config_gen`
+to `avd_design` and `eos_config` during loading. Source files may use either spelling; a source
+store contains only one name from each pair. Serialized references use canonical names.
+Rust and runtime Python APIs use `SchemaName` for schema identities. Python callers import
+it from `pyavd_utils.schema_store`, for example `SchemaName.EosConfig`. Generation APIs
+keep string arguments, which are converted alongside source-loading boundaries.
+Store documents silently skip a top-level `avd_meta_schema` entry.
 The dedicated root model uses archive format version 2.
 
 ### Python model generation

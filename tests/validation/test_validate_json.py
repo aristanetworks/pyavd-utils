@@ -1,11 +1,13 @@
 # Copyright (c) 2025-2026 Arista Networks, Inc.
 # Use of this source code is governed by the Apache License 2.0
 # that can be found in the LICENSE file.
+from collections.abc import Callable
 from json import dumps
 
 import pytest
 
-from pyavd_utils.validation import validate_json, validate_json_with_adhoc_schema
+from pyavd_utils.schema_store import SchemaName
+from pyavd_utils.validation import get_validated_data, validate_json, validate_json_with_adhoc_schema
 
 
 @pytest.mark.usefixtures("init_store")
@@ -15,7 +17,7 @@ def test_validate_json() -> None:
         (["ethernet_interfaces", "0", "name"], "The value is not unique among similar items. Conflicting item: ethernet_interfaces[1].name"),
         (["ethernet_interfaces", "1", "name"], "The value is not unique among similar items. Conflicting item: ethernet_interfaces[0].name"),
     ]
-    validation_result = validate_json('{"ethernet_interfaces": [{"name": "Ethernet1", "description": 12345}, {"name": "Ethernet1"}, {}]}', "eos_config")
+    validation_result = validate_json('{"ethernet_interfaces": [{"name": "Ethernet1", "description": 12345}, {"name": "Ethernet1"}, {}]}', SchemaName.EosConfig)
 
     assert len(validation_result.violations) == len(expected_violations)
     for violation in validation_result.violations:
@@ -45,9 +47,9 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
         "$defs": {"value": {"type": "int", "max": 1233}},
         "keys": {
             "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}},
-            "value": {"type": "int", "$ref": "adhoc#/$defs/value"},
+            "value": {"type": "int", "$ref": "cv_deploy#/$defs/value"},
         },
-        "dynamic_keys": {"node_type_keys.key": {"type": "int", "$ref": "adhoc#/$defs/value"}},
+        "dynamic_keys": {"node_type_keys.key": {"type": "int", "$ref": "cv_deploy#/$defs/value"}},
     }
 
     result = validate_json_with_adhoc_schema(dumps({"node_type_keys": [{"key": "dynamic"}], "value": 1234, "dynamic": 1234}), dumps(schema))
@@ -110,7 +112,7 @@ def test_validate_json_with_ignored_eos_config_key() -> None:
 
     # router_isis is a key from eos_config that should be ignored when validating avd_design
     config = Configuration(warn_eos_config_keys=True)
-    validation_result = validate_json('{"fabric_name": "TEST_FABRIC", "router_isis": {"instance": "ISIS_TEST"}}', "avd_design", config)
+    validation_result = validate_json('{"fabric_name": "TEST_FABRIC", "router_isis": {"instance": "ISIS_TEST"}}', SchemaName.AvdDesign, config)
 
     # Should have no violations
     assert len(validation_result.violations) == 0, f"Unexpected violations: {[(v.path, v.message) for v in validation_result.violations]}"
@@ -131,7 +133,7 @@ def test_validate_json_with_ignored_eos_config_key() -> None:
 def test_validate_json_without_config_no_warning() -> None:
     """Test that without configuration, no warnings are emitted for eos_config keys."""
     # router_isis is a key from eos_config
-    validation_result = validate_json('{"fabric_name": "TEST_FABRIC", "router_isis": {"instance": "ISIS_TEST"}}', "avd_design")
+    validation_result = validate_json('{"fabric_name": "TEST_FABRIC", "router_isis": {"instance": "ISIS_TEST"}}', SchemaName.AvdDesign)
 
     # Should have no violations
     assert len(validation_result.violations) == 0, f"Unexpected violations: {[(v.path, v.message) for v in validation_result.violations]}"
@@ -161,7 +163,7 @@ def test_validate_json_with_eos_cli_config_gen_role_keys_no_warning() -> None:
         '"eos_cli_config_gen_documentation": "docs",'
         '"read_structured_config_from_file": "file"}'
     )
-    validation_result = validate_json(json_as_str, "avd_design", config)
+    validation_result = validate_json(json_as_str, SchemaName.AvdDesign, config)
 
     # Should have no violations
     assert len(validation_result.violations) == 0, f"Unexpected violations: {[(v.path, v.message) for v in validation_result.violations]}"
@@ -197,3 +199,10 @@ def test_configuration_fields_are_writable() -> None:
     assert config.return_coercion_infos is True
     assert config.restrict_null_values is True
     assert config.warn_eos_config_keys is True
+
+
+@pytest.mark.parametrize("validate", [validate_json, get_validated_data])
+@pytest.mark.parametrize("schema_name", ["eos_config", 0, None])
+def test_validation_requires_schema_enum(validate: Callable[[str, SchemaName], object], schema_name: object) -> None:
+    with pytest.raises(TypeError, match="SchemaName"):
+        validate("{}", schema_name)  # pyright: ignore[reportArgumentType]

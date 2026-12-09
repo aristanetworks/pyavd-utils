@@ -34,6 +34,8 @@ fn already_initialized_error() -> pyo3::PyErr {
 /// Shared schema store helpers.
 #[pyo3::pymodule]
 pub(crate) mod _schema_store {
+    #[pymodule_export]
+    use avdschema::SchemaName;
     use pyo3::pyclass;
 
     use super::PathBuf;
@@ -81,12 +83,12 @@ pub(crate) mod _schema_store {
     /// General data-aware dynamic-key resolution is not supported. Lookup retains
     /// the existing empty-input behavior and its schema-default resolution rules.
     pub(crate) fn get_schema_info(
-        schema_name: &str,
+        schema_name: SchemaName,
         data_path: Vec<String>,
     ) -> PyResult<Option<SchemaInfo>> {
-        if !matches!(schema_name, "eos_config" | "avd_design") {
+        if !matches!(schema_name, SchemaName::EosConfig | SchemaName::AvdDesign) {
             return Err(PyRuntimeError::new_err(format!(
-                "Schema name '{schema_name}' is not supported by get_schema_info. Supported schema names are 'eos_config' and 'avd_design'."
+                "Schema name '{schema_name}' is not supported by get_schema_info. Supported schemas are SchemaName.EosConfig and SchemaName.AvdDesign."
             )));
         }
         get_store()?

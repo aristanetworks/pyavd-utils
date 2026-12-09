@@ -105,9 +105,13 @@ fn benchmark_get_validated_data(criterion: &mut Criterion) {
                     .unwrap()
                     .getattr("_validation")
                     .unwrap();
+                let schema_name = py
+                    .get_type::<avdschema::SchemaName>()
+                    .getattr("EosConfig")
+                    .unwrap();
                 let preflight = PyDict::new(py);
                 preflight.set_item("data_as_json", data).unwrap();
-                preflight.set_item("schema_name", "eos_config").unwrap();
+                preflight.set_item("schema_name", &schema_name).unwrap();
                 let result = module
                     .call_method("get_validated_data", (), Some(&preflight))
                     .unwrap();
@@ -147,7 +151,7 @@ fn benchmark_get_validated_data(criterion: &mut Criterion) {
                     kwargs
                         .set_item("data_as_json", std::hint::black_box(data))
                         .unwrap();
-                    kwargs.set_item("schema_name", "eos_config").unwrap();
+                    kwargs.set_item("schema_name", &schema_name).unwrap();
                     std::hint::black_box(
                         module
                             .call_method("get_validated_data", (), Some(&kwargs))
@@ -175,9 +179,13 @@ fn benchmark_validate_json(criterion: &mut Criterion) {
                     .unwrap()
                     .getattr("_validation")
                     .unwrap();
+                let schema_name = py
+                    .get_type::<avdschema::SchemaName>()
+                    .getattr("EosConfig")
+                    .unwrap();
                 let preflight = PyDict::new(py);
                 preflight.set_item("data_as_json", data).unwrap();
-                preflight.set_item("schema_name", "eos_config").unwrap();
+                preflight.set_item("schema_name", &schema_name).unwrap();
                 let result = module
                     .call_method("validate_json", (), Some(&preflight))
                     .unwrap();
@@ -191,7 +199,7 @@ fn benchmark_validate_json(criterion: &mut Criterion) {
                     kwargs
                         .set_item("data_as_json", std::hint::black_box(data))
                         .unwrap();
-                    kwargs.set_item("schema_name", "eos_config").unwrap();
+                    kwargs.set_item("schema_name", &schema_name).unwrap();
                     std::hint::black_box(
                         module
                             .call_method("validate_json", (), Some(&kwargs))

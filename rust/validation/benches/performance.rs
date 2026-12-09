@@ -7,6 +7,7 @@
 use std::hint::black_box;
 
 use avdschema::Load as _;
+use avdschema::SchemaName;
 use avdschema::Store;
 use avdschema::StoreSource;
 use criterion::Criterion;
@@ -132,7 +133,7 @@ fn benchmark_validation(criterion: &mut Criterion) {
                 usize::from(configuration.return_coercion_infos && !string_descriptions)
                     * INTERFACE_COUNT;
             let parsed_json = store
-                .validate_json(&json_input, "eos_config", Some(configuration))
+                .validate_json(&json_input, SchemaName::EosConfig, Some(configuration))
                 .expect("JSON benchmark validation must succeed");
             assert!(
                 parsed_json.input_diagnostics.is_empty(),
@@ -140,7 +141,7 @@ fn benchmark_validation(criterion: &mut Criterion) {
                 parsed_json.input_diagnostics
             );
             let parsed_yaml = store
-                .validate_yaml(&yaml_input, "eos_config", Some(configuration))
+                .validate_yaml(&yaml_input, SchemaName::EosConfig, Some(configuration))
                 .expect("YAML benchmark validation must succeed");
             assert!(
                 parsed_yaml.input_diagnostics.is_empty(),
@@ -153,10 +154,10 @@ fn benchmark_validation(criterion: &mut Criterion) {
                 "YAML benchmark must validate one document"
             );
             let preparsed_json = store
-                .validate_value(&json_value, "eos_config", Some(configuration))
+                .validate_value(&json_value, SchemaName::EosConfig, Some(configuration))
                 .expect("preparsed JSON benchmark validation must succeed");
             let preparsed_yaml = store
-                .validate_value(&yaml_value, "eos_config", Some(configuration))
+                .validate_value(&yaml_value, SchemaName::EosConfig, Some(configuration))
                 .expect("preparsed YAML benchmark validation must succeed");
             for output in [&parsed_json.document, &preparsed_json] {
                 check_diagnostics(&output.result, expected_infos);
@@ -220,7 +221,7 @@ fn benchmark_json_validation(
             bencher.iter(|| {
                 black_box(store.validate_value(
                     black_box(json_value),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(validate_only)),
                 ))
             });
@@ -232,7 +233,7 @@ fn benchmark_json_validation(
             bencher.iter(|| {
                 black_box(store.validate_value(
                     black_box(json_value),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(return_coerced)),
                 ))
             });
@@ -244,7 +245,7 @@ fn benchmark_json_validation(
             bencher.iter(|| {
                 black_box(store.validate_json(
                     black_box(json_input),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(validate_only)),
                 ))
             });
@@ -256,7 +257,7 @@ fn benchmark_json_validation(
             bencher.iter(|| {
                 black_box(store.validate_json(
                     black_box(json_input),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(return_coerced)),
                 ))
             });
@@ -279,7 +280,7 @@ fn benchmark_yaml_validation(
             bencher.iter(|| {
                 black_box(store.validate_value(
                     black_box(yaml_value),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(validate_only)),
                 ))
             });
@@ -291,7 +292,7 @@ fn benchmark_yaml_validation(
             bencher.iter(|| {
                 black_box(store.validate_value(
                     black_box(yaml_value),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(return_coerced)),
                 ))
             });
@@ -303,7 +304,7 @@ fn benchmark_yaml_validation(
             bencher.iter(|| {
                 black_box(store.validate_yaml(
                     black_box(yaml_input),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(validate_only)),
                 ))
             });
@@ -315,7 +316,7 @@ fn benchmark_yaml_validation(
             bencher.iter(|| {
                 black_box(store.validate_yaml(
                     black_box(yaml_input),
-                    black_box("eos_config"),
+                    black_box(SchemaName::EosConfig),
                     black_box(Some(return_coerced)),
                 ))
             });
@@ -330,6 +331,8 @@ fn benchmark_yaml_validation(
     reason = "benchmark setup must fail loudly when generated fixtures are invalid"
 )]
 fn benchmark_key_paths(criterion: &mut Criterion) {
+    use avdschema::SchemaName::AvdDesign;
+    use avdschema::SchemaName::EosConfig;
     use serde_json::json;
 
     let fields: serde_json::Map<_, _> = (0..64)
@@ -366,10 +369,10 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
     }
     dynamic.insert("network_services_keys".to_owned(), json!(dynamic_names));
     let cases = [
-        ("avd_static", "avd_design", json!({"fabric_name": "BENCH"})),
-        ("static_wide", "eos_config", json!({"settings": values})),
-        ("static_nested", "eos_config", json!({"rows": rows})),
-        ("dynamic", "avd_design", json!(dynamic)),
+        ("avd_static", AvdDesign, json!({"fabric_name": "BENCH"})),
+        ("static_wide", EosConfig, json!({"settings": values})),
+        ("static_nested", EosConfig, json!({"rows": rows})),
+        ("dynamic", AvdDesign, json!(dynamic)),
     ];
     for (case, schema_name, json_value) in cases {
         let (documents, errors) = yaml_parser::parse(&json_value.to_string());

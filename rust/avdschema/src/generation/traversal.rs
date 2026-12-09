@@ -222,27 +222,23 @@ impl<'a> SchemaTraverser<'a> {
     /// Compile the selected schema and prepare it for one or more traversals.
     pub(crate) fn compile(
         source: &'a StoreSource,
-        schema_name: &'a str,
+        schema_name: crate::SchemaName,
     ) -> Result<Self, CompileError> {
-        let schema_name =
-            crate::SchemaName::new(schema_name).map_err(CompileError::InvalidSchemaName)?;
-        let compiled = CompiledStore::compile_schema(source, &schema_name)?;
-        let root_source =
-            source
-                .get(schema_name.as_str())
-                .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(schema_name.clone()),
-                    reference: SchemaPath::root(schema_name.clone()),
-                    error: error.into(),
-                })?;
-        let root_id = *compiled
-            .roots
-            .get(crate::schema_name::canonical_schema_name(
-                schema_name.as_str(),
-            ))
-            .ok_or_else(|| SchemaDiagnostic::StructuralCycle {
-                schema_path: SchemaPath::root(schema_name.clone()),
+        let compiled = CompiledStore::compile_schema(source, schema_name)?;
+        let root_source = source
+            .get(schema_name)
+            .map_err(|error| SchemaDiagnostic::Reference {
+                schema_path: SchemaPath::root(schema_name),
+                reference: SchemaPath::root(schema_name),
+                error: error.into(),
             })?;
+        let root_id =
+            *compiled
+                .roots
+                .get(&schema_name)
+                .ok_or_else(|| SchemaDiagnostic::StructuralCycle {
+                    schema_path: SchemaPath::root(schema_name),
+                })?;
         Ok(Self {
             source,
             compiled,
@@ -266,7 +262,7 @@ impl<'a> SchemaTraverser<'a> {
         self.visit(
             &[SourceLayer::root(self.root_source)],
             self.root_id,
-            SchemaPath::root(self.schema_name.clone()),
+            SchemaPath::root(self.schema_name),
             visitor,
             config,
         )
@@ -546,21 +542,22 @@ mod tests {
     fn traversal_preserves_occurrence_context_and_honors_skips() {
         let store = StoreSource::from_json(
             r#"{
-                "shared": {
+                "cv_deploy": {
                     "type": "dict",
                     "keys": {"value": {"type": "str"}}
                 },
-                "model": {
+                "eos_designs_facts_protocol": {
                     "type": "dict",
                     "keys": {
-                        "first": {"type": "dict", "$ref": "shared#"},
-                        "second": {"type": "dict", "$ref": "shared#"}
+                        "first": {"type": "dict", "$ref": "cv_deploy#"},
+                        "second": {"type": "dict", "$ref": "cv_deploy#"}
                     }
                 }
             }"#,
         )
         .unwrap();
-        let traverser = SchemaTraverser::compile(&store, "model").unwrap();
+        let traverser =
+            SchemaTraverser::compile(&store, crate::SchemaName::EosDesignsFactsProtocol).unwrap();
         let mut visitor = RecordingVisitor::default();
 
         traverser
@@ -576,21 +573,28 @@ mod tests {
         assert_eq!(
             visitor.visits,
             vec![
-                (SchemaPath::root("model".parse().unwrap()), Vec::new()),
                 (
-                    SchemaPath::root("model".parse().unwrap()).child(SchemaPathElement::Key {
-                        key: "first".parse().unwrap(),
-                    }),
-                    vec!["shared#".to_owned()],
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap()),
+                    Vec::new()
                 ),
                 (
-                    SchemaPath::root("model".parse().unwrap()).child(SchemaPathElement::Key {
-                        key: "second".parse().unwrap(),
-                    }),
-                    vec!["shared#".to_owned()],
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap()).child(
+                        SchemaPathElement::Key {
+                            key: "first".parse().unwrap(),
+                        }
+                    ),
+                    vec!["cv_deploy#".to_owned()],
                 ),
                 (
-                    SchemaPath::root("model".parse().unwrap())
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap()).child(
+                        SchemaPathElement::Key {
+                            key: "second".parse().unwrap(),
+                        }
+                    ),
+                    vec!["cv_deploy#".to_owned()],
+                ),
+                (
+                    SchemaPath::root("eos_designs_facts_protocol".parse().unwrap())
                         .child(SchemaPathElement::Key {
                             key: "second".parse().unwrap(),
                         })

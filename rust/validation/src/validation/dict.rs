@@ -1646,7 +1646,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have warnings for key1 and key2
@@ -1673,7 +1673,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings
@@ -1694,7 +1694,7 @@ mod tests {
 
         // Don't set warn_eos_config_keys since we're validating eos_config
         let mut ctx = Context::new(None);
-        let schema = store.get("eos_config").unwrap();
+        let schema = store.get(avdschema::SchemaName::EosConfig).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings
@@ -1715,7 +1715,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings since key3 exists in both schemas
@@ -1743,7 +1743,7 @@ mod tests {
             ..Default::default()
         };
         let mut ctx = Context::new(Some(&configuration));
-        let schema = store.get("avd_design").unwrap();
+        let schema = store.get(avdschema::SchemaName::AvdDesign).unwrap();
         let _ = schema.validate(&input, &mut ctx);
 
         // Should have no warnings - these special keys are silently ignored
@@ -1834,8 +1834,8 @@ mod tests {
             "avd_design": {"type": "dict", "keys": {
                 "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
             }, "dynamic_keys": {"node_type_keys.key": {"type": "int"}}},
-            "other": {"type": "dict", "$ref": "avd_design#"},
-            "container": {"type": "dict", "keys": {"nested": {"type": "dict", "$ref": "avd_design#"}}}
+            "cv_deploy": {"type": "dict", "$ref": "avd_design#"},
+            "eos_designs_facts_protocol": {"type": "dict", "keys": {"nested": {"type": "dict", "$ref": "avd_design#"}}}
         }"#).unwrap();
         for (root, nested, expected) in [
             (
@@ -1854,8 +1854,12 @@ mod tests {
                     found: Type::List,
                 },
             ),
-            ("other", false, Violation::UnexpectedKey()),
-            ("container", true, Violation::UnexpectedKey()),
+            ("cv_deploy", false, Violation::UnexpectedKey()),
+            (
+                "eos_designs_facts_protocol",
+                true,
+                Violation::UnexpectedKey(),
+            ),
         ] {
             let value = serde_json::json!({"node_type_keys": [{"key": "dynamic"}], "dynamic": []});
             let value = if nested {
@@ -1866,11 +1870,19 @@ mod tests {
             let (yaml, parse_errors) = parse(&value.to_string());
             assert_eq!(parse_errors.as_slice(), []);
             for result in [
-                crate::validation::store::StoreValidate::validate_value(&store, &value, root, None)
-                    .unwrap()
-                    .result,
                 crate::validation::store::StoreValidate::validate_value(
-                    &store, &yaml[0], root, None,
+                    &store,
+                    &value,
+                    root.parse().unwrap(),
+                    None,
+                )
+                .unwrap()
+                .result,
+                crate::validation::store::StoreValidate::validate_value(
+                    &store,
+                    &yaml[0],
+                    root.parse().unwrap(),
+                    None,
                 )
                 .unwrap()
                 .result,

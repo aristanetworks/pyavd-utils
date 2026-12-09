@@ -336,7 +336,8 @@ impl<'context, 'store> Validator<'context, 'store> {
 
         let eos_config_schema = if state.path.is_empty()
             && self.context.configuration.warn_eos_config_keys
-            && let Some(SchemaView::Dict(eos_config_schema)) = self.schema_store.get("eos_config")
+            && let Some(SchemaView::Dict(eos_config_schema)) =
+                self.schema_store.get(avdschema::SchemaName::EosConfig)
         {
             Some(eos_config_schema)
         } else {

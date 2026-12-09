@@ -37,6 +37,7 @@ pub mod schema {
     pub use avdschema::DictView;
     pub use avdschema::IntView;
     pub use avdschema::ListView;
+    pub use avdschema::SchemaName;
     pub use avdschema::SchemaPathError;
     pub use avdschema::SchemaValueView;
     pub use avdschema::SchemaView;
@@ -85,6 +86,7 @@ mod tests {
     use super::schema::DynamicKeyOverrides;
     use super::schema::IntView;
     use super::schema::ListView;
+    use super::schema::SchemaName;
     use super::schema::SchemaPathError;
     use super::schema::SchemaValueView;
     use super::schema::SchemaView;
@@ -117,7 +119,7 @@ mod tests {
         let _ = emit_events("key: value\n");
 
         if let (Ok(store), Some(document)) = (store, documents.first()) {
-            let _ = store.get_schema_from_path("schema", &[], &document.value, None);
+            let _ = store.get_schema_from_path(SchemaName::AvdDesign, &[], &document.value, None);
         }
 
         // Keep the exact imported LSP surface type-checked, including traits

@@ -13,6 +13,7 @@ pub(crate) mod _validation {
     use ::validation::StoreValidate as _;
     use ::validation::StoreValidateInput as _;
     use ::validation::feedback::InputDiagnostic;
+    use avdschema::SchemaName;
     use avdschema::Store;
     use avdschema::StoreSource;
     use log::debug;
@@ -24,8 +25,8 @@ pub(crate) mod _validation {
 
     use crate::schema_store::get_store;
 
-    // The synthetic name must satisfy the reference grammar so root definitions are addressable.
-    const ADHOC_SCHEMA_NAME: &str = "adhoc";
+    // Use a supported schema identity for locally compiled definitions.
+    const ADHOC_SCHEMA_NAME: SchemaName = SchemaName::CvDeploy;
 
     fn invalid_json_in_data_err(message: impl std::fmt::Display) -> pyo3::PyErr {
         PyRuntimeError::new_err(format!("Invalid JSON in data: {message}"))
@@ -224,7 +225,7 @@ pub(crate) mod _validation {
     #[pyo3(signature = (data_as_json, schema_name, configuration=None))]
     pub(crate) fn validate_json(
         data_as_json: &str,
-        schema_name: &str,
+        schema_name: SchemaName,
         configuration: Option<Configuration>,
     ) -> PyResult<ValidationResult> {
         let config = configuration.map(Into::into);
@@ -244,7 +245,7 @@ pub(crate) mod _validation {
     pub(crate) fn get_validated_data(
         py: pyo3::Python<'_>,
         data_as_json: &str,
-        schema_name: &str,
+        schema_name: SchemaName,
         configuration: Option<Configuration>,
     ) -> PyResult<ValidatedDataResult> {
         debug!("python_bindings::get_validated_data Begin");

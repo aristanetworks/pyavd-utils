@@ -94,6 +94,7 @@ dependencies = [
  "indexmap 2.14.2",
  "mmap-guard",
  "ordermap",
+ "pyo3",
  "regex-automata",
  "rkyv",
  "schema-data",
