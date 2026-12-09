@@ -20,39 +20,8 @@ class SchemaName:
     def __int__(self) -> int: ...
 
 @final
-class DynamicKeySource:
-    """AVD Design declarations supplying dynamic-key schemas."""
-
-    NodeTypes: ClassVar[DynamicKeySource]
-    CustomNodeTypes: ClassVar[DynamicKeySource]
-    ConnectedEndpoints: ClassVar[DynamicKeySource]
-    CustomConnectedEndpoints: ClassVar[DynamicKeySource]
-    NetworkServices: ClassVar[DynamicKeySource]
-
-    def __eq__(self, other: object) -> bool: ...
-    def __hash__(self) -> int: ...
-    def __int__(self) -> int: ...
-
-class RootKeySource:
-    """How a non-static AVD Design root key selects its schema."""
-
-    Dynamic: ClassVar[type[_DynamicRootKeySource]]
-
-class _DynamicRootKeySource(RootKeySource):
-    """Selection supplied by a dynamic-key declaration."""
-
-    def __init__(self, dynamic_key_source: DynamicKeySource) -> None: ...
-    @property
-    def dynamic_key_source(self) -> DynamicKeySource: ...
-    def __eq__(self, other: object) -> bool: ...
-
-class ResolvedRootKey:
-    """Immutable schema selection record without store-local identifiers."""
-
-    def __init__(self, source: RootKeySource) -> None: ...
-    @property
-    def source(self) -> RootKeySource:
-        """How this concrete root key selected its schema."""
+class ResolvedRootKeys:
+    """Opaque Rust-owned root schema selections returned by validation."""
 
 class SchemaInfo:
     """Minimal metadata for a resolved schema node."""
@@ -68,7 +37,7 @@ class SchemaInfo:
 def get_schema_info(
     schema_name: SchemaName,
     data_path: list[str],
-    resolved_root_keys: dict[str, ResolvedRootKey] | None = None,
+    resolved_root_keys: ResolvedRootKeys | None = None,
 ) -> SchemaInfo | None:
     """
     Return minimal metadata for the schema at the given data path, or None if unresolved.
@@ -84,13 +53,12 @@ def get_schema_info(
         schema_name: The name of the schema to inspect.
         data_path: Path to the data model node. Numeric strings traverse list items;
             an empty path returns metadata for the root dictionary.
-        resolved_root_keys: Typed root-key selections from a validation result for the same
-            schema root and version. When supplied, uses these selections without inspecting
-            input data or resolving defaults. An empty map disables dynamic-key lookup.
-            Static keys always take precedence; undeclared sources and removed schemas do not resolve.
+        resolved_root_keys: Opaque selections from validation against the same schema root.
+            Lookup borrows the Rust selections without inspecting input data or resolving
+            defaults. Static keys take precedence; removed schemas do not resolve.
 
     Raises:
-        TypeError: If the mapping's values are not ResolvedRootKey records.
+        TypeError: If resolved_root_keys is not a ResolvedRootKeys handle.
         RuntimeError: If the shared schema store has not been initialized, if the schema name is
             not supported, or if schema resolution fails for reasons other than an unresolved
             schema path. Schema walk failures, such as unresolved nested-list paths, return None.

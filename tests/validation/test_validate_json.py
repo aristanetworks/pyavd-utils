@@ -6,7 +6,7 @@ from json import dumps
 
 import pytest
 
-from pyavd_utils.schema_store import SchemaName
+from pyavd_utils.schema_store import ResolvedRootKeys, SchemaName
 from pyavd_utils.validation import get_validated_data, validate_json, validate_json_with_adhoc_schema
 
 
@@ -61,7 +61,7 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
     }
     assert not result.deprecations
     assert not result.ignored_eos_config_keys
-    assert not result.resolved_root_keys
+    assert isinstance(result.resolved_root_keys, ResolvedRootKeys)
 
 
 def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:

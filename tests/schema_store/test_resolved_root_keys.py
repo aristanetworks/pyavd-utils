@@ -23,23 +23,26 @@ from pathlib import Path
 
 import pytest
 
-from pyavd_utils.schema_store import (
-    DynamicKeySource, ResolvedRootKey, RootKeySource, SchemaName,
-    get_schema_info, init_store_from_file,
-)
+from pyavd_utils.schema_store import ResolvedRootKeys, SchemaName, get_schema_info, init_store_from_file
 from pyavd_utils.validation import get_validated_data, validate_json
 from pyavd_utils_gen.schema_store import compile_schema_archive
 
+source_items = {"type": "dict", "keys": {"key": {"type": "str"}}}
+selected_schema = {
+    "type": "list", "primary_key": "name", "items": {
+        "type": "dict", "keys": {"name": {"type": "str"}}
+    }
+}
 schema = {
     "type": "dict",
     "keys": {
-        "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}},
+        "node_type_keys": {"type": "list", "items": source_items},
+        "custom_node_type_keys": {"type": "list", "items": source_items, "default": [{"key": "default_nodes"}]},
     },
-    "dynamic_keys": {"node_type_keys.key": {
-        "type": "list", "primary_key": "name", "items": {
-            "type": "dict", "keys": {"name": {"type": "str"}}
-        }
-    }},
+    "dynamic_keys": {
+        "node_type_keys.key": selected_schema,
+        "custom_node_type_keys.key": selected_schema,
+    },
 }
 directory = Path(sys.argv[1])
 source, archive = directory / "schemas.json", directory / "schemas.rkyv"
@@ -48,47 +51,42 @@ compile_schema_archive(source, archive)
 init_store_from_file(archive)
 document = json.dumps({
     "node_type_keys": [{"key": "nodes"}],
+    "custom_node_type_keys": [],
     "nodes": [{"name": "leaf"}],
 })
 result = validate_json(document, SchemaName.AvdDesign)
-expected = {"nodes": ResolvedRootKey(RootKeySource.Dynamic(DynamicKeySource.NodeTypes))}
 assert not result.violations
-assert result.resolved_root_keys == expected
-assert get_validated_data(document, SchemaName.AvdDesign).validation_result.resolved_root_keys == expected
-selection = result.resolved_root_keys["nodes"]
-assert isinstance(selection, ResolvedRootKey)
-assert isinstance(selection.source, RootKeySource)
-assert isinstance(selection.source, RootKeySource.Dynamic)
-assert selection.source.dynamic_key_source == DynamicKeySource.NodeTypes
-assert not hasattr(selection, "schema_id")
-assert not hasattr(selection.source, "schema_id")
-assert not hasattr(result, "resolved_dynamic_keys")
-assert "NodeTypes" in repr(selection)
+selections = result.resolved_root_keys
+assert isinstance(selections, ResolvedRootKeys)
+with pytest.raises(TypeError):
+    ResolvedRootKeys()
+with pytest.raises(TypeError):
+    selections["nodes"]
 with pytest.raises(AttributeError):
-    selection.source = RootKeySource.Dynamic(DynamicKeySource.NetworkServices)
-with pytest.raises(AttributeError):
-    selection.source.dynamic_key_source = DynamicKeySource.NetworkServices
-info = get_schema_info(SchemaName.AvdDesign, ["nodes"], resolved_root_keys=result.resolved_root_keys)
+    result.resolved_root_keys = selections
+with pytest.raises(TypeError):
+    get_schema_info(SchemaName.AvdDesign, ["nodes"], {})
+info = get_schema_info(SchemaName.AvdDesign, ["nodes"], selections)
 assert (info.schema_type, info.primary_key) == ("list", "name")
-info = get_schema_info(SchemaName.AvdDesign, ["nodes", "0", "name"], resolved_root_keys=result.resolved_root_keys)
+info = get_schema_info(SchemaName.AvdDesign, ["nodes", "0", "name"], selections)
 assert (info.schema_type, info.primary_key) == ("str", None)
-assert get_schema_info(SchemaName.AvdDesign, ["nodes"], {}) is None
-for payload in [{}, {"nodes": None}]:
-    document_without_payload = json.dumps({"node_type_keys": [{"key": "nodes"}], **payload})
-    selections = validate_json(document_without_payload, SchemaName.AvdDesign).resolved_root_keys
-    assert selections == expected
-    assert get_schema_info(SchemaName.AvdDesign, ["nodes"], selections).primary_key == "name"
-static_info = get_schema_info(SchemaName.AvdDesign, ["node_type_keys"], {"node_type_keys": expected["nodes"]})
+assert get_schema_info(SchemaName.AvdDesign, ["unknown"], selections) is None
+coerced_selections = get_validated_data(document, SchemaName.AvdDesign).validation_result.resolved_root_keys
+assert get_schema_info(SchemaName.AvdDesign, ["nodes"], coerced_selections).primary_key == "name"
+for payload in [{}, {"nodes": None}, {"nodes": False}]:
+    other_document = json.dumps({"node_type_keys": [{"key": "nodes"}], **payload})
+    other_selections = validate_json(other_document, SchemaName.AvdDesign).resolved_root_keys
+    assert get_schema_info(SchemaName.AvdDesign, ["nodes"], other_selections).primary_key == "name"
+empty_selections = validate_json(
+    '{"node_type_keys": [], "custom_node_type_keys": []}', SchemaName.AvdDesign
+).resolved_root_keys
+assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"]).primary_key == "name"
+assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"], empty_selections) is None
+static_info = get_schema_info(SchemaName.AvdDesign, ["node_type_keys"], selections)
 assert (static_info.schema_type, static_info.primary_key) == ("list", None)
-with pytest.raises(TypeError):
-    RootKeySource.Dynamic("node_type_keys.key")
-with pytest.raises(TypeError):
-    get_schema_info(SchemaName.AvdDesign, ["nodes"], {"nodes": "node_type_keys.key"})
-for source in [DynamicKeySource.NodeTypes, DynamicKeySource.CustomNodeTypes,
-               DynamicKeySource.ConnectedEndpoints, DynamicKeySource.CustomConnectedEndpoints,
-               DynamicKeySource.NetworkServices]:
-    info = get_schema_info(SchemaName.AvdDesign, ["nodes"], {"nodes": ResolvedRootKey(RootKeySource.Dynamic(source))})
-    assert (info is not None) == (source == DynamicKeySource.NodeTypes)
+del result, document
+assert get_schema_info(SchemaName.AvdDesign, ["nodes"], selections).primary_key == "name"
+
 """
     result = subprocess.run([sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, check=False)  # noqa: S603
     assert result.returncode == 0, result.stdout + result.stderr

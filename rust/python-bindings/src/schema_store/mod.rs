@@ -34,14 +34,12 @@ fn already_initialized_error() -> pyo3::PyErr {
 /// Shared schema store helpers.
 #[pyo3::pymodule]
 pub(crate) mod _schema_store {
-    #[pymodule_export]
-    use avdschema::DynamicKeySource;
-    #[pymodule_export]
-    use avdschema::RootKeySource;
+    use std::sync::Arc;
+
     #[pymodule_export]
     use avdschema::SchemaName;
+    use pyo3::PyRef;
     use pyo3::pyclass;
-    use pyo3::pymethods;
 
     use super::PathBuf;
     use super::PyResult;
@@ -60,28 +58,14 @@ pub(crate) mod _schema_store {
         pub primary_key: Option<String>,
     }
 
-    /// Root schema selection metadata without store-local identifiers.
-    #[pyclass(
-        from_py_object,
-        frozen,
-        eq,
-        get_all,
-        module = "pyavd_utils.schema_store"
-    )]
-    #[derive(Clone, Debug, PartialEq, Eq, derive_more::From)]
-    pub(crate) struct ResolvedRootKey {
-        source: RootKeySource,
-    }
+    /// Opaque root schema selections retained by validation.
+    #[pyclass(frozen, module = "pyavd_utils.schema_store")]
+    #[derive(Clone, Debug, Default, derive_more::From)]
+    pub(crate) struct ResolvedRootKeys(Arc<avdschema::ResolvedRootKeys>);
 
-    #[pymethods]
-    impl ResolvedRootKey {
-        #[new]
-        fn new(source: RootKeySource) -> Self {
-            source.into()
-        }
-
-        fn __repr__(&self) -> String {
-            format!("ResolvedRootKey(source={:?})", self.source)
+    impl ResolvedRootKeys {
+        pub(crate) fn as_map(&self) -> &avdschema::ResolvedRootKeys {
+            &self.0
         }
     }
 
@@ -110,13 +94,13 @@ pub(crate) mod _schema_store {
     #[pyfunction]
     /// Return minimal schema metadata at the given data path.
     ///
-    /// A validation result's records resolve root keys without the input document.
-    /// Without a map, lookup retains the empty-input schema-default resolution rules.
+    /// Validation's opaque selections resolve root keys without the input document.
+    /// Without selections, lookup retains the empty-input schema-default resolution rules.
     #[pyo3(signature = (schema_name, data_path, resolved_root_keys=None))]
     pub(crate) fn get_schema_info(
         schema_name: SchemaName,
         data_path: Vec<String>,
-        resolved_root_keys: Option<std::collections::BTreeMap<String, ResolvedRootKey>>,
+        resolved_root_keys: Option<PyRef<'_, ResolvedRootKeys>>,
     ) -> PyResult<Option<SchemaInfo>> {
         if !matches!(schema_name, SchemaName::EosConfig | SchemaName::AvdDesign) {
             return Err(PyRuntimeError::new_err(format!(
@@ -124,27 +108,12 @@ pub(crate) mod _schema_store {
             )));
         }
         let store = get_store()?;
-        let root = match store.get(schema_name) {
-            Some(avdschema::SchemaView::AvdDesignRoot(root)) => Some(root),
-            _ => None,
-        };
-        let resolved_root_keys = resolved_root_keys.map(|map| {
-            map.into_iter()
-                .filter_map(|(key, selection)| {
-                    let RootKeySource::Dynamic { dynamic_key_source } = selection.source;
-                    let schema = root?.dynamic_key(dynamic_key_source)?;
-                    Some((
-                        key,
-                        avdschema::ResolvedRootKey {
-                            source: selection.source,
-                            schema_id: schema.id(),
-                        },
-                    ))
-                })
-                .collect()
-        });
         store
-            .get_schema_info(schema_name, &data_path, resolved_root_keys.as_ref())
+            .get_schema_info(
+                schema_name,
+                &data_path,
+                resolved_root_keys.as_deref().map(ResolvedRootKeys::as_map),
+            )
             .map(|info| {
                 info.map(|info| SchemaInfo {
                     schema_type: info.schema_type,

@@ -36,10 +36,6 @@ pub type ResolvedRootKeys = OrderMap<String, ResolvedRootKey>;
 /// This describes schema selection only. Unknown keys that are allowed or invalid have no
 /// schema selection and are not represented here.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, derive_more::From)]
-#[cfg_attr(
-    feature = "python",
-    pyo3::pyclass(frozen, eq, from_py_object, module = "pyavd_utils.schema_store")
-)]
 pub enum RootKeySource {
     /// A concrete name selected through an AVD dynamic-key declaration.
     Dynamic {

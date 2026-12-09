@@ -84,11 +84,11 @@ External callers should use the public wrapper modules.
 
 ## Resolved root keys
 
-Validation results retain non-static root schema selections as immutable typed
-records. Dynamic declarations currently supply these selections:
+Validation results retain non-static root schema selections in an opaque Rust-owned
+handle. Pass it to schema lookup without retaining the validated input:
 
 ```python
-from pyavd_utils.schema_store import DynamicKeySource, RootKeySource, SchemaName, get_schema_info
+from pyavd_utils.schema_store import SchemaName, get_schema_info
 from pyavd_utils.validation import validate_json
 
 # Initialize the store first, then validate a document declaring the corporate root.
@@ -96,18 +96,15 @@ result = validate_json(
     '{"network_services_keys": [{"name": "corporate"}], "corporate": []}',
     SchemaName.AvdDesign,
 )
-selection = result.resolved_root_keys["corporate"]
-assert isinstance(selection.source, RootKeySource.Dynamic)
-assert selection.source.dynamic_key_source == DynamicKeySource.NetworkServices
 info = get_schema_info(SchemaName.AvdDesign, ["corporate"], resolved_root_keys=result.resolved_root_keys)
 ```
 
-`RootKeySource.Dynamic` carries a `DynamicKeySource` enum member identifying the
-declaration. These types are imported from `pyavd_utils.schema_store`. Store-local
-schema IDs stay internal. Pass results back with the same schema root and version.
-Static keys take precedence. Selected names are retained even when their payload
-is absent or null; allowed and invalid unknown keys have no schema selection and
-are excluded. Prefix-based custom structured configuration is not resolved yet.
+`ResolvedRootKeys` is imported from `pyavd_utils.schema_store` for type annotations.
+Its keys, sources and schema IDs remain in Rust; lookup borrows the original map.
+Use the handle with the same schema root that produced it. Static keys take precedence.
+Selected names are retained even when their payload is absent or null; allowed and
+invalid unknown keys have no schema selection and are excluded. Prefix-based custom
+structured configuration is not resolved yet.
 
 ## Documentation sources
 

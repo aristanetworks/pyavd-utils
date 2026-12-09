@@ -14,7 +14,13 @@ use crate::validation::first_input_diagnostic_as_pyerr;
 #[test]
 fn validation_result_from_validation_result_maps_violation() {
     let result = ::validation::ValidationResult {
-        resolved_root_keys: ResolvedRootKeys::default(),
+        resolved_root_keys: ResolvedRootKeys::from_iter([(
+            "nodes".to_owned(),
+            avdschema::ResolvedRootKey {
+                source: avdschema::DynamicKeySource::NodeTypes.into(),
+                schema_id: avdschema::SchemaId::List(7),
+            },
+        )]),
         errors: vec![::validation::feedback::Feedback {
             source: Some("fixture-a".into()),
             path: vec!["foo".into()].into(),
@@ -27,6 +33,17 @@ fn validation_result_from_validation_result_maps_violation() {
 
     let py_result = ValidationResult::from_validation_result(result).unwrap();
 
+    let selections = py_result.resolved_root_keys.as_map();
+    assert_eq!(selections.len(), 1);
+    assert_eq!(selections["nodes"].schema_id, avdschema::SchemaId::List(7));
+    assert_eq!(
+        selections["nodes"].source,
+        avdschema::DynamicKeySource::NodeTypes.into()
+    );
+    assert!(std::ptr::eq(
+        selections,
+        py_result.clone().resolved_root_keys.as_map(),
+    ));
     assert_eq!(py_result.violations.len(), 1);
     assert_eq!(py_result.violations[0].path, vec!["foo"]);
     assert_eq!(py_result.violations[0].message, "Invalid key.");

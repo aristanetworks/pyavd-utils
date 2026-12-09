@@ -16,6 +16,8 @@ pub(crate) mod _validation {
     use avdschema::SchemaName;
     use avdschema::Store;
     use avdschema::StoreSource;
+    use std::sync::Arc;
+
     use log::debug;
     use pyo3::PyResult;
     use pyo3::exceptions::PyRuntimeError;
@@ -23,7 +25,7 @@ pub(crate) mod _validation {
     use pyo3::pyfunction;
     use pyo3::pymethods;
 
-    use crate::schema_store::_schema_store::ResolvedRootKey;
+    use crate::schema_store::_schema_store::ResolvedRootKeys;
     use crate::schema_store::get_store;
 
     // Use a supported schema identity for locally compiled definitions.
@@ -133,8 +135,8 @@ pub(crate) mod _validation {
     #[pyclass(from_py_object, frozen, get_all)]
     #[derive(Clone, Default)]
     pub(crate) struct ValidationResult {
-        /// Concrete root keys mapped to typed schema selection records.
-        pub resolved_root_keys: std::collections::HashMap<String, ResolvedRootKey>,
+        /// Opaque root schema selections for subsequent lookup.
+        pub resolved_root_keys: ResolvedRootKeys,
         pub violations: Vec<Violation>,
         pub deprecations: Vec<Deprecation>,
         pub ignored_eos_config_keys: Vec<IgnoredEosConfigKey>,
@@ -145,12 +147,10 @@ pub(crate) mod _validation {
             value: ::validation::ValidationResult,
         ) -> PyResult<ValidationResult> {
             let mut result = ValidationResult {
-                resolved_root_keys: value
-                    .resolved_root_keys
-                    .into_iter()
-                    .map(|(key, resolved)| (key, ResolvedRootKey::from(resolved.source)))
-                    .collect(),
-                ..Default::default()
+                resolved_root_keys: Arc::new(value.resolved_root_keys).into(),
+                violations: Vec::new(),
+                deprecations: Vec::new(),
+                ignored_eos_config_keys: Vec::new(),
             };
             for feedback in value.errors {
                 let source = feedback.source;

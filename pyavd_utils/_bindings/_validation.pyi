@@ -3,7 +3,7 @@
 # that can be found in the LICENSE file.
 # Including docstrings since that is why we want this. Also allowing bad name style to match pyo3 output.
 # ruff: noqa: PYI021
-from pyavd_utils.schema_store import ResolvedRootKey as _ResolvedRootKey
+from pyavd_utils.schema_store import ResolvedRootKeys as _ResolvedRootKeys
 from pyavd_utils.schema_store import SchemaName as _SchemaName
 
 class Configuration:
@@ -90,17 +90,15 @@ class ValidationResult:
     violations: list[Violation]
     deprecations: list[Deprecation]
     ignored_eos_config_keys: list[IgnoredEosConfigKey]
-    resolved_root_keys: dict[str, _ResolvedRootKey]
-    """
-    Concrete non-static root keys mapped to typed schema selection records.
+    @property
+    def resolved_root_keys(self) -> _ResolvedRootKeys:
+        """
+        Opaque Rust-owned selections for subsequent schema lookup.
 
-    Includes selected names whose payload is absent or null, but excludes static keys and removed
-    dynamic schemas. Available independently of coercion and even when validation reports errors;
-    it describes schema selection, not successful validation. Allowed and invalid unknown keys
-    are not schema selections and are excluded. Store-local schema identifiers are not exposed.
-    Use with the same schema root and
-    version that produced it, for example when calling schema_store.get_schema_info.
-    """
+        Pass this handle to schema_store.get_schema_info with the same schema root. It retains
+        selected names even when their payload is absent or null, including when validation reports
+        errors. The underlying keys, sources and schema identifiers stay in Rust.
+        """
 
 class ValidatedDataResult:
     """Result of data validation including the validated data as JSON."""
