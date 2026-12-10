@@ -256,6 +256,9 @@ impl CompiledStore {
     }
 
     /// Compile one named root and only the schema nodes reachable from it.
+    ///
+    /// AVD Design compilation supports generation without binding EOS Config.
+    /// Use [`crate::Store::compile`] to build an AVD Design runtime store.
     pub fn compile_schema(
         store: &StoreSource,
         schema_name: crate::SchemaName,

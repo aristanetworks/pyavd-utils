@@ -117,10 +117,15 @@ impl Store {
     }
 
     /// Compile one named root and its reachable schema nodes into owned bytes.
+    ///
+    /// AVD Design requires EOS Config at runtime. Use [`Self::compile`] for AVD Design.
     pub fn compile_schema(
         source: &StoreSource,
         schema_name: crate::SchemaName,
     ) -> Result<Self, StoreError> {
+        if schema_name == crate::SchemaName::AvdDesign {
+            return Err(StoreError::AvdDesignRequiresFullStore);
+        }
         let bytes = CompiledStore::compile_schema(source, schema_name)?.to_bytes()?;
         Self::from_bytes(ArchiveBytes::Owned(bytes))
     }
@@ -193,6 +198,11 @@ impl Store {
 /// Error returned while compiling, loading, or validating a compiled schema store.
 #[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum StoreError {
+    /// AVD Design runtime compilation requires a full store containing EOS Config.
+    #[display(
+        "AVD Design requires EOS Config; use Store::compile instead of Store::compile_schema"
+    )]
+    AvdDesignRequiresFullStore,
     /// The bytes do not carry the compiled-schema archive magic header.
     #[display("Input is not a compiled AVD schema archive")]
     NotArchive,
@@ -374,6 +384,11 @@ mod tests {
         }"#,
         )
         .unwrap();
+        assert!(matches!(
+            Store::compile_schema(&source, crate::SchemaName::AvdDesign),
+            Err(StoreError::AvdDesignRequiresFullStore)
+        ));
+        assert!(Store::compile_schema(&source, crate::SchemaName::EosConfig).is_ok());
         let compiled = CompiledStore::compile(&source).unwrap();
         let store = Store::from_bytes(ArchiveBytes::Owned(compiled.to_bytes().unwrap())).unwrap();
         let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
