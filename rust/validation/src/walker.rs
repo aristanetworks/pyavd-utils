@@ -51,13 +51,22 @@ const EOS_CLI_CONFIG_GEN_ROLE_KEYS: [&str; 8] = [
 trait DictionarySchema<'store>: Copy {
     fn dict(self) -> DictView<'store>;
     fn has_schema_keys(self) -> bool;
-    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_non_static_key<
+        'names,
+        'data: 'names,
+        M: crate::validatable::ValidatableMapping<'data>,
+    >(
         self,
-        key: &str,
-        input: &M,
-        overrides: Option<&DynamicKeyOverrides>,
-        resolved: &mut Option<ResolvedKeys<'store>>,
-    ) -> Option<SchemaView<'store>>;
+        _key: &str,
+        _input: &'names M,
+        _overrides: Option<&'names DynamicKeyOverrides>,
+        _resolved: &mut Option<ResolvedKeys<'store, 'names>>,
+    ) -> Option<SchemaView<'store>>
+    where
+        'store: 'names,
+    {
+        None
+    }
 }
 
 impl<'store> DictionarySchema<'store> for DictView<'store> {
@@ -66,15 +75,6 @@ impl<'store> DictionarySchema<'store> for DictView<'store> {
     }
     fn has_schema_keys(self) -> bool {
         self.has_schema_keys()
-    }
-    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
-        self,
-        _key: &str,
-        _input: &M,
-        _overrides: Option<&DynamicKeyOverrides>,
-        _resolved: &mut Option<ResolvedKeys<'store>>,
-    ) -> Option<SchemaView<'store>> {
-        None
     }
 }
 
@@ -85,19 +85,23 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     fn has_schema_keys(self) -> bool {
         self.has_schema_keys()
     }
-    fn resolve_non_static_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn resolve_non_static_key<
+        'names,
+        'data: 'names,
+        M: crate::validatable::ValidatableMapping<'data>,
+    >(
         self,
         key: &str,
-        input: &M,
-        overrides: Option<&DynamicKeyOverrides>,
-        resolved: &mut Option<ResolvedKeys<'store>>,
-    ) -> Option<SchemaView<'store>> {
+        input: &'names M,
+        overrides: Option<&'names DynamicKeyOverrides>,
+        resolved: &mut Option<ResolvedKeys<'store, 'names>>,
+    ) -> Option<SchemaView<'store>>
+    where
+        'store: 'names,
+    {
         resolved
-            .get_or_insert_with(|| {
-                let input = input.as_schema_data_mapping();
-                self.resolve_keys(input, overrides)
-            })
-            .get(key)
+            .get_or_insert_with(|| self.resolve_keys(input.as_schema_data_mapping(), overrides))
+            .select_non_static(key)
     }
 }
 
@@ -304,11 +308,9 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items.map(|items| value.coerce_mapping(items))
     }
 
-    /// Visit mapping entries with static-key precedence and lazy data-dependent resolution.
+    /// Visit mapping entries with static-key precedence and resolved AVD root keys.
     ///
-    /// The first static lookup miss at the AVD Design root resolves its dynamic names.
-    /// Unknown keys follow the dictionary's policy.
-    /// Rebuilt entries retain their original keys and backend metadata.
+    /// Unknown keys follow the dictionary's policy. Rebuilt entries retain their keys and metadata.
     fn visit_mapping<
         'data,
         M: crate::validatable::ValidatableMapping<'data>,
@@ -343,7 +345,12 @@ impl<'context, 'store> Validator<'context, 'store> {
         } else {
             None
         };
-        // Resolve dynamic names once, when the first non-static key needs them.
+        // Keep caller overrides available while recursive validation borrows the context.
+        let overrides = state
+            .path
+            .is_empty()
+            .then(|| self.context.configuration.dynamic_key_overrides.clone())
+            .flatten();
         let mut resolved_keys = None;
 
         for pair in input.iter() {
@@ -361,7 +368,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                     schema.resolve_non_static_key(
                         key,
                         input,
-                        self.context.configuration.dynamic_key_overrides.as_deref(),
+                        overrides.as_deref(),
                         &mut resolved_keys,
                     )
                 });
@@ -400,6 +407,11 @@ impl<'context, 'store> Validator<'context, 'store> {
                 items.push(pair.coerced_item(coerced_value));
             }
             state.path.pop();
+        }
+        if state.path.is_empty()
+            && let Some(keys) = resolved_keys
+        {
+            self.context.result.resolved_root_keys = keys.into_root_keys();
         }
         coerced_items
     }

@@ -3,6 +3,7 @@
 # that can be found in the LICENSE file.
 # Including docstrings since that is why we want this. Also allowing bad name style to match pyo3 output.
 # ruff: noqa: PYI021
+from pyavd_utils.schema_store import ResolvedRootKeys as _ResolvedRootKeys
 from pyavd_utils.schema_store import SchemaName as _SchemaName
 
 class Configuration:
@@ -89,6 +90,14 @@ class ValidationResult:
     violations: list[Violation]
     deprecations: list[Deprecation]
     ignored_eos_config_keys: list[IgnoredEosConfigKey]
+    @property
+    def resolved_root_keys(self) -> _ResolvedRootKeys | None:
+        """
+        Resolved dynamic root keys for use with `schema_store.get_schema_info`.
+
+        AVD Design returns this object even when no dynamic keys match.
+        Other schemas return `None`.
+        """
 
 class ValidatedDataResult:
     """Result of data validation including the validated data as JSON."""

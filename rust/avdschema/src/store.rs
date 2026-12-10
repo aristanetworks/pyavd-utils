@@ -377,7 +377,7 @@ mod tests {
             .as_mut()
             .unwrap()
             .dynamic_keys
-            .insert("node_type_keys.key".into(), SchemaId::Dict(u32::MAX));
+            .insert(crate::DynamicKeySource::NodeTypes, SchemaId::Dict(u32::MAX));
         assert!(matches!(
             Store::from_bytes(ArchiveBytes::Owned(invalid.to_bytes().unwrap())),
             Err(StoreError::InvalidArchive(_))

@@ -565,6 +565,10 @@ pub struct AvdDesignRootView<'a> {
 }
 
 impl<'a> AvdDesignRootView<'a> {
+    pub(crate) fn store(self) -> &'a Store {
+        self.dict.store
+    }
+
     /// Borrow the root and its static dictionary schema.
     pub(crate) fn new(store: &'a Store, schema: &'a ArchivedAvdDesignRoot) -> Self {
         Self {
@@ -578,32 +582,34 @@ impl<'a> AvdDesignRootView<'a> {
         self.dict
     }
 
-    /// Return the schema associated with a dynamic-key source path.
-    pub fn dynamic_key(self, path: &str) -> Option<SchemaView<'a>> {
-        self.schema.dynamic_keys.get(path).map(|id| {
-            SchemaCursor {
-                store: self.dict.store,
-                id: native_schema_id(*id),
-            }
-            .view()
-        })
+    /// Return the identifier and schema associated with a dynamic-key source.
+    pub fn dynamic_key(
+        self,
+        source: crate::DynamicKeySource,
+    ) -> Option<(ArchivedSchemaId, SchemaView<'a>)> {
+        self.schema
+            .dynamic_keys
+            .get(&source)
+            .map(|id| (*id, schema_view(self.dict.store, *id)))
     }
-    /// Iterate over dynamic-key source paths in schema order.
-    pub fn dynamic_keys(self) -> impl Iterator<Item = (&'a str, SchemaView<'a>)> + 'a {
-        self.schema.dynamic_keys.iter().map(|(key, id)| {
-            let view = SchemaCursor {
-                store: self.dict.store,
-                id: native_schema_id(*id),
-            }
-            .view();
-            (key.as_ref(), view)
-        })
+    /// Iterate over dynamic-key sources, identifiers, and schemas in schema order.
+    pub fn dynamic_keys(
+        self,
+    ) -> impl Iterator<Item = (crate::DynamicKeySource, ArchivedSchemaId, SchemaView<'a>)> + 'a
+    {
+        self.schema
+            .dynamic_keys
+            .iter()
+            .map(|(source, id)| (*source, *id, schema_view(self.dict.store, *id)))
     }
-    /// Iterate over default concrete keys for a dynamic-key source path.
-    pub fn default_dynamic_keys(self, path: &str) -> Option<impl Iterator<Item = &'a str> + 'a> {
+    /// Iterate over default concrete keys for a dynamic-key source.
+    pub fn default_dynamic_keys(
+        self,
+        source: crate::DynamicKeySource,
+    ) -> Option<impl Iterator<Item = &'a str> + 'a> {
         self.schema
             .default_dynamic_keys
-            .get(path)
+            .get(&source)
             .map(|values| values.iter().map(AsRef::as_ref))
     }
     /// Return whether the root declares static or dynamic keys.
@@ -647,6 +653,25 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    #[test]
+    fn archived_schema_ids_resolve_every_type() {
+        let store = Store::from_json(r#"{"cv_deploy":{"type":"dict","keys":{"bool":{"type":"bool"},"int":{"type":"int"},"str":{"type":"str"},"list":{"type":"list"},"dict":{"type":"dict"}}}}"#).unwrap();
+        let Some(SchemaView::Dict(root)) = store.get(crate::SchemaName::CvDeploy) else {
+            panic!("dictionary root")
+        };
+        for (key, id) in root.schema.keys.iter() {
+            let key: &str = key.as_ref();
+            assert!(matches!(
+                (key, schema_view(&store, *id)),
+                ("bool", SchemaView::Bool(_))
+                    | ("int", SchemaView::Int(_))
+                    | ("str", SchemaView::Str(_))
+                    | ("list", SchemaView::List(_))
+                    | ("dict", SchemaView::Dict(_))
+            ));
+        }
+    }
+
     fn metadata_store() -> Store {
         Store::from_json(
             &json!({

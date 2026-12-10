@@ -98,6 +98,21 @@ fn check_diagnostics(result: &validation::ValidationResult, expected_infos: usiz
     );
 }
 
+fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
+    let expected = match case {
+        "dynamic" => (0..32).map(|index| format!("tenant_{index}")).collect(),
+        _ => Vec::new(),
+    };
+    assert_eq!(
+        result
+            .resolved_root_keys
+            .keys()
+            .collect::<std::collections::BTreeSet<_>>(),
+        expected.iter().collect::<std::collections::BTreeSet<_>>(),
+        "key-path benchmark must retain the expected metadata for {case}"
+    );
+}
+
 #[expect(
     clippy::expect_used,
     reason = "benchmark setup must fail loudly when generated fixtures are invalid"
@@ -388,6 +403,8 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
             .expect("key-path YAML validation must succeed");
         check_diagnostics(&json_result.result, 0);
         check_diagnostics(&yaml_result.result, 0);
+        check_key_path_metadata(&json_result.result, case);
+        check_key_path_metadata(&yaml_result.result, case);
         // Detect a silently skipped schema before measuring it.
         let (key, invalid) = match case {
             "avd_static" => ("fabric_name", json!({})),

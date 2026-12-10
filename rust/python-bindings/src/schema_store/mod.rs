@@ -36,6 +36,7 @@ fn already_initialized_error() -> pyo3::PyErr {
 pub(crate) mod _schema_store {
     #[pymodule_export]
     use avdschema::SchemaName;
+    use pyo3::PyRef;
     use pyo3::pyclass;
 
     use super::PathBuf;
@@ -53,6 +54,17 @@ pub(crate) mod _schema_store {
     pub(crate) struct SchemaInfo {
         pub schema_type: &'static str,
         pub primary_key: Option<String>,
+    }
+
+    /// Dynamic root keys resolved by validation, for use with `get_schema_info`.
+    #[pyclass(frozen, module = "pyavd_utils.schema_store")]
+    #[derive(Debug, derive_more::From)]
+    pub(crate) struct ResolvedRootKeys(avdschema::ResolvedRootKeys);
+
+    impl ResolvedRootKeys {
+        pub(crate) fn as_map(&self) -> &avdschema::ResolvedRootKeys {
+            &self.0
+        }
     }
 
     #[pyfunction]
@@ -80,19 +92,28 @@ pub(crate) mod _schema_store {
     #[pyfunction]
     /// Return minimal schema metadata at the given data path.
     ///
-    /// General data-aware dynamic-key resolution is not supported. Lookup retains
-    /// the existing empty-input behavior and its schema-default resolution rules.
+    /// Pass a validation result's `resolved_root_keys` to resolve its dynamic root keys.
+    /// Static keys always take precedence. Supported schemas are `EosConfig` and `AvdDesign`.
+    /// Without `resolved_root_keys`, lookup uses schema defaults, except those for
+    /// `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
+    #[pyo3(signature = (schema_name, data_path, resolved_root_keys=None))]
     pub(crate) fn get_schema_info(
         schema_name: SchemaName,
         data_path: Vec<String>,
+        resolved_root_keys: Option<PyRef<'_, ResolvedRootKeys>>,
     ) -> PyResult<Option<SchemaInfo>> {
         if !matches!(schema_name, SchemaName::EosConfig | SchemaName::AvdDesign) {
             return Err(PyRuntimeError::new_err(format!(
                 "Schema name '{schema_name}' is not supported by get_schema_info. Supported schemas are SchemaName.EosConfig and SchemaName.AvdDesign."
             )));
         }
-        get_store()?
-            .get_schema_info(schema_name, &data_path)
+        let store = get_store()?;
+        store
+            .get_schema_info(
+                schema_name,
+                &data_path,
+                resolved_root_keys.as_deref().map(ResolvedRootKeys::as_map),
+            )
             .map(|info| {
                 info.map(|info| SchemaInfo {
                     schema_type: info.schema_type,

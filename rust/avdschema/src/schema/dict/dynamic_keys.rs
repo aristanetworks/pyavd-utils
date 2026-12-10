@@ -5,8 +5,8 @@
 //! Root dynamic-key declaration sources and caller-supplied concrete-key overrides.
 //!
 //! Source documents use [`DynamicKeySource`] as map keys, so unsupported declarations fail
-//! during deserialization. The canonical strings remain the authored JSON/YAML names and the
-//! keys in compiled schema tables. They describe paths through input data, not schema edges;
+//! during deserialization. Authored JSON/YAML uses source paths; compiled tables use enum values.
+//! Sources describe paths through input data, not schema edges;
 //! [`crate::SchemaPathElement::DynamicKey`] addresses the declaration itself.
 
 use ordermap::OrderMap;
@@ -16,23 +16,40 @@ use ordermap::OrderMap;
 /// These sources identify node types, connected endpoints, and network services. Concrete input
 /// key names remain unrestricted; this enum identifies the declaration supplying their schema,
 /// not those names.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    rkyv::Portable,
+    rkyv::bytecheck::CheckBytes,
+    rkyv::Archive,
+    rkyv::Serialize,
+    rkyv::Deserialize,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+#[rkyv(as = Self)]
+#[bytecheck(crate = rkyv::bytecheck)]
+#[repr(u8)]
 pub enum DynamicKeySource {
     /// Standard node types.
     #[serde(rename = "node_type_keys.key")]
-    NodeTypes,
+    NodeTypes = 0,
     /// Custom node types.
     #[serde(rename = "custom_node_type_keys.key")]
-    CustomNodeTypes,
+    CustomNodeTypes = 1,
     /// Standard connected endpoints.
     #[serde(rename = "connected_endpoints_keys.key")]
-    ConnectedEndpoints,
+    ConnectedEndpoints = 2,
     /// Custom connected endpoints.
     #[serde(rename = "custom_connected_endpoints_keys.key")]
-    CustomConnectedEndpoints,
+    CustomConnectedEndpoints = 3,
     /// Network services.
     #[serde(rename = "network_services_keys.name")]
-    NetworkServices,
+    NetworkServices = 4,
 }
 
 impl DynamicKeySource {
@@ -108,13 +125,13 @@ impl TryFrom<&str> for DynamicKeySource {
     }
 }
 
-/// Maps a concrete input key to the dynamic key schema path that should validate it.
+/// Maps a concrete input key to the source whose schema should validate it.
 ///
 /// Used when the dynamic key cannot be inferred from input/default schema data,
 /// for example when LSP comments identify the intended dynamic-key source.
 /// Callers resolving both static and dynamic schema keys should give static
 /// schema keys precedence over these overrides.
-pub type DynamicKeyOverrides = OrderMap<String, String>;
+pub type DynamicKeyOverrides = OrderMap<String, DynamicKeySource>;
 
 #[cfg(test)]
 mod tests {
@@ -128,6 +145,11 @@ mod tests {
             let path = source.path();
             assert_eq!(DynamicKeySource::try_from(path).unwrap(), source);
             assert_eq!(source.components().join("."), path);
+            let archived = rkyv::to_bytes::<rkyv::rancor::Error>(&source).unwrap();
+            assert_eq!(
+                rkyv::access::<DynamicKeySource, rkyv::rancor::Error>(&archived).unwrap(),
+                &source,
+            );
             let serialized = serde_json::to_string(&source).unwrap();
             assert_eq!(serialized, format!("\"{path}\""));
             assert_eq!(
@@ -144,6 +166,14 @@ mod tests {
                 reserialized,
                 serde_json::from_str::<serde_json::Value>(&json).unwrap()
             );
+        }
+    }
+
+    #[test]
+    fn source_paths_reject_unknown_values() {
+        assert!(rkyv::access::<DynamicKeySource, rkyv::rancor::Error>(&[u8::MAX]).is_err());
+        for path in ["unsupported", "node_type_keys", "NodeTypes", ""] {
+            assert_eq!(DynamicKeySource::try_from(path).unwrap_err().path, path);
         }
     }
 

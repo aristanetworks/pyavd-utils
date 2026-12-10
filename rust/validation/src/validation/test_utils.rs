@@ -126,6 +126,8 @@ fn validate_compiled_test_schema_with_state<V: ValidatableValue>(
         .warnings
         .extend(archived_context.result.warnings);
     context.result.infos.extend(archived_context.result.infos);
+    // Schema IDs belong to the temporary store; navigation tests must retain their store.
+    context.result.resolved_root_keys = archived_context.result.resolved_root_keys;
     coerced
 }
 

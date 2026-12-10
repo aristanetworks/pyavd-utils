@@ -504,7 +504,7 @@ mod tests {
         let configuration = Configuration {
             dynamic_key_overrides: Some(Arc::new(DynamicKeyOverrides::from_iter([(
                 "dynkey1".into(),
-                "node_type_keys.key".into(),
+                DynamicKeySource::NodeTypes,
             )]))),
             ..Default::default()
         };
@@ -536,7 +536,7 @@ mod tests {
         let configuration = Configuration {
             dynamic_key_overrides: Some(Arc::new(DynamicKeyOverrides::from_iter([(
                 "dynkey1".into(),
-                "node_type_keys.key".into(),
+                DynamicKeySource::NodeTypes,
             )]))),
             ..Default::default()
         };
