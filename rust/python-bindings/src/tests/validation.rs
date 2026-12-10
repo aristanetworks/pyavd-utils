@@ -24,7 +24,7 @@ fn validation_result_from_validation_result_maps_violation() {
     let result = ::validation::ValidationResult {
         resolved_root_keys: ResolvedRootKeys::from_iter([(
             "nodes".to_owned(),
-            avdschema::SchemaId::List(7),
+            avdschema::ArchivedSchemaId::List(7_u32.into()),
         )]),
         errors: vec![::validation::feedback::Feedback {
             source: Some("fixture-a".into()),
@@ -42,7 +42,10 @@ fn validation_result_from_validation_result_maps_violation() {
         let handle = py_result.resolved_root_keys.as_ref().unwrap().borrow(py);
         let selections = handle.as_map();
         assert_eq!(selections.len(), 1);
-        assert_eq!(selections["nodes"], avdschema::SchemaId::List(7));
+        assert_eq!(
+            selections["nodes"],
+            avdschema::ArchivedSchemaId::List(7_u32.into())
+        );
     });
     assert_eq!(py_result.violations.len(), 1);
     assert_eq!(py_result.violations[0].path, vec!["foo"]);

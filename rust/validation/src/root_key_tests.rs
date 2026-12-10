@@ -58,8 +58,6 @@ fn selections_preserve_precedence_and_enable_lookup_without_input() {
     assert!(!resolved.contains_key("absent"));
     assert!(!resolved.contains_key("fixed"));
     assert_eq!(resolved["nodes"], resolved["_private_nodes"]);
-    let target = store.schema(resolved["nodes"]).unwrap();
-    assert!(matches!(target, SchemaView::List(_)));
     let list = store
         .get_schema_info(SchemaName::AvdDesign, &["nodes".into()], Some(&resolved))
         .unwrap()
@@ -101,7 +99,13 @@ fn yaml_documents_have_independent_root_maps() {
         assert_eq!(document.result.errors.as_slice(), []);
         assert_eq!(document.result.resolved_root_keys.len(), 1);
         assert!(matches!(
-            store.schema(document.result.resolved_root_keys[name]),
+            store
+                .get_schema_from_path_with_resolved_keys(
+                    SchemaName::AvdDesign,
+                    &[name.into()],
+                    &document.result.resolved_root_keys,
+                )
+                .unwrap(),
             Some(SchemaView::List(_))
         ));
     }

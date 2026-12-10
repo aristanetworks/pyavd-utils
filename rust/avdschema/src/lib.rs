@@ -88,10 +88,10 @@ mod store;
 mod utils;
 mod views;
 
+pub use self::compiled::ArchivedSchemaId;
 pub use self::compiled::CompileError;
 pub use self::compiled::SchemaDiagnostic;
 pub use self::compiled::SchemaDiagnostics;
-pub use self::compiled::SchemaId;
 #[cfg(feature = "generation")]
 pub use self::generation::DocumentationGenerationError;
 #[cfg(feature = "generation")]

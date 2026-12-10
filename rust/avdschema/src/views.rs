@@ -27,26 +27,6 @@ struct SchemaCursor<'a> {
     id: SchemaId,
 }
 
-impl Store {
-    /// Borrow an effective schema by its identifier in this store.
-    ///
-    /// Identifiers must originate from this store. Out-of-range identifiers return `None`;
-    /// an identifier from another store can refer to an unrelated schema at the same index.
-    pub fn schema(&self, id: SchemaId) -> Option<SchemaView<'_>> {
-        let (index, len) = match id {
-            SchemaId::Bool(index) => (index, self.archived().bools.len()),
-            SchemaId::Int(index) => (index, self.archived().ints.len()),
-            SchemaId::Str(index) => (index, self.archived().strings.len()),
-            SchemaId::List(index) => (index, self.archived().lists.len()),
-            SchemaId::Dict(index) => (index, self.archived().dicts.len()),
-        };
-        if usize::try_from(index).ok()? >= len {
-            return None;
-        }
-        Some(SchemaCursor { store: self, id }.view())
-    }
-}
-
 pub(crate) fn schema_view(store: &Store, id: ArchivedSchemaId) -> SchemaView<'_> {
     SchemaCursor {
         store,
@@ -606,30 +586,21 @@ impl<'a> AvdDesignRootView<'a> {
     pub fn dynamic_key(
         self,
         source: crate::DynamicKeySource,
-    ) -> Option<(SchemaId, SchemaView<'a>)> {
-        self.schema.dynamic_keys.get(&source).map(|id| {
-            let id = native_schema_id(*id);
-            let view = SchemaCursor {
-                store: self.dict.store,
-                id,
-            }
-            .view();
-            (id, view)
-        })
+    ) -> Option<(ArchivedSchemaId, SchemaView<'a>)> {
+        self.schema
+            .dynamic_keys
+            .get(&source)
+            .map(|id| (*id, schema_view(self.dict.store, *id)))
     }
     /// Iterate over dynamic-key sources, identifiers, and schemas in schema order.
     pub fn dynamic_keys(
         self,
-    ) -> impl Iterator<Item = (crate::DynamicKeySource, SchemaId, SchemaView<'a>)> + 'a {
-        self.schema.dynamic_keys.iter().map(|(source, id)| {
-            let id = native_schema_id(*id);
-            let view = SchemaCursor {
-                store: self.dict.store,
-                id,
-            }
-            .view();
-            (*source, id, view)
-        })
+    ) -> impl Iterator<Item = (crate::DynamicKeySource, ArchivedSchemaId, SchemaView<'a>)> + 'a
+    {
+        self.schema
+            .dynamic_keys
+            .iter()
+            .map(|(source, id)| (*source, *id, schema_view(self.dict.store, *id)))
     }
     /// Iterate over default concrete keys for a dynamic-key source.
     pub fn default_dynamic_keys(
@@ -683,7 +654,7 @@ mod tests {
 
     use super::*;
     #[test]
-    fn schema_ids_resolve_every_type_and_reject_invalid_indices() {
+    fn archived_schema_ids_resolve_every_type() {
         let store = Store::from_json(r#"{"cv_deploy":{"type":"dict","keys":{"bool":{"type":"bool"},"int":{"type":"int"},"str":{"type":"str"},"list":{"type":"list"},"dict":{"type":"dict"}}}}"#).unwrap();
         let Some(SchemaView::Dict(root)) = store.get(crate::SchemaName::CvDeploy) else {
             panic!("dictionary root")
@@ -691,22 +662,13 @@ mod tests {
         for (key, id) in root.schema.keys.iter() {
             let key: &str = key.as_ref();
             assert!(matches!(
-                (key, store.schema(native_schema_id(*id))),
-                ("bool", Some(SchemaView::Bool(_)))
-                    | ("int", Some(SchemaView::Int(_)))
-                    | ("str", Some(SchemaView::Str(_)))
-                    | ("list", Some(SchemaView::List(_)))
-                    | ("dict", Some(SchemaView::Dict(_)))
+                (key, schema_view(&store, *id)),
+                ("bool", SchemaView::Bool(_))
+                    | ("int", SchemaView::Int(_))
+                    | ("str", SchemaView::Str(_))
+                    | ("list", SchemaView::List(_))
+                    | ("dict", SchemaView::Dict(_))
             ));
-        }
-        for id in [
-            SchemaId::Bool(u32::MAX),
-            SchemaId::Int(u32::MAX),
-            SchemaId::Str(u32::MAX),
-            SchemaId::List(u32::MAX),
-            SchemaId::Dict(u32::MAX),
-        ] {
-            assert!(store.schema(id).is_none());
         }
     }
 
