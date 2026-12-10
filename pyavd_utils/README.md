@@ -105,7 +105,7 @@ Other schemas return `None`. For type annotations, import `ResolvedRootKeys` fro
 
 The object includes only dynamic keys present in the validated document, including
 keys whose values fail validation. Use it with the same schema that produced it.
-Static keys always take precedence. Without this argument, lookup uses schema defaults,
+Static keys always take precedence. Without `resolved_root_keys`, `get_schema_info` lookup uses schema defaults,
 except those for `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
 
 ## Documentation sources
