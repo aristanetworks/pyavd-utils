@@ -279,9 +279,9 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             let mapping = input.as_object().unwrap();
             assert!(root.resolve_keys(mapping, None).into_root_keys().is_empty());
             let mut resolved = root.resolve_keys(mapping, None);
-            assert!(resolved.get(key, mapping).is_some());
-            assert!(resolved.select_non_static(key, mapping).is_some());
-            assert!(resolved.select_non_static(key, mapping).is_some());
+            assert!(resolved.get(key).is_some());
+            assert!(resolved.select_non_static(key).is_some());
+            assert!(resolved.select_non_static(key).is_some());
             let selected = resolved.into_root_keys();
             assert_eq!(selected.len(), 1);
             assert!(selected.contains_key(*key));

@@ -150,7 +150,10 @@ impl Store {
                     }
                 });
                 selected.map(|id| schema_view(self, id)).or_else(|| {
-                    match schema.resolve_custom_key(input, root_key) {
+                    match schema.resolve_custom_key(
+                        custom_structured_configuration_prefixes(schema.dict(), input),
+                        root_key,
+                    ) {
                         Some(KeyResolution::CustomSchema { schema, .. }) => Some(schema),
                         _ => None,
                     }
@@ -229,7 +232,7 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     let dict = schema.dict();
     for key in input.keys() {
         if dict.key(key.as_ref()).is_none() {
-            resolved.select_non_static(key.as_ref(), input);
+            resolved.select_non_static(key.as_ref());
         }
     }
     resolved.into_root_keys()
@@ -296,6 +299,7 @@ pub enum KeyResolution<'store> {
 pub struct ResolvedKeys<'store, 'names> {
     schema: AvdDesignRootView<'store>,
     keys: HashMap<&'names str, ArchivedSchemaId>,
+    prefixes: Vec<Cow<'names, str>>,
     selected: ResolvedRootKeys,
 }
 
@@ -306,44 +310,32 @@ impl<'store> ResolvedKeys<'store, '_> {
     }
 
     /// Look up a key using static, dynamic, then custom precedence.
-    pub fn get<'input, M: SchemaDataMapping<'input>>(
-        &self,
-        key: &str,
-        input: M,
-    ) -> Option<KeyResolution<'store>> {
+    pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
         self.schema
             .dict()
             .key(key)
             .map(KeyResolution::Schema)
-            .or_else(|| self.get_non_static(key, input))
+            .or_else(|| self.get_non_static(key))
     }
 
     /// Look up a key after static lookup has failed.
-    pub fn get_non_static<'input, M: SchemaDataMapping<'input>>(
-        &self,
-        key: &str,
-        input: M,
-    ) -> Option<KeyResolution<'store>> {
+    pub fn get_non_static(&self, key: &str) -> Option<KeyResolution<'store>> {
         if let Some(&id) = self.keys.get(key) {
             Some(KeyResolution::Schema(schema_view(self.schema.store(), id)))
         } else {
-            self.schema.resolve_custom_key(input, key)
+            self.schema.resolve_custom_key(&self.prefixes, key)
         }
     }
 
     /// Record the schema used for an input key after static lookup has failed.
-    pub fn select_non_static<'input, M: SchemaDataMapping<'input>>(
-        &mut self,
-        key: &str,
-        input: M,
-    ) -> Option<KeyResolution<'store>> {
+    pub fn select_non_static(&mut self, key: &str) -> Option<KeyResolution<'store>> {
         let (id, resolution) = if let Some(&id) = self.keys.get(key) {
             (
                 id,
                 KeyResolution::Schema(schema_view(self.schema.store(), id)),
             )
         } else {
-            let resolution = self.schema.resolve_custom_key(input, key)?;
+            let resolution = self.schema.resolve_custom_key(&self.prefixes, key)?;
             let KeyResolution::CustomSchema { schema_id, .. } = resolution else {
                 return Some(resolution);
             };
@@ -374,24 +366,21 @@ impl<'store> AvdDesignRootView<'store> {
         ResolvedKeys {
             schema: self,
             keys,
+            prefixes: custom_structured_configuration_prefixes(self.dict(), input).collect(),
             selected: ResolvedRootKeys::new(),
         }
     }
 
     /// Resolve a custom structured configuration key against EOS Config.
-    fn resolve_custom_key<'input, M: SchemaDataMapping<'input>>(
+    fn resolve_custom_key(
         self,
-        input: M,
+        prefixes: impl IntoIterator<Item = impl AsRef<str>>,
         key: &str,
     ) -> Option<KeyResolution<'store>> {
         if key == CUSTOM_STRUCTURED_CONFIGURATION_PREFIX {
             return None;
         }
-        resolve_custom_structured_configuration_key(
-            self.structured_config_schema(),
-            custom_structured_configuration_prefixes(self.dict(), input),
-            key,
-        )
+        resolve_custom_structured_configuration_key(self.structured_config_schema(), prefixes, key)
     }
 }
 
@@ -571,12 +560,12 @@ mod tests {
         let input = input.as_object().unwrap();
         assert!(root.resolve_keys(input, None).into_root_keys().is_empty());
         let mut resolved = root.resolve_keys(input, None);
-        assert!(resolved.get("one", input).is_some());
-        assert!(resolved.select_non_static("two", input).is_some());
-        assert!(resolved.select_non_static("two", input).is_some());
-        assert!(resolved.select_non_static("unknown", input).is_none());
-        assert!(resolved.select_non_static("three", input).is_some());
-        assert!(resolved.get("one", input).is_some());
+        assert!(resolved.get("one").is_some());
+        assert!(resolved.select_non_static("two").is_some());
+        assert!(resolved.select_non_static("two").is_some());
+        assert!(resolved.select_non_static("unknown").is_none());
+        assert!(resolved.select_non_static("three").is_some());
+        assert!(resolved.get("one").is_some());
         let selected = resolved.into_root_keys();
         assert_eq!(
             selected
@@ -587,7 +576,7 @@ mod tests {
         );
         let mut all_selected = root.resolve_keys(input, None);
         for key in ["three", "two", "one", "three"] {
-            assert!(all_selected.select_non_static(key, input).is_some());
+            assert!(all_selected.select_non_static(key).is_some());
         }
         assert_eq!(
             all_selected
@@ -613,8 +602,7 @@ mod tests {
             let mut resolved = root.resolve_keys(input.as_object().unwrap(), Some(&overrides));
             for index in indices.iter().chain(indices) {
                 assert!(matches!(
-                    resolved
-                        .select_non_static(&format!("tenant_{index}"), input.as_object().unwrap()),
+                    resolved.select_non_static(&format!("tenant_{index}")),
                     Some(KeyResolution::Schema(SchemaView::Bool(_)))
                 ));
             }

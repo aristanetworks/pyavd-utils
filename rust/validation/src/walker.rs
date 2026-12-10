@@ -96,7 +96,7 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
             let input = input.as_schema_data_mapping();
             resolved
                 .get_or_insert_with(|| self.resolve_keys(input, overrides))
-                .select_non_static(key, input)
+                .select_non_static(key)
         })
     }
 }
