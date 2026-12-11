@@ -79,8 +79,10 @@ only, including recursive calls. The value may be an owned backend tree or a
   prepends incoming items and removes equivalent base items. Duplicates within
   the incoming list remain, matching Python's strategies.
 - Present null primary keys match; missing primary keys use the ordinary list strategy.
-- Incoming items match only the original base list, preserving unmatched duplicate
-  primary keys for validation.
+- Incoming items match only the original base list. After the first incoming match
+  for a primary key, later declarations remain separate for validation, including
+  with `KeepMerge` and the unique-list strategies. Unmatched duplicates also remain
+  unless the list strategy discards unmatched items.
 - `allow_duplicate_primary_key` does not disable merging, matching AVD's Python merger.
 - `merge_borrowed` retains immutable inputs. `merge` consumes its inputs and returns
   the resulting root, including scalar replacements and root lists. Both use the

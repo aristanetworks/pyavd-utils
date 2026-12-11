@@ -329,6 +329,90 @@ mod tests {
             MergeOptions::default(),
             json!({"items": [{"name": "a", "first": true, "new": true}, {"name": "a", "second": true, "new": true}]}),
         );
+        for list_merge in [
+            ListMerge::Append,
+            ListMerge::AppendUnique,
+            ListMerge::Prepend,
+            ListMerge::PrependUnique,
+            ListMerge::KeepMerge,
+        ] {
+            let options = MergeOptions {
+                list_merge,
+                ..MergeOptions::default()
+            };
+            for name in [json!("a"), json!(null)] {
+                for second in [1, 2] {
+                    let first = json!({"name": name, "x": 1});
+                    let duplicate = json!({"name": name, "x": second});
+                    let expected = match list_merge {
+                        ListMerge::Prepend | ListMerge::PrependUnique => {
+                            json!({"items": [duplicate, first]})
+                        }
+                        _ => json!({"items": [first, duplicate]}),
+                    };
+                    check(
+                        json!({"items": [{"name": name, "x": 0}]}),
+                        json!({"items": [first, duplicate]}),
+                        options,
+                        expected,
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn duplicate_incoming_matches_reach_validation_with_both_locations() {
+        use validation::StoreValidate as _;
+
+        let store = Store::from_json(
+            &json!({"eos_config": {"type": "dict", "keys": {
+                "items": {"type": "list", "primary_key": "name", "items": {"type": "dict", "keys": {
+                    "name": {"type": "str"}, "x": {"type": "int"}
+                }}}
+            }}})
+            .to_string(),
+        )
+        .unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::EosConfig).unwrap();
+        let base = yaml("items: [{name: a, x: 0}]", "base");
+        for text in [
+            "items: [{name: a, x: 1}, {name: a, x: 2}]",
+            "items: [{name: a, x: 1}, {name: a, x: 1}]",
+        ] {
+            let next = yaml(text, "next");
+            let next_items = next.get("items").unwrap().as_sequence().unwrap();
+            let expected_spans: Vec<_> = next_items
+                .iter()
+                .map(|item| item.get("name").unwrap().source_span().unwrap())
+                .collect();
+            for list_merge in [
+                ListMerge::Append,
+                ListMerge::AppendUnique,
+                ListMerge::Prepend,
+                ListMerge::PrependUnique,
+                ListMerge::KeepMerge,
+            ] {
+                let options = MergeOptions {
+                    list_merge,
+                    ..MergeOptions::default()
+                };
+                let merged = merge_borrowed(&base, [&next], &schema, options).unwrap();
+                let result = store
+                    .validate_value(&merged, SchemaName::EosConfig, None)
+                    .unwrap();
+                assert_eq!(result.result.errors.len(), 2, "{list_merge:?}: {text}");
+                for span in &expected_spans {
+                    assert!(
+                        result.result.errors.iter().any(|error| {
+                            error.source.as_deref() == Some("next")
+                                && error.span.as_ref() == Some(span)
+                        }),
+                        "missing duplicate location for {list_merge:?}: {text}"
+                    );
+                }
+            }
+        }
     }
 
     #[test]
