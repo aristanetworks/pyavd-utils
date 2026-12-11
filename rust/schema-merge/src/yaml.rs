@@ -36,6 +36,14 @@ impl<'input> MergeableValue for Node<'input> {
         }
     }
 
+    fn visit_sequence(&self, visitor: &mut impl FnMut(usize, &Self)) {
+        if let Value::Sequence(items) = &self.value {
+            for (index, item) in items.iter().enumerate() {
+                visitor(index, &item.node);
+            }
+        }
+    }
+
     fn set_sequence(&mut self, items: Vec<Self::Item>) {
         self.value = Value::Sequence(items);
     }

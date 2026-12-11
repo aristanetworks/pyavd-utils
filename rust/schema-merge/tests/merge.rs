@@ -1822,6 +1822,76 @@ mod tests {
     }
 
     #[test]
+    fn equal_contributions_preserve_shared_history() {
+        let base = yaml("items: [1]\n", "base");
+        let next = yaml("items: [2]\n", "same-source");
+        let last = yaml("# different declaration\nitems: [3]\n", "same-source");
+        let again =
+            merge_borrowed(&base, [&next, &last], &NoSchema, MergeOptions::default()).unwrap();
+        // Equal source text and spans must deduplicate even with distinct Arc allocations.
+        let same_location = yaml("items: [2]\n", "same-source");
+        assert!(!Arc::ptr_eq(
+            next.source.as_ref().unwrap(),
+            same_location.source.as_ref().unwrap()
+        ));
+        let repeated = merge(
+            again.clone(),
+            [MergedValue::new(&same_location)],
+            &NoSchema,
+            MergeOptions::default(),
+        )
+        .unwrap();
+        assert!(Arc::ptr_eq(
+            again
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .unwrap(),
+            repeated
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .unwrap(),
+        ));
+        let fresh = yaml("items: [4]\n", "fresh");
+        let extended = merge(
+            again.clone(),
+            [MergedValue::new(&fresh)],
+            &NoSchema,
+            MergeOptions::default(),
+        )
+        .unwrap();
+        assert_eq!(
+            again
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .unwrap()
+                .len(),
+            2
+        );
+        assert_eq!(
+            extended
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .unwrap()
+                .len(),
+            3
+        );
+        assert_eq!(
+            extended
+                .get("items")
+                .unwrap()
+                .contributing_locations()
+                .unwrap()[2]
+                .source
+                .as_deref(),
+            Some("fresh")
+        );
+    }
+
+    #[test]
     fn scalar_errors_do_not_inherit_collection_contributions() {
         use validation::StoreValidate as _;
         let store = Store::from_json(
@@ -1870,6 +1940,72 @@ mod tests {
     }
 
     #[test]
+    fn keyed_keep_without_matches_preserves_shared_storage() {
+        let base = yaml("items: [{name: a, old: true}]\n", "base");
+        let unmatched = yaml("items: [{name: b, new: true}]\n", "unmatched");
+        let matched = yaml("items: [{name: a, new: true}]\n", "matched");
+        let store = store();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
+        let options = MergeOptions {
+            list_merge: ListMerge::KeepMerge,
+            ..MergeOptions::default()
+        };
+        let merged = merge_borrowed(&base, [&matched], &schema, options).unwrap();
+        let retained = merged.clone();
+        let ignored_shared = merge(
+            merged.clone(),
+            [MergedValue::new(&unmatched)],
+            &schema,
+            options,
+        )
+        .unwrap();
+        let before_items = retained.get("items").unwrap();
+        let after_items = ignored_shared.get("items").unwrap();
+        let schema_merge::MergedSequence::Expanded(before) = before_items.as_sequence().unwrap()
+        else {
+            panic!("expected expanded sequence");
+        };
+        let schema_merge::MergedSequence::Expanded(after) = after_items.as_sequence().unwrap()
+        else {
+            panic!("expected expanded sequence");
+        };
+        assert!(std::ptr::eq(before, after));
+        assert!(Arc::ptr_eq(
+            before_items.contributing_locations().unwrap(),
+            after_items.contributing_locations().unwrap(),
+        ));
+        let changed = yaml("items: [{name: a, new: false}]", "changed");
+        let changed_shared = merge(
+            merged.clone(),
+            [MergedValue::new(&changed)],
+            &schema,
+            options,
+        )
+        .unwrap();
+        let changed_items = changed_shared.get("items").unwrap();
+        let schema_merge::MergedSequence::Expanded(changed_sequence) =
+            changed_items.as_sequence().unwrap()
+        else {
+            panic!("expected expanded sequence");
+        };
+        assert!(!std::ptr::eq(before, changed_sequence));
+        assert_eq!(
+            schema_merge::MergeableItem::value(&before[0])
+                .get("new")
+                .unwrap()
+                .as_bool(),
+            Some(true)
+        );
+        assert_eq!(
+            schema_merge::MergeableItem::value(&changed_sequence[0])
+                .get("new")
+                .unwrap()
+                .as_bool(),
+            Some(false)
+        );
+    }
+
+    #[test]
     fn ignored_list_inputs_add_no_contribution_but_keyed_matches_do() {
         let base = yaml("items: [{name: a, old: true}]\n", "base");
         let unmatched = yaml("items: [{name: b, new: true}]\n", "unmatched");
@@ -1888,6 +2024,14 @@ mod tests {
                 .contributing_locations()
                 .is_none()
         );
+        assert!(std::ptr::eq(
+            ignored.get("items").unwrap().as_original().unwrap(),
+            base.get("items").unwrap(),
+        ));
+        let empty = yaml("items: []", "empty");
+        let ignored_empty = merge_borrowed(&base, [&empty], &schema, options).unwrap();
+        assert!(ignored_empty.get("items").unwrap().as_original().is_some());
+
         let merged = merge_borrowed(&base, [&matched], &schema, options).unwrap();
         let items = merged.get("items").unwrap();
         assert_eq!(items.contributing_locations().unwrap().len(), 1);

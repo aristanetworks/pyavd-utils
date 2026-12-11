@@ -59,6 +59,10 @@ pub trait MergeableValue: Clone + Sized {
     fn set_mapping(&mut self, entries: Vec<Self::Entry>);
     /// Remove a sequence's entries, leaving an empty sequence with the same metadata.
     fn take_sequence(&mut self) -> Option<Vec<Self::Item>>;
+    /// Visit sequence items in order without consuming or expanding their storage.
+    /// Indices and item order must match `take_sequence`.
+    /// Non-sequence values do not call the visitor.
+    fn visit_sequence(&self, visitor: &mut impl FnMut(usize, &Self));
     /// Set the entries on an existing sequence, preserving its metadata.
     fn set_sequence(&mut self, items: Vec<Self::Item>);
     /// Whether this value is a mapping, without expanding it.
@@ -324,12 +328,13 @@ fn merge_value<V: MergeableValue, S: MergeSchema>(
                 path: path.clone(),
                 source,
             })?;
-        if options.list_merge == ListMerge::KeepMerge && primary_key.is_none() {
+        let plan = SequenceMergePlan::new(base, primary_key);
+        if options.list_merge == ListMerge::KeepMerge && !plan.matches_any(&next) {
             return Ok(());
         }
         if let (Some(base_items), Some(next_items)) = (base.take_sequence(), next.take_sequence()) {
             let (items, contributed) =
-                merge_sequence::<V, S>(base_items, next_items, primary_key, schema, options, path)?;
+                merge_sequence::<V, S>(base_items, next_items, plan, schema, options, path)?;
             base.set_sequence(items);
             if contributed {
                 base.add_contributing_locations(&next);
@@ -415,24 +420,70 @@ struct PrimaryKeyMatches {
     incoming_count: usize,
 }
 
+enum SequenceMergePlan<'schema, K> {
+    Unkeyed,
+    Keyed {
+        primary_key: &'schema str,
+        indexes: HashMap<K, PrimaryKeyMatches>,
+    },
+}
+
+impl<'schema, K: Eq + Hash> SequenceMergePlan<'schema, K> {
+    fn new<V: MergeableValue<Identity = K>>(base: &V, primary_key: Option<&'schema str>) -> Self {
+        let Some(primary_key) = primary_key else {
+            return Self::Unkeyed;
+        };
+        let mut indexes: HashMap<_, PrimaryKeyMatches> = HashMap::new();
+        base.visit_sequence(&mut |index, item| {
+            if let Some(identity) = item.child_identity(primary_key) {
+                indexes.entry(identity).or_default().positions.push(index);
+            }
+        });
+        Self::Keyed {
+            primary_key,
+            indexes,
+        }
+    }
+
+    fn matches_any<V: MergeableValue<Identity = K>>(&self, next: &V) -> bool {
+        let Self::Keyed {
+            primary_key,
+            indexes,
+        } = self
+        else {
+            return false;
+        };
+        let mut matched = false;
+        next.visit_sequence(&mut |_, item| {
+            if !matched {
+                matched = item
+                    .child_identity(primary_key)
+                    .is_some_and(|key| indexes.contains_key(&key));
+            }
+        });
+        matched
+    }
+}
+
 fn merge_sequence<V: MergeableValue, S: MergeSchema>(
     mut base: Vec<V::Item>,
     next: Vec<V::Item>,
-    primary_key: Option<&str>,
+    plan: SequenceMergePlan<'_, V::Identity>,
     schema: Option<&S>,
     options: MergeOptions,
     path: &mut Vec<String>,
 ) -> Result<(Vec<V::Item>, bool), MergeError> {
     let mut contributed = false;
     let mut unmatched = Vec::with_capacity(next.len());
-    let mut indexes: HashMap<_, PrimaryKeyMatches> = HashMap::new();
+    let (primary_key, mut indexes) = match plan {
+        SequenceMergePlan::Unkeyed => (None, HashMap::new()),
+        SequenceMergePlan::Keyed {
+            primary_key,
+            indexes,
+        } => (Some(primary_key), indexes),
+    };
     let mut has_duplicate_matches = false;
     if let Some(primary_key) = primary_key {
-        for (index, item) in base.iter().enumerate() {
-            if let Some(identity) = item.value().child_identity(primary_key) {
-                indexes.entry(identity).or_default().positions.push(index);
-            }
-        }
         for item in next {
             let matches = item
                 .value()

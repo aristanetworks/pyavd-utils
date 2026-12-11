@@ -27,6 +27,14 @@ impl MergeableValue for Value {
         self.as_array_mut().map(std::mem::take)
     }
 
+    fn visit_sequence(&self, visitor: &mut impl FnMut(usize, &Self)) {
+        if let Some(items) = self.as_array() {
+            for (index, item) in items.iter().enumerate() {
+                visitor(index, item);
+            }
+        }
+    }
+
     fn set_sequence(&mut self, items: Vec<Self::Item>) {
         *self = Self::Array(items);
     }
