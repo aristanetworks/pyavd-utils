@@ -19,7 +19,9 @@ use criterion::Criterion;
 use criterion::criterion_group;
 use criterion::criterion_main;
 use schema_merge::ListMerge;
+use schema_merge::MergeBackend;
 use schema_merge::MergeOptions;
+use schema_merge::MergedValue;
 use schema_merge::NoSchema;
 use schema_merge::StoreSchema;
 use schema_merge::merge;
@@ -191,5 +193,122 @@ fn replace_lists(criterion: &mut Criterion) {
     group.finish();
 }
 
-criterion_group!(benches, primary_key_lists, replace_lists);
+#[allow(
+    clippy::expect_used,
+    reason = "Benchmark inputs are known valid fixtures"
+)]
+fn keep_case<V: MergeBackend>(
+    criterion: &mut Criterion,
+    label: &str,
+    base: &V,
+    unmatched: &V,
+    matched: &V,
+    schema: &StoreSchema<'_>,
+) {
+    let options = MergeOptions {
+        list_merge: ListMerge::KeepMerge,
+        ..MergeOptions::default()
+    };
+    let shared =
+        merge_borrowed(base, [matched], schema, MergeOptions::default()).expect("valid merge");
+    criterion.bench_function(
+        &format!("keep_merge/no_match/borrowed_{label}"),
+        |bencher| {
+            bencher.iter(|| {
+                black_box(merge_borrowed(base, [unmatched], schema, options).expect("valid merge"))
+            });
+        },
+    );
+    criterion.bench_function(&format!("keep_merge/no_match/shared_{label}"), |bencher| {
+        bencher.iter(|| {
+            black_box(
+                merge(
+                    shared.clone(),
+                    [MergedValue::new(unmatched)],
+                    schema,
+                    options,
+                )
+                .expect("valid merge"),
+            )
+        });
+    });
+    criterion.bench_function(&format!("keep_merge/matched/borrowed_{label}"), |bencher| {
+        bencher.iter(|| {
+            black_box(merge_borrowed(base, [matched], schema, options).expect("valid merge"))
+        });
+    });
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "Benchmark setup uses generated fixtures"
+)]
+fn keep_merge(criterion: &mut Criterion) {
+    let store = Store::from_json(
+        &json!({"eos_config": {"type": "dict", "keys": {
+            "items": {"type": "list", "primary_key": "name", "items": {"type": "dict"}}
+        }}})
+        .to_string(),
+    )
+    .expect("valid schema");
+    let schema = StoreSchema::new(&store, SchemaName::EosConfig).expect("schema exists");
+    let base = json!({"items": (0..10_000).map(|index| json!({"name": format!("Ethernet{index}"), "mtu": 1500})).collect::<Vec<_>>()});
+    let unmatched = json!({"items": [{"name": "absent", "description": "ignored"}]});
+    let matched = json!({"items": [{"name": "Ethernet0", "description": "uplink"}]});
+    keep_case(criterion, "json", &base, &unmatched, &matched, &schema);
+    let yaml_base = parse_with_source(&base.to_string(), Some("base".into()))
+        .0
+        .remove(0);
+    let yaml_unmatched = parse_with_source(&unmatched.to_string(), Some("unmatched".into()))
+        .0
+        .remove(0);
+    let yaml_matched = parse_with_source(&matched.to_string(), Some("matched".into()))
+        .0
+        .remove(0);
+    keep_case(
+        criterion,
+        "yaml",
+        &yaml_base,
+        &yaml_unmatched,
+        &yaml_matched,
+        &schema,
+    );
+}
+
+#[allow(
+    clippy::expect_used,
+    reason = "Benchmark setup uses generated fixtures"
+)]
+fn contribution_history(criterion: &mut Criterion) {
+    for count in [2, 3, 10, 100, 1_000, 10_000] {
+        let fragments: Vec<_> = (0..count)
+            .map(|index| {
+                parse_with_source("value: true", Some(format!("fragment-{index}").into()))
+                    .0
+                    .remove(0)
+            })
+            .collect();
+        criterion.bench_function(&format!("contribution_history/{count}"), |bencher| {
+            bencher.iter(|| {
+                black_box(
+                    merge_borrowed(
+                        fragments.first().expect("nonempty fragments"),
+                        fragments.iter().skip(1),
+                        &NoSchema,
+                        MergeOptions::default(),
+                    )
+                    .expect("valid merge"),
+                )
+            });
+        });
+    }
+}
+
+criterion_group!(
+    benches,
+    primary_key_lists,
+    replace_lists,
+    keep_merge,
+    contribution_history
+);
 criterion_main!(benches);

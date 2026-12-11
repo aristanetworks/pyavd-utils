@@ -127,6 +127,7 @@ enum Repr<'input, V: MergeBackend> {
 #[derive(Debug, Clone)]
 struct MappingData<'input, V: MergeBackend> {
     original: Origin<'input, V>,
+    // Use Vec because real inventories are expected to have only a few contributing locations.
     contributing_locations: Option<Arc<Vec<SourceLocation>>>,
     entries: Vec<Entry<'input, V>>,
 }
@@ -134,6 +135,7 @@ struct MappingData<'input, V: MergeBackend> {
 #[derive(Debug, Clone)]
 struct SequenceData<'input, V: MergeBackend> {
     original: Origin<'input, V>,
+    // Use Vec because real inventories are expected to have only a few contributing locations.
     contributing_locations: Option<Arc<Vec<SourceLocation>>>,
     items: Vec<Item<'input, V>>,
 }
@@ -390,6 +392,22 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
             _ => None,
         }
     }
+    fn visit_sequence(&self, visitor: &mut impl FnMut(usize, &Self)) {
+        match &self.inner {
+            Repr::Borrowed(original) if original.is_sequence() => {
+                for (index, (_, item)) in original.elements().enumerate() {
+                    visitor(index, &Self::new(item));
+                }
+            }
+            Repr::Sequence(data) => {
+                for (index, item) in data.items.iter().enumerate() {
+                    visitor(index, &item.value);
+                }
+            }
+            _ => (),
+        }
+    }
+
     fn set_sequence(&mut self, items: Vec<Self::Item>) {
         match &mut self.inner {
             Repr::Sequence(data) => {

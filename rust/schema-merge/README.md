@@ -96,8 +96,10 @@ Untouched subtrees remain single references. A list replacement simply switches
 references without traversing or cloning either list. Expanded containers and generated
 scalars use `Arc` storage. Their vectors are reused when uniquely owned; merging into a
 shared container first copies its immediate entry/item wrappers, while child storage
-remains shared. Primary-key indexes are currently rebuilt for each incoming fragment,
-and tolerate unvalidated duplicate keys.
+remains shared. Primary-key indexes are prepared through read-only sequence access
+for each incoming fragment and tolerate unvalidated duplicate keys. `KeepMerge`
+returns the original list storage when no incoming key matches; matching merges
+reuse the prepared index after expansion.
 
 The original fragments must outlive all results borrowing them. They can be reused
 for many devices. Cloning a result shares its expanded containers and generated
