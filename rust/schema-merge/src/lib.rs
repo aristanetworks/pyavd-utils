@@ -238,7 +238,8 @@ impl std::error::Error for MergeError {}
 /// Merge inputs in order into an owned base value.
 ///
 /// No whole-document copy or JSON conversion is required. Primary-key indexes cover only the
-/// original base list, so duplicate keys within incoming lists remain available for validation.
+/// original base list. After the first incoming match for a primary key, further entries with
+/// that key remain separate so validation can report duplicates.
 /// Explicit null primary keys match; missing primary keys use the ordinary list strategy.
 /// Duplicate YAML mapping keys are retained rather than silently repaired by merging.
 ///
@@ -408,6 +409,12 @@ fn merge_mapping<V: MergeableValue, S: MergeSchema>(
     Ok(base)
 }
 
+#[derive(Default)]
+struct PrimaryKeyMatches {
+    positions: Vec<usize>,
+    incoming_count: usize,
+}
+
 fn merge_sequence<V: MergeableValue, S: MergeSchema>(
     mut base: Vec<V::Item>,
     next: Vec<V::Item>,
@@ -418,24 +425,33 @@ fn merge_sequence<V: MergeableValue, S: MergeSchema>(
 ) -> Result<(Vec<V::Item>, bool), MergeError> {
     let mut contributed = false;
     let mut unmatched = Vec::with_capacity(next.len());
+    let mut indexes: HashMap<_, PrimaryKeyMatches> = HashMap::new();
+    let mut has_duplicate_matches = false;
     if let Some(primary_key) = primary_key {
-        let mut indexes: HashMap<_, Vec<usize>> = HashMap::new();
         for (index, item) in base.iter().enumerate() {
             if let Some(identity) = item.value().child_identity(primary_key) {
-                indexes.entry(identity).or_default().push(index);
+                indexes.entry(identity).or_default().positions.push(index);
             }
         }
         for item in next {
             let matches = item
                 .value()
                 .child_identity(primary_key)
-                .and_then(|identity| indexes.get(&identity));
+                .and_then(|identity| indexes.get_mut(&identity));
             if let Some(matches) = matches {
+                matches.incoming_count += 1;
+                if matches.incoming_count > 1 {
+                    has_duplicate_matches = true;
+                    // Preserve later declarations instead of folding them into the
+                    // first match, including when their complete values are equal.
+                    unmatched.push(item);
+                    continue;
+                }
                 contributed = true;
                 // Multiple matches indicate invalid duplicate base keys. Keep all entries so
                 // validation can report them, rather than silently collapsing them.
                 let mut incoming = Some(item.into_value());
-                let mut positions = matches.iter().peekable();
+                let mut positions = matches.positions.iter().peekable();
                 while let Some(index) = positions.next() {
                     if let Some(base_item) = base.get_mut(*index) {
                         let next_value = if positions.peek().is_some() {
@@ -466,8 +482,20 @@ fn merge_sequence<V: MergeableValue, S: MergeSchema>(
     }
     let original_len = base.len();
     let has_unmatched = !unmatched.is_empty();
+    let is_duplicate_match = |item: &V::Item| {
+        has_duplicate_matches
+            && primary_key
+                .and_then(|key| item.value().child_identity(key))
+                .is_some_and(|identity| {
+                    indexes
+                        .get(&identity)
+                        .is_some_and(|matches| matches.incoming_count > 1)
+                })
+    };
     match options.list_merge {
-        ListMerge::Keep | ListMerge::KeepMerge => (),
+        ListMerge::Keep | ListMerge::KeepMerge => {
+            base.extend(unmatched.into_iter().filter(is_duplicate_match));
+        }
         ListMerge::Append => base.extend(unmatched),
         ListMerge::Prepend => {
             unmatched.extend(base);
@@ -476,21 +504,18 @@ fn merge_sequence<V: MergeableValue, S: MergeSchema>(
         ListMerge::AppendUnique => {
             // AVD's append_rp compares against the original base, retaining repeated next items.
             let identities: HashSet<_> = base.iter().map(|item| item.value().identity()).collect();
-            base.extend(
-                unmatched
-                    .into_iter()
-                    .filter(|item| !identities.contains(&item.value().identity())),
-            );
+            base.extend(unmatched.into_iter().filter(|item| {
+                is_duplicate_match(item) || !identities.contains(&item.value().identity())
+            }));
         }
         ListMerge::PrependUnique => {
             let identities: HashSet<_> = unmatched
                 .iter()
                 .map(|item| item.value().identity())
                 .collect();
-            unmatched.extend(
-                base.into_iter()
-                    .filter(|item| !identities.contains(&item.value().identity())),
-            );
+            unmatched.extend(base.into_iter().filter(|item| {
+                is_duplicate_match(item) || !identities.contains(&item.value().identity())
+            }));
             base = unmatched;
         }
         ListMerge::Replace => base = unmatched,
