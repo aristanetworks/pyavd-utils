@@ -116,17 +116,14 @@ impl Store {
         Self::from_bytes(ArchiveBytes::Owned(bytes))
     }
 
-    /// Compile one named root and its reachable schema nodes into owned bytes.
+    /// Compile one named root and its dependencies into owned bytes.
     ///
-    /// AVD Design requires EOS Config at runtime. Use [`Self::compile`] for AVD Design.
+    /// AVD Design also compiles EOS Config, which must be present in the source store.
     pub fn compile_schema(
         source: &StoreSource,
         schema_name: crate::SchemaName,
     ) -> Result<Self, StoreError> {
-        if schema_name == crate::SchemaName::AvdDesign {
-            return Err(StoreError::AvdDesignRequiresFullStore);
-        }
-        let bytes = CompiledStore::compile_schema(source, schema_name)?.to_bytes()?;
+        let bytes = CompiledStore::compile_runtime_schema(source, schema_name)?.to_bytes()?;
         Self::from_bytes(ArchiveBytes::Owned(bytes))
     }
 
@@ -198,11 +195,6 @@ impl Store {
 /// Error returned while compiling, loading, or validating a compiled schema store.
 #[derive(Debug, derive_more::Display, derive_more::From)]
 pub enum StoreError {
-    /// AVD Design runtime compilation requires a full store containing EOS Config.
-    #[display(
-        "AVD Design requires EOS Config; use Store::compile instead of Store::compile_schema"
-    )]
-    AvdDesignRequiresFullStore,
     /// The bytes do not carry the compiled-schema archive magic header.
     #[display("Input is not a compiled AVD schema archive")]
     NotArchive,
@@ -374,6 +366,32 @@ mod tests {
     }
 
     #[test]
+    fn selected_runtime_compilation_includes_only_required_roots() {
+        let source = StoreSource::from_json(
+            r#"{
+            "avd_design": {"type": "dict", "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}
+            }},
+            "eos_config": {"type": "dict", "keys": {"hostname": {"type": "str"}}},
+            "cv_deploy": {"type": "dict"}
+        }"#,
+        )
+        .unwrap();
+        let selected = Store::compile_schema(&source, crate::SchemaName::AvdDesign).unwrap();
+        let Some(SchemaView::AvdDesignRoot(root)) = selected.get(crate::SchemaName::AvdDesign)
+        else {
+            panic!("AVD Design root should be present")
+        };
+        assert!(matches!(
+            root.structured_config_schema().key("hostname"),
+            Some(SchemaView::Str(_))
+        ));
+        assert!(selected.get(crate::SchemaName::EosConfig).is_some());
+        assert!(selected.get(crate::SchemaName::CvDeploy).is_none());
+        assert!(Store::compile_schema(&source, crate::SchemaName::EosConfig).is_ok());
+    }
+
+    #[test]
     fn runtime_archives_require_the_compiled_structured_config_reference() {
         let source = StoreSource::from_json(
             r#"{
@@ -384,11 +402,6 @@ mod tests {
         }"#,
         )
         .unwrap();
-        assert!(matches!(
-            Store::compile_schema(&source, crate::SchemaName::AvdDesign),
-            Err(StoreError::AvdDesignRequiresFullStore)
-        ));
-        assert!(Store::compile_schema(&source, crate::SchemaName::EosConfig).is_ok());
         let compiled = CompiledStore::compile(&source).unwrap();
         let store = Store::from_bytes(ArchiveBytes::Owned(compiled.to_bytes().unwrap())).unwrap();
         let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
