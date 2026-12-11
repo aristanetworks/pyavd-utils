@@ -54,7 +54,7 @@ impl<'a, 'input: 'a> SchemaDataValue<'a> for &'a Value<'input> {
     fn as_scalar_string(self) -> Option<Cow<'a, str>> {
         match self {
             Value::String(value) => Some(Cow::Borrowed(value.as_ref())),
-            Value::Int(value) => Some(Cow::Owned(value.to_string())),
+            Value::Int(value) => Some(value.to_decimal_string()),
             Value::Float(value) => Some(Cow::Owned(value.to_string())),
             Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
             _ => None,
