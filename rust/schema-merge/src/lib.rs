@@ -22,6 +22,7 @@ use std::collections::HashMap;
 use std::collections::HashSet;
 use std::hash::Hash;
 
+use avdschema::SchemaName;
 use avdschema::SchemaPathError;
 use avdschema::Store;
 pub use identity::SemanticValue;
@@ -192,14 +193,14 @@ impl MergeSchema for NoSchema {
 #[derive(Debug, Clone, Copy)]
 pub struct StoreSchema<'a> {
     store: &'a Store,
-    name: &'a str,
+    name: SchemaName,
 }
 
 impl<'a> StoreSchema<'a> {
     /// Select an existing schema. Dynamic-key definitions are not resolved from merge inputs.
-    pub fn new(store: &'a Store, name: &'a str) -> Result<Self, SchemaPathError> {
+    pub fn new(store: &'a Store, name: SchemaName) -> Result<Self, SchemaPathError> {
         if store.get(name).is_none() {
-            return Err(SchemaPathError::InvalidSchemaName(name.to_owned()));
+            return Err(SchemaPathError::InvalidSchemaName(name));
         }
         Ok(Self { store, name })
     }
@@ -208,7 +209,7 @@ impl<'a> StoreSchema<'a> {
 impl MergeSchema for StoreSchema<'_> {
     fn primary_key(&self, path: &[String]) -> Result<Option<&str>, SchemaPathError> {
         self.store
-            .get_schema_info(self.name, path)
+            .get_schema_info(self.name, path, None)
             .map(|info| info.and_then(|info| info.primary_key))
     }
 }

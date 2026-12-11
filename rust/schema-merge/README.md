@@ -13,7 +13,7 @@ converts YAML to JSON. This crate is the merger layer for a future fragment inve
 fragment/device selection and Python bindings are separate work.
 
 ```rust
-use avdschema::Store;
+use avdschema::{SchemaName, Store};
 use schema_merge::{merge_borrowed, ListMerge, MergeOptions, StoreSchema};
 use validation::{ValidatableSequence, ValidatableSequenceItem, ValidatableValue};
 use yaml_parser::parse_with_source;
@@ -33,7 +33,7 @@ let next = next_documents.remove(0);
 let merged = merge_borrowed(
     &base,
     [&next],
-    &StoreSchema::new(&store, "eos_config").expect("schema should exist"),
+    &StoreSchema::new(&store, SchemaName::EosConfig).expect("schema should exist"),
     MergeOptions { list_merge: ListMerge::AppendUnique, ..MergeOptions::default() },
 ).expect("fragments should merge");
 // The merged interface borrows mtu from fixture-a and description from fixture-b.
