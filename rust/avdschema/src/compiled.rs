@@ -421,7 +421,7 @@ impl std::fmt::Display for SchemaDiagnostic {
                 "Schema contains a structural cycle while compiling '{schema_path}'"
             ),
             Self::MissingStructuredConfigSchema => {
-                f.write_str("The AVD Design root requires an eos_config dictionary schema")
+                f.write_str("The AVD Design root requires an EOS Config schema")
             }
             Self::UnsupportedDefaultNumber {
                 schema_path,
