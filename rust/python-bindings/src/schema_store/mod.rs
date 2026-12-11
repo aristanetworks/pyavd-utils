@@ -95,8 +95,8 @@ pub(crate) mod _schema_store {
     /// Pass a validation result's `resolved_root_keys` to resolve its dynamic and custom
     /// structured configuration keys.
     /// Static keys always take precedence. Supported schemas are `EosConfig` and `AvdDesign`.
-    /// Without `resolved_root_keys`, lookup uses schema defaults, except those for
-    /// `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
+    /// Without `resolved_root_keys`, lookup uses schema defaults. An empty object resolves
+    /// no dynamic or custom keys.
     #[pyo3(signature = (schema_name, data_path, resolved_root_keys=None))]
     pub(crate) fn get_schema_info(
         schema_name: SchemaName,

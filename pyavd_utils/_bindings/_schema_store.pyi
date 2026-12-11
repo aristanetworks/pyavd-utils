@@ -49,10 +49,10 @@ def get_schema_info(
         schema_name: `SchemaName.EosConfig` or `SchemaName.AvdDesign`.
         data_path: Path to the data model node. Numeric strings traverse list items;
             an empty path returns metadata for the root dictionary.
-        resolved_root_keys: Root keys resolved by validation against the same schema.
-            When supplied, lookup resolves only the dynamic and custom structured configuration
-            keys recorded by validation. When omitted, lookup uses schema defaults, except those
-            for `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
+        resolved_root_keys: Only used for `SchemaName.AvdDesign`. When supplied, dynamic and
+            custom structured configuration lookups use only the keys recorded by validation.
+            An empty object resolves none of these keys. When omitted, lookup uses schema
+            defaults. Static keys remain available in either case.
 
     Raises:
         RuntimeError: If the shared schema store has not been initialized, if the schema name is

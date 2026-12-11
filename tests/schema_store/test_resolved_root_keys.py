@@ -36,12 +36,19 @@ selected_schema = {
 schema = {
     "type": "dict",
     "keys": {
-        "node_type_keys": {"type": "list", "items": source_items},
+        "node_type_keys": {"type": "list", "items": source_items, "default": [{"key": "standard_nodes"}]},
+        "connected_endpoints_keys": {"type": "list", "items": source_items, "default": [{"key": "standard_endpoints"}]},
+        "network_services_keys": {
+            "type": "list", "default": [{"name": "standard_services"}],
+            "items": {"type": "dict", "keys": {"name": {"type": "str"}}}
+        },
         "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}, "default": ["custom_"]},
         "custom_node_type_keys": {"type": "list", "items": source_items, "default": [{"key": "default_nodes"}]},
     },
     "dynamic_keys": {
         "node_type_keys.key": selected_schema,
+        "connected_endpoints_keys.key": selected_schema,
+        "network_services_keys.name": selected_schema,
         "custom_node_type_keys.key": selected_schema,
     },
 }
@@ -97,9 +104,11 @@ empty_selections = validate_json(
     '{"node_type_keys": [], "custom_node_type_keys": []}', SchemaName.AvdDesign
 ).resolved_root_keys
 assert isinstance(empty_selections, ResolvedRootKeys)
-assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"]).primary_key == "name"
-assert get_schema_info(SchemaName.AvdDesign, ["default_nodes"], empty_selections) is None
-static_info = get_schema_info(SchemaName.AvdDesign, ["node_type_keys"], selections)
+for key in ["standard_nodes", "standard_endpoints", "standard_services", "default_nodes", "custom_interfaces"]:
+    assert get_schema_info(SchemaName.AvdDesign, [key]).primary_key == "name"
+    assert get_schema_info(SchemaName.AvdDesign, [key], None).primary_key == "name"
+    assert get_schema_info(SchemaName.AvdDesign, [key], empty_selections) is None
+static_info = get_schema_info(SchemaName.AvdDesign, ["node_type_keys"], empty_selections)
 assert (static_info.schema_type, static_info.primary_key) == ("list", None)
 for prefix in ["custom_", 123]:
     key = f"{prefix}interfaces"

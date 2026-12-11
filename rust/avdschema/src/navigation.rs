@@ -48,8 +48,8 @@ impl Store {
     /// Return minimal schema metadata at a data path.
     ///
     /// With `resolved_root_keys`, only the recorded dynamic and custom keys can resolve. Static keys
-    /// always take precedence. Without it, lookup uses schema defaults, except those for
-    /// `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
+    /// always take precedence. Without it, lookup uses schema defaults. An empty map resolves
+    /// no dynamic or custom keys.
     /// Numeric path components traverse list items.
     pub fn get_schema_info(
         &self,
@@ -60,11 +60,7 @@ impl Store {
         let view = if let Some(keys) = resolved_root_keys {
             self.get_schema_from_path_with_resolved_keys(schema_name, data_path, keys)?
         } else {
-            let empty_data = if schema_name == crate::SchemaName::AvdDesign {
-                serde_json::json!({"node_type_keys": [], "connected_endpoints_keys": [], "network_services_keys": []})
-            } else {
-                serde_json::json!({})
-            };
+            let empty_data = serde_json::json!({});
             self.get_schema_from_path(schema_name, data_path, &empty_data, None)?
         };
         let Some(view) = view else { return Ok(None) };
@@ -750,36 +746,43 @@ mod tests {
     }
 
     #[test]
-    fn schema_info_supports_avd_design_static_paths_without_dynamic_defaults() {
+    fn schema_info_uses_defaults_only_without_resolved_keys() {
         let store = avd_design_navigation_store();
         for schema_name in ["avd_design", "eos_designs"] {
-            assert_eq!(
-                store
-                    .get_schema_info(
-                        schema_name.parse().unwrap(),
-                        &["node_type_keys".into()],
-                        None
-                    )
-                    .unwrap(),
-                Some(SchemaInfo {
-                    schema_type: "list",
-                    primary_key: Some("key")
-                })
-            );
-
-            for dynamic_key in ["l3leaf", "servers", "tenants"] {
+            let empty = ResolvedRootKeys::new();
+            for (key, schema_type, primary_key) in [
+                ("node_type_keys", "list", Some("key")),
+                ("l3leaf", "list", Some("node")),
+                ("servers", "list", Some("name")),
+                ("tenants", "list", Some("name")),
+            ] {
+                let path = [key.into()];
+                let expected = Some(SchemaInfo {
+                    schema_type,
+                    primary_key,
+                });
                 assert_eq!(
                     store
-                        .get_schema_info(schema_name.parse().unwrap(), &[dynamic_key.into()], None)
+                        .get_schema_info(schema_name.parse().unwrap(), &path, None)
                         .unwrap(),
-                    None
+                    expected
+                );
+                assert_eq!(
+                    store
+                        .get_schema_info(schema_name.parse().unwrap(), &path, Some(&empty))
+                        .unwrap(),
+                    if key == "node_type_keys" {
+                        expected
+                    } else {
+                        None
+                    }
                 );
             }
         }
     }
 
     #[test]
-    fn schema_info_preserves_defaults_outside_original_blank_overrides() {
+    fn schema_info_uses_custom_dynamic_defaults() {
         let store = Store::from_json(
             &json!({
                 "eos_config": {"type": "dict"},
