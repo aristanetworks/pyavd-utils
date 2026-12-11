@@ -333,7 +333,7 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
                 .collect();
             self.inner = Repr::Mapping(Arc::new(MappingData {
                 original: Origin::Borrowed(original),
-                contributing_locations: None,
+                contributing_locations: original.contributing_locations().cloned(),
                 entries: Vec::new(),
             }));
             return Some(entries);
@@ -359,7 +359,7 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
             Repr::Borrowed(original) if original.is_mapping() => {
                 self.inner = Repr::Mapping(Arc::new(MappingData {
                     original: Origin::Borrowed(original),
-                    contributing_locations: None,
+                    contributing_locations: original.contributing_locations().cloned(),
                     entries,
                 }));
             }
@@ -380,7 +380,7 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
                 .collect();
             self.inner = Repr::Sequence(Arc::new(SequenceData {
                 original: Origin::Borrowed(original),
-                contributing_locations: None,
+                contributing_locations: original.contributing_locations().cloned(),
                 items: Vec::new(),
             }));
             return Some(items);
@@ -406,7 +406,7 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
             Repr::Borrowed(original) if original.is_sequence() => {
                 self.inner = Repr::Sequence(Arc::new(SequenceData {
                     original: Origin::Borrowed(original),
-                    contributing_locations: None,
+                    contributing_locations: original.contributing_locations().cloned(),
                     items,
                 }));
             }
