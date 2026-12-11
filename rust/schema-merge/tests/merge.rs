@@ -14,6 +14,7 @@
 mod tests {
     use std::sync::Arc;
 
+    use avdschema::SchemaName;
     use avdschema::Store;
     use schema_merge::ListMerge;
     use schema_merge::MergeError;
@@ -40,7 +41,7 @@ mod tests {
 
     fn store() -> Store {
         Store::from_json(&json!({
-            "test": {
+            "avd_design": {
                 "type": "dict",
                 "keys": {
                     "items": {
@@ -192,7 +193,7 @@ mod tests {
     )]
     fn check(base: Value, next: Value, options: MergeOptions, expected: Value) {
         let store = store();
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let yaml_base = yaml(&base.to_string(), "base");
         let yaml_next = yaml(&next.to_string(), "next");
         let borrowed_json = merge_borrowed(&base, [&next], &schema, options).unwrap();
@@ -488,8 +489,8 @@ mod tests {
             json!({"node_type_keys": [{"key": "custom"}], "custom": {"items": [{"name": "a", "old": true}, {"name": "a", "new": true}]}}),
         );
         let store = store();
-        assert!(StoreSchema::new(&store, "missing").is_err());
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        assert!(StoreSchema::new(&store, SchemaName::CvDeploy).is_err());
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let error = merge(
             json!({"scalar": {"nested": []}}),
             [json!({"scalar": {"nested": [1]}})],
@@ -527,7 +528,7 @@ mod tests {
         let merged = merge(
             base,
             [next],
-            &StoreSchema::new(&store, "test").unwrap(),
+            &StoreSchema::new(&store, SchemaName::AvdDesign).unwrap(),
             MergeOptions::default(),
         )
         .unwrap();
@@ -680,7 +681,7 @@ mod tests {
         use validation::StoreValidate as _;
         use validation::feedback::SourceSpan;
 
-        let store = Store::from_json(&json!({"test": {"type": "dict", "keys": {
+        let store = Store::from_json(&json!({"avd_design": {"type": "dict", "keys": {
             "interfaces": {"type": "list", "primary_key": "name", "items": {"type": "dict", "keys": {
                 "name": {"type": "str"},
                 "old": {"type": "int", "min": 0},
@@ -722,7 +723,7 @@ mod tests {
         let borrowed = merge_borrowed(
             &base,
             [&next],
-            &StoreSchema::new(&store, "test").unwrap(),
+            &StoreSchema::new(&store, SchemaName::AvdDesign).unwrap(),
             MergeOptions::default(),
         )
         .unwrap();
@@ -731,17 +732,17 @@ mod tests {
             ..Default::default()
         };
         let borrowed_result = store
-            .validate_value(&borrowed, "test", Some(&config))
+            .validate_value(&borrowed, SchemaName::AvdDesign, Some(&config))
             .unwrap();
         let merged = merge(
             base.clone(),
             [next.clone()],
-            &StoreSchema::new(&store, "test").unwrap(),
+            &StoreSchema::new(&store, SchemaName::AvdDesign).unwrap(),
             MergeOptions::default(),
         )
         .unwrap();
         let owned_result = store
-            .validate_value(&merged, "test", Some(&config))
+            .validate_value(&merged, SchemaName::AvdDesign, Some(&config))
             .unwrap();
         assert_eq!(borrowed_result.result.errors, owned_result.result.errors);
         assert_eq!(
@@ -790,7 +791,7 @@ mod tests {
         let base = yaml(include_str!("fixtures/acl1.yml"), "acl1");
         let next = yaml(include_str!("fixtures/acl2.yml"), "acl2");
         let expected = yaml(include_str!("fixtures/acl_merged.yml"), "expected");
-        let schema = StoreSchema::new(&store, "eos_config").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::EosConfig).unwrap();
         let json_base = serde_json::to_value(&base.value).unwrap();
         let json_next = serde_json::to_value(&next.value).unwrap();
         let merged = merge(base, [next], &schema, MergeOptions::default()).unwrap();
@@ -885,7 +886,7 @@ mod tests {
 
     fn check_shared_fork<V: schema_merge::MergeBackend>(base: &V, next: &V, patch: &V) {
         let store = store();
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let options = MergeOptions::default();
         let template = merge_borrowed(base, [next], &schema, options).unwrap();
         let original = template.to_feedback_value();
@@ -1028,7 +1029,7 @@ mod tests {
     fn borrowed_yaml_validation_matches_owned_for_duplicates_and_key_feedback() {
         use validation::StoreValidate as _;
         let store = Store::from_json(
-            &json!({"test": {"type": "dict", "keys": {
+            &json!({"avd_design": {"type": "dict", "keys": {
                 "old": {"type": "int", "deprecation": {"warning": true, "new_key": "new"}},
                 "new": {"type": "int"},
                 "number": {"type": "int"}
@@ -1045,10 +1046,12 @@ mod tests {
             ..Default::default()
         };
         let result = store
-            .validate_value(&borrowed, "test", Some(&config))
+            .validate_value(&borrowed, SchemaName::AvdDesign, Some(&config))
             .unwrap();
         let owned = merge(base.clone(), [next.clone()], &NoSchema, options).unwrap();
-        let expected = store.validate_value(&owned, "test", Some(&config)).unwrap();
+        let expected = store
+            .validate_value(&owned, SchemaName::AvdDesign, Some(&config))
+            .unwrap();
         assert_eq!(result.result.errors, expected.result.errors);
         assert_eq!(result.result.warnings, expected.result.warnings);
         assert_eq!(result.result.infos, expected.result.infos);
@@ -1083,7 +1086,7 @@ mod tests {
     #[test]
     fn validation_resolves_dynamic_definitions_across_borrowed_and_expanded_views() {
         use validation::StoreValidate as _;
-        let store = Store::from_json(&json!({"test": {
+        let store = Store::from_json(&json!({"avd_design": {
             "type": "dict",
             "keys": {"node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}},
             "dynamic_keys": {"node_type_keys.key": {"type": "int", "max": 10}}
@@ -1093,7 +1096,9 @@ mod tests {
         // Dynamic merge schemas remain unsupported; this exercises validation's
         // schema-data navigation after ordinary fragment assembly.
         let merged = merge_borrowed(&base, [&next], &NoSchema, MergeOptions::default()).unwrap();
-        let result = store.validate_value(&merged, "test", None).unwrap();
+        let result = store
+            .validate_value(&merged, SchemaName::AvdDesign, None)
+            .unwrap();
         assert_eq!(result.result.errors.len(), 2);
         assert!(
             result
@@ -1116,7 +1121,9 @@ mod tests {
         let json_next = serde_json::to_value(&next.value).unwrap();
         let json_merged =
             merge_borrowed(&json_base, [&json_next], &NoSchema, MergeOptions::default()).unwrap();
-        let json_result = store.validate_value(&json_merged, "test", None).unwrap();
+        let json_result = store
+            .validate_value(&json_merged, SchemaName::AvdDesign, None)
+            .unwrap();
         assert_eq!(json_result.result.errors.len(), 2);
         assert!(
             json_result
@@ -1128,7 +1135,7 @@ mod tests {
     }
 
     fn coercion_fragments() -> (Store, Node<'static>, Node<'static>) {
-        let store = Store::from_json(&json!({"test": {"type": "dict", "allow_other_keys": true, "keys": {
+        let store = Store::from_json(&json!({"avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
             "settings": {"type": "dict", "keys": {
                 "keep": {"type": "str"}, "number": {"type": "int"},
                 "flag": {"type": "bool"}, "nullable": {"type": "str"},
@@ -1155,7 +1162,7 @@ mod tests {
         use validation::StoreValidate as _;
         let (store, base, next) = coercion_fragments();
         let options = MergeOptions::default();
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let config = validation::Configuration {
             return_coerced_data: true,
             return_coercion_infos: true,
@@ -1164,7 +1171,7 @@ mod tests {
         let result = {
             let merged = merge_borrowed(&base, [&next], &schema, options).unwrap();
             store
-                .validate_value(&merged, "test", Some(&config))
+                .validate_value(&merged, SchemaName::AvdDesign, Some(&config))
                 .unwrap()
         };
         // The result borrows fragment storage, never the temporary merged wrappers.
@@ -1216,7 +1223,7 @@ mod tests {
         let json_coerced = {
             let merged = merge_borrowed(&json_base, [&json_next], &schema, options).unwrap();
             let json_result = store
-                .validate_value(&merged, "test", Some(&config))
+                .validate_value(&merged, SchemaName::AvdDesign, Some(&config))
                 .unwrap();
             assert_eq!(json_result.result.errors, []);
             json_result.coerced.unwrap()
@@ -1251,14 +1258,14 @@ mod tests {
     fn coerced_mapping_keys_and_sequence_items_retain_fragment_metadata() {
         use validation::StoreValidate as _;
         let (store, base, next) = coercion_fragments();
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let merged = merge_borrowed(&base, [&next], &schema, MergeOptions::default()).unwrap();
         let config = validation::Configuration {
             return_coerced_data: true,
             ..Default::default()
         };
         let coerced = store
-            .validate_value(&merged, "test", Some(&config))
+            .validate_value(&merged, SchemaName::AvdDesign, Some(&config))
             .unwrap()
             .coerced
             .unwrap();
@@ -1551,7 +1558,7 @@ mod tests {
     fn collection_contributions_reach_validation_and_survive_coercion() {
         use validation::StoreValidate as _;
         use validation::feedback::SourceLocation;
-        let store = Store::from_json(&json!({"test": {"type": "dict", "keys": {
+        let store = Store::from_json(&json!({"avd_design": {"type": "dict", "keys": {
             "items": {"type": "list", "max_length": 3, "items": {"type": "int"}},
             "settings": {"type": "dict", "keys": {"required": {"type": "str", "required": true}}},
             "records": {"type": "list", "primary_key": "name", "unique_keys": ["settings"],
@@ -1571,7 +1578,7 @@ mod tests {
             "items: ['3', 4]\nsettings: {new: 2}\nrecords:\n  - {name: a, settings: {new: 2}}\n  - {name: b, settings: {new: 2}}\n",
             "next",
         );
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let merged = merge_borrowed(&base, [&next], &schema, MergeOptions::default()).unwrap();
         let location = |node: &Node<'_>| SourceLocation {
             source: node.source.clone(),
@@ -1589,7 +1596,7 @@ mod tests {
         let result = store
             .validate_value(
                 &merged,
-                "test",
+                SchemaName::AvdDesign,
                 Some(&validation::Configuration {
                     return_coerced_data: true,
                     ..Default::default()
@@ -1734,7 +1741,7 @@ mod tests {
     fn scalar_errors_do_not_inherit_collection_contributions() {
         use validation::StoreValidate as _;
         let store = Store::from_json(
-            &json!({"test": {"type": "dict", "keys": {
+            &json!({"avd_design": {"type": "dict", "keys": {
                 "items": {"type": "list", "items": {"type": "int"}}
             }}})
             .to_string(),
@@ -1743,7 +1750,9 @@ mod tests {
         let base = yaml("items: [1]\n", "base");
         let next = yaml("items: [invalid]\n", "next");
         let merged = merge_borrowed(&base, [&next], &NoSchema, MergeOptions::default()).unwrap();
-        let result = store.validate_value(&merged, "test", None).unwrap();
+        let result = store
+            .validate_value(&merged, SchemaName::AvdDesign, None)
+            .unwrap();
         assert_eq!(result.result.errors.len(), 1);
         let error = &result.result.errors[0];
         assert_eq!(error.source.as_deref(), Some("next"));
@@ -1782,7 +1791,7 @@ mod tests {
         let unmatched = yaml("items: [{name: b, new: true}]\n", "unmatched");
         let matched = yaml("items: [{name: a, new: true}]\n", "matched");
         let store = store();
-        let schema = StoreSchema::new(&store, "test").unwrap();
+        let schema = StoreSchema::new(&store, SchemaName::AvdDesign).unwrap();
         let options = MergeOptions {
             list_merge: ListMerge::KeepMerge,
             ..MergeOptions::default()

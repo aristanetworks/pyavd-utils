@@ -92,7 +92,7 @@ impl From<&Node<'_>> for SemanticValue {
             YamlValue::Int(value) => {
                 Self(Identity::Integer(value.to_decimal_string().into_owned()))
             }
-            YamlValue::Float(value) => Self::float(*value),
+            YamlValue::Float(value) => Self::float(**value),
             YamlValue::String(value) => Self(Identity::String(value.to_string())),
             YamlValue::Sequence(items) => Self(Identity::Sequence(
                 items.iter().map(|item| Self::from(&item.node)).collect(),

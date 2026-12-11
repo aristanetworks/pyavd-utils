@@ -11,6 +11,7 @@
 
 use std::hint::black_box;
 
+use avdschema::SchemaName;
 use avdschema::Store;
 use criterion::BatchSize;
 use criterion::BenchmarkId;
@@ -32,13 +33,13 @@ use yaml_parser::parse_with_source;
 )]
 fn primary_key_lists(criterion: &mut Criterion) {
     let store = Store::from_json(
-        &json!({"test": {"type": "dict", "keys": {
+        &json!({"avd_design": {"type": "dict", "keys": {
             "items": {"type": "list", "primary_key": "name", "items": {"type": "dict"}}
         }}})
         .to_string(),
     )
     .expect("valid schema");
-    let schema = StoreSchema::new(&store, "test").expect("schema exists");
+    let schema = StoreSchema::new(&store, SchemaName::AvdDesign).expect("schema exists");
     let mut group = criterion.benchmark_group("primary_key_lists");
     for count in [1_000, 10_000] {
         let base = json!({"items": (0..count).map(|index| json!({
