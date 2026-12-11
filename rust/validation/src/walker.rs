@@ -446,6 +446,7 @@ impl<'context, 'store> Validator<'context, 'store> {
     ///
     /// The prefix applies to this key's deprecation check, not its children.
     /// The caller's path and validation mode are preserved.
+    // Keep the scoped custom state out of the ordinary dictionary walker's stack frame.
     #[inline(never)]
     fn visit_custom_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
