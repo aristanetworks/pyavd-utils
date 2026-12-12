@@ -101,6 +101,8 @@ fn check_diagnostics(result: &validation::ValidationResult, expected_infos: usiz
 fn check_key_path_metadata(result: &validation::ValidationResult, case: &str) {
     let expected = match case {
         "dynamic" => (0..32).map(|index| format!("tenant_{index}")).collect(),
+        "custom" => vec!["custom_rows".into()],
+        "custom_numeric" => vec!["123rows".into()],
         _ => Vec::new(),
     };
     assert_eq!(
@@ -368,6 +370,9 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
         }},
         "avd_design": {"type": "dict", "keys": {
             "fabric_name": {"type": "str"},
+            "custom_structured_configuration_prefix": {
+                "type": "list", "items": {"type": "str"}, "default": ["custom_"]
+            },
             "network_services_keys": {"type": "list", "default": [{"name": "tenant"}], "items": {"type": "dict", "keys": {"name": {"type": "str"}}}}
         }, "dynamic_keys": {"network_services_keys.name": {"type": "list", "$ref": "eos_config#/keys/rows"}}}
     });
@@ -388,6 +393,12 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
         ("static_wide", EosConfig, json!({"settings": values})),
         ("static_nested", EosConfig, json!({"rows": rows})),
         ("dynamic", AvdDesign, json!(dynamic)),
+        ("custom", AvdDesign, json!({"custom_rows": rows})),
+        (
+            "custom_numeric",
+            AvdDesign,
+            json!({"custom_structured_configuration_prefix": [123], "123rows": rows}),
+        ),
     ];
     for (case, schema_name, json_value) in cases {
         let (documents, errors) = yaml_parser::parse(&json_value.to_string());
@@ -405,27 +416,7 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
         check_diagnostics(&yaml_result.result, 0);
         check_key_path_metadata(&json_result.result, case);
         check_key_path_metadata(&yaml_result.result, case);
-        // Detect a silently skipped schema before measuring it.
-        let (key, invalid) = match case {
-            "avd_static" => ("fabric_name", json!({})),
-            "static_wide" => ("settings", json!(false)),
-            "static_nested" => ("rows", json!(false)),
-            _ => ("tenant_31", json!(false)),
-        };
-        let mut invalid_value = json_value.clone();
-        invalid_value
-            .as_object_mut()
-            .expect("key-path input must be a dictionary")
-            .insert(key.to_owned(), invalid);
-        assert!(
-            !store
-                .validate_value(&invalid_value, schema_name, None)
-                .expect("invalid key-path input must return diagnostics")
-                .result
-                .errors
-                .is_empty(),
-            "key-path benchmark must actually validate {case}"
-        );
+        check_key_path_validation(&store, schema_name, case, &json_value);
         criterion.bench_function(&format!("validation/key_paths/{case}/json"), |bencher| {
             bencher.iter(|| {
                 black_box(store.validate_value(
@@ -441,6 +432,43 @@ fn benchmark_key_paths(criterion: &mut Criterion) {
             });
         });
     }
+}
+
+/// Ensure each case reaches its selected schema.
+#[expect(
+    clippy::expect_used,
+    reason = "benchmark setup must reject invalid fixtures"
+)]
+fn check_key_path_validation(
+    store: &Store,
+    schema_name: SchemaName,
+    case: &str,
+    json_value: &serde_json::Value,
+) {
+    use serde_json::json;
+
+    let (key, invalid) = match case {
+        "avd_static" => ("fabric_name", json!({})),
+        "static_wide" => ("settings", json!(false)),
+        "static_nested" => ("rows", json!(false)),
+        "dynamic" => ("tenant_31", json!(false)),
+        "custom" => ("custom_rows", json!([{"name": "row", "settings": false}])),
+        _ => ("123rows", json!([{"name": "row", "settings": false}])),
+    };
+    let mut invalid_value = json_value.clone();
+    invalid_value
+        .as_object_mut()
+        .expect("key-path input must be a dictionary")
+        .insert(key.to_owned(), invalid);
+    assert!(
+        !store
+            .validate_value(&invalid_value, schema_name, None)
+            .expect("invalid key-path input must return diagnostics")
+            .result
+            .errors
+            .is_empty(),
+        "key-path benchmark must actually validate {case}"
+    );
 }
 
 fn run_benchmarks(criterion: &mut Criterion) {

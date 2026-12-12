@@ -73,8 +73,9 @@ pub struct SourceDict {
     /// Whether input keys absent from `keys` and resolved `dynamic_keys` are accepted.
     /// Default is false.
     pub allow_other_keys: Option<bool>,
-    /// Whether required-key validation is disabled for descendants.
-    /// Default is false.
+    /// Whether required-key and deprecated/replacement conflict checks are disabled for descendants.
+    /// Only applies alongside `$ref`. Defaults to false.
+    /// Custom structured configuration always uses relaxed validation, independently of this field.
     pub relaxed_validation: Option<bool>,
     #[serde(flatten)]
     #[cfg_attr(feature = "metaschema", schemars(with = "Base<MetaObject>"))]

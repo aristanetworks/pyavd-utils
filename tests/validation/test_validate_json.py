@@ -6,20 +6,37 @@ from json import dumps
 
 import pytest
 
-from pyavd_utils.schema_store import SchemaName
+from pyavd_utils.schema_store import ResolvedRootKeys, SchemaName
 from pyavd_utils.validation import get_validated_data, validate_json, validate_json_with_adhoc_schema
 
 
 @pytest.mark.usefixtures("init_store")
-def test_validate_json() -> None:
+@pytest.mark.parametrize(
+    ("schema_name", "key", "prefixes"),
+    [
+        (SchemaName.EosConfig, "ethernet_interfaces", None),
+        (SchemaName.AvdDesign, "custom_structured_configuration_ethernet_interfaces", None),
+        (SchemaName.AvdDesign, "123ethernet_interfaces", [123]),
+        (SchemaName.AvdDesign, "custom_structured_configuration_ethernet_interfaces", ["custom_", "custom_structured_configuration_"]),
+    ],
+)
+def test_validate_json(schema_name: SchemaName, key: str, prefixes: list[str | int] | None) -> None:
     expected_violations: list[tuple[list[str], str]] = [
-        (["ethernet_interfaces", "2"], "Missing the required key 'name'."),
-        (["ethernet_interfaces", "0", "name"], "The value is not unique among similar items. Conflicting item: ethernet_interfaces[1].name"),
-        (["ethernet_interfaces", "1", "name"], "The value is not unique among similar items. Conflicting item: ethernet_interfaces[0].name"),
+        ([key, "2"], "Missing the required key 'name'."),
+        ([key, "0", "name"], f"The value is not unique among similar items. Conflicting item: {key}[1].name"),
+        ([key, "1", "name"], f"The value is not unique among similar items. Conflicting item: {key}[0].name"),
     ]
-    validation_result = validate_json('{"ethernet_interfaces": [{"name": "Ethernet1", "description": 12345}, {"name": "Ethernet1"}, {}]}', SchemaName.EosConfig)
+    data: dict[str, object] = {key: [{"name": "Ethernet1", "description": 12345}, {"name": "Ethernet1"}, {}]}
+    if schema_name == SchemaName.AvdDesign:
+        data["fabric_name"] = "TEST"
+    if prefixes is not None:
+        data["custom_structured_configuration_prefix"] = prefixes
+    validation_result = validate_json(dumps(data), schema_name)
 
-    assert validation_result.resolved_root_keys is None
+    if schema_name == SchemaName.AvdDesign:
+        assert isinstance(validation_result.resolved_root_keys, ResolvedRootKeys)
+    else:
+        assert validation_result.resolved_root_keys is None
     assert len(validation_result.violations) == len(expected_violations)
     for violation in validation_result.violations:
         assert (violation.path, violation.message) in expected_violations, f"Error not expected: {violation.path}, {violation.message}"

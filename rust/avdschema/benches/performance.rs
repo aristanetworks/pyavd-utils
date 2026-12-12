@@ -59,22 +59,34 @@ fn benchmark_compile_store(criterion: &mut Criterion) {
 
 fn benchmark_get_list_primary_key(criterion: &mut Criterion) {
     let store = compiled_store();
-    let data_path = vec!["ethernet_interfaces".to_owned()];
-
-    assert!(
-        matches!(store.get_schema_info(SchemaName::EosConfig, &data_path, None),
-        Ok(Some(info)) if info.primary_key == Some("name")),
-        "benchmark list must have primary key name"
-    );
-    criterion.bench_function("avdschema/get_list_primary_key", |bencher| {
-        bencher.iter(|| {
-            black_box(store.get_schema_info(
-                black_box(SchemaName::EosConfig),
-                black_box(&data_path),
-                None,
-            ))
+    for (benchmark, schema_name, key) in [
+        (
+            "avdschema/get_list_primary_key",
+            SchemaName::EosConfig,
+            "ethernet_interfaces",
+        ),
+        (
+            "avdschema/get_custom_list_primary_key",
+            SchemaName::AvdDesign,
+            "custom_structured_configuration_ethernet_interfaces",
+        ),
+    ] {
+        let data_path = vec![key.to_owned()];
+        assert!(
+            matches!(store.get_schema_info(schema_name, &data_path, None),
+            Ok(Some(info)) if info.primary_key == Some("name")),
+            "benchmark list must have primary key name"
+        );
+        criterion.bench_function(benchmark, |bencher| {
+            bencher.iter(|| {
+                black_box(store.get_schema_info(
+                    black_box(schema_name),
+                    black_box(&data_path),
+                    None,
+                ))
+            });
         });
-    });
+    }
 }
 
 fn run_benchmarks(criterion: &mut Criterion) {

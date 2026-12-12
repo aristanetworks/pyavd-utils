@@ -232,6 +232,8 @@ pub struct AvdDesignRoot {
     pub schema: u32,
     pub dynamic_keys: IndexMap<DynamicKeySource, SchemaId>,
     pub default_dynamic_keys: IndexMap<DynamicKeySource, Vec<String>>,
+    /// Required by runtime stores; omitted when compiling for generation.
+    pub structured_config_schema: Option<u32>,
 }
 
 /// Fully resolved schema DAG stored as typed flat tables.
@@ -254,11 +256,22 @@ impl CompiledStore {
     }
 
     /// Compile one named root and only the schema nodes reachable from it.
+    ///
+    /// AVD Design compilation supports generation without binding EOS Config.
+    /// Use [`crate::Store::compile_schema`] to include its runtime dependency.
     pub fn compile_schema(
         store: &StoreSource,
         schema_name: crate::SchemaName,
     ) -> Result<Self, CompileError> {
-        Compiler::new(store).compile_schema(schema_name)
+        Compiler::new(store).compile_schema(schema_name, false)
+    }
+
+    /// Compile one named root and its runtime dependencies.
+    pub(crate) fn compile_runtime_schema(
+        store: &StoreSource,
+        schema_name: crate::SchemaName,
+    ) -> Result<Self, CompileError> {
+        Compiler::new(store).compile_schema(schema_name, true)
     }
 
     /// Serialize this store into an rkyv-aligned byte buffer.
@@ -368,6 +381,8 @@ pub enum SchemaDiagnostic {
         /// Schema path where the cycle was detected.
         schema_path: SchemaPath,
     },
+    /// The AVD Design root requires the EOS Config dictionary.
+    MissingStructuredConfigSchema,
     /// A schema default contains a number unsupported by AVD schema model types.
     UnsupportedDefaultNumber {
         /// Schema path whose effective default is invalid.
@@ -405,6 +420,9 @@ impl std::fmt::Display for SchemaDiagnostic {
                 f,
                 "Schema contains a structural cycle while compiling '{schema_path}'"
             ),
+            Self::MissingStructuredConfigSchema => {
+                f.write_str("The AVD Design root requires an EOS Config schema")
+            }
             Self::UnsupportedDefaultNumber {
                 schema_path,
                 default_path,
@@ -508,29 +526,24 @@ impl<'a> Compiler<'a> {
 
     fn compile(mut self) -> Result<CompiledStore, CompileError> {
         for name in self.source.schema_names() {
-            let root = self
-                .source
-                .get(*name)
-                .map_err(|error| SchemaDiagnostic::Reference {
-                    schema_path: SchemaPath::root(*name),
-                    reference: SchemaPath::root(*name),
-                    error: error.into(),
-                })?;
-            let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(*name))?;
-            self.output.roots.insert(*name, id);
+            self.compile_root(*name)?;
         }
         if self
             .output
             .roots
             .contains_key(&crate::SchemaName::AvdDesign)
         {
-            self.compile_avd_design_root(crate::SchemaName::AvdDesign)?;
+            self.compile_avd_design_root(crate::SchemaName::AvdDesign, true)?;
         }
         Ok(self.output)
     }
 
-    /// Compile dynamic keys for the AVD Design root.
-    fn compile_avd_design_root(&mut self, name: crate::SchemaName) -> Result<(), CompileError> {
+    /// Compile dynamic keys and bind EOS Config for the AVD Design root.
+    fn compile_avd_design_root(
+        &mut self,
+        name: crate::SchemaName,
+        require_config: bool,
+    ) -> Result<(), CompileError> {
         let Some(SchemaId::Dict(index)) = self.output.roots.get(&crate::SchemaName::AvdDesign)
         else {
             return Ok(());
@@ -563,10 +576,19 @@ impl<'a> Compiler<'a> {
         )?;
         let default_dynamic_keys =
             default_dynamic_keys(&dynamic_keys, self, &layers, &schema_path)?;
+        let structured_config_schema = if require_config {
+            match self.output.roots.get(&crate::SchemaName::EosConfig) {
+                Some(SchemaId::Dict(config_index)) => Some(*config_index),
+                _ => return Err(SchemaDiagnostic::MissingStructuredConfigSchema.into()),
+            }
+        } else {
+            None
+        };
         self.output.avd_design_root = Some(AvdDesignRoot {
             schema: index,
             dynamic_keys,
             default_dynamic_keys,
+            structured_config_schema,
         });
         Ok(())
     }
@@ -574,7 +596,20 @@ impl<'a> Compiler<'a> {
     fn compile_schema(
         mut self,
         schema_name: crate::SchemaName,
+        require_config: bool,
     ) -> Result<CompiledStore, CompileError> {
+        self.compile_root(schema_name)?;
+        if schema_name == crate::SchemaName::AvdDesign {
+            if require_config {
+                self.compile_root(crate::SchemaName::EosConfig)?;
+            }
+            self.compile_avd_design_root(schema_name, require_config)?;
+        }
+        Ok(self.output)
+    }
+
+    /// Compile a root using the shared schema tables and reference cache.
+    fn compile_root(&mut self, schema_name: crate::SchemaName) -> Result<(), CompileError> {
         let root = self
             .source
             .get(schema_name)
@@ -585,10 +620,7 @@ impl<'a> Compiler<'a> {
             })?;
         let id = self.compile_layers(&[SourceLayer::root(root)], &SchemaPath::root(schema_name))?;
         self.output.roots.insert(schema_name, id);
-        if schema_name == crate::SchemaName::AvdDesign {
-            self.compile_avd_design_root(schema_name)?;
-        }
-        Ok(self.output)
+        Ok(())
     }
 
     fn compile_layers(
@@ -1251,7 +1283,7 @@ mod tests {
     }
 
     #[test]
-    fn compilation_normalizes_avd_schema_names() {
+    fn full_compilation_binds_structured_config_schema() {
         for (design, config) in [
             ("avd_design", "eos_config"),
             ("eos_designs", "eos_cli_config_gen"),
@@ -1306,6 +1338,15 @@ mod tests {
                     ["eos_config"]
                 );
             }
+            assert_eq!(
+                compiled
+                    .avd_design_root
+                    .as_ref()
+                    .unwrap()
+                    .structured_config_schema
+                    .map(SchemaId::Dict),
+                compiled.roots.get(&crate::SchemaName::EosConfig).copied()
+            );
         }
         let source = StoreSource::from_json(r#"{"cv_deploy": {"type": "dict"}}"#).unwrap();
         assert!(
@@ -1314,6 +1355,43 @@ mod tests {
                 .avd_design_root
                 .is_none()
         );
+    }
+
+    #[test]
+    fn runtime_compilation_requires_structured_config_schema() {
+        for keys in [
+            serde_json::json!({}),
+            serde_json::json!({
+                "custom_structured_configuration_prefix": {
+                    "type": "list", "items": {"type": "str"}, "default": []
+                }
+            }),
+        ] {
+            let source = StoreSource::from_json(
+                &serde_json::json!({
+                    "avd_design": {"type": "dict", "keys": keys}
+                })
+                .to_string(),
+            )
+            .unwrap();
+            let error = CompiledStore::compile(&source).unwrap_err();
+            assert!(matches!(error, CompileError::InvalidSchema(diagnostics)
+                if matches!(diagnostics.iter().next(), Some(SchemaDiagnostic::MissingStructuredConfigSchema))));
+            let runtime_error =
+                crate::Store::compile_schema(&source, crate::SchemaName::AvdDesign).unwrap_err();
+            assert!(runtime_error.to_string().contains("eos_config"));
+            assert!(matches!(
+                runtime_error,
+                crate::StoreError::Compile(CompileError::InvalidSchema(_))
+            ));
+            let selected =
+                CompiledStore::compile_schema(&source, crate::SchemaName::AvdDesign).unwrap();
+            assert_eq!(
+                selected.avd_design_root.unwrap().structured_config_schema,
+                None
+            );
+            assert_eq!(selected.roots.len(), 1);
+        }
     }
 
     #[test]

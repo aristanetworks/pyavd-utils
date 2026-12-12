@@ -33,7 +33,7 @@ impl Context {
     }
     pub(crate) fn add_error_for<V: ValidatableValue>(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         value: &V,
         error: impl Into<ErrorIssue>,
     ) {
@@ -47,7 +47,7 @@ impl Context {
 
     pub(crate) fn add_error_with_span(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         span: Option<SourceSpan>,
         source: Option<&str>,
         error: impl Into<ErrorIssue>,
@@ -62,7 +62,7 @@ impl Context {
 
     pub(crate) fn add_warning_with_span(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         span: Option<SourceSpan>,
         source: Option<&str>,
         warning: impl Into<WarningIssue>,
@@ -77,7 +77,7 @@ impl Context {
 
     pub(crate) fn add_info_for<V: ValidatableValue>(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         value: &V,
         info: impl Into<InfoIssue>,
     ) {
@@ -91,7 +91,7 @@ impl Context {
 
     pub(crate) fn add_coercion_for<V: ValidatableValue>(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         value: &V,
         made: impl Into<Value>,
     ) {
@@ -109,7 +109,7 @@ impl Context {
 
     pub(crate) fn add_string_lowered_for<V: ValidatableValue>(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         value: &V,
         found: &str,
         made: &str,
@@ -128,7 +128,7 @@ impl Context {
 
     pub(crate) fn add_duplicate_value_violation_pair(
         &mut self,
-        state: &ValidationState,
+        state: &ValidationState<'_>,
         location_a: &ValueLocation,
         location_b: &ValueLocation,
     ) {
@@ -171,15 +171,18 @@ impl ValueLocation {
 /// Context owns configuration and the accumulated result. This state carries
 /// only the location and mode of the node currently being validated.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct ValidationState {
-    /// Don't validate required keys.
-    /// Used for `structured_config` where we overload other config, and only the final result should be validated for required keys.
+pub(crate) struct ValidationState<'prefix> {
+    /// Defer required-key and deprecated/replacement coexistence checks until after merging.
+    /// Used for `structured_config` and custom structured configuration values.
     pub(crate) relaxed_validation: bool,
     pub(crate) path: Path,
+    /// Matched custom prefix for replacement suggestions on the current key only.
+    /// Borrowed from the input key and cleared before visiting its children.
+    pub(crate) key_prefix: Option<&'prefix str>,
 }
 
 #[cfg(test)]
-impl ValidationState {
+impl ValidationState<'_> {
     pub(crate) fn with_path(path: Path) -> Self {
         Self {
             path,

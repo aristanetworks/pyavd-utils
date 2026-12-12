@@ -31,6 +31,9 @@ pub trait SchemaDataValue<'a>: Sized + Copy {
     /// Return the string contents, if this value is a string.
     fn as_str(self) -> Option<&'a str>;
 
+    /// Borrow strings or format scalar values using AVD string coercion.
+    fn as_scalar_string(self) -> Option<Cow<'a, str>>;
+
     /// Walk a key path, branching across lists and optionally recording each trail.
     fn walk<'s>(
         self,
@@ -117,6 +120,15 @@ impl<'a> SchemaDataValue<'a> for &'a Value {
 
     fn as_str(self) -> Option<&'a str> {
         self.as_str()
+    }
+
+    fn as_scalar_string(self) -> Option<Cow<'a, str>> {
+        match self {
+            Value::String(value) => Some(Cow::Borrowed(value)),
+            Value::Number(value) => Some(Cow::Owned(value.to_string())),
+            Value::Bool(value) => Some(Cow::Borrowed(if *value { "True" } else { "False" })),
+            _ => None,
+        }
     }
 }
 

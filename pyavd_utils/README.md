@@ -85,7 +85,7 @@ External callers should use the public wrapper modules.
 ## Resolved root keys
 
 Pass a validation result's `resolved_root_keys` to `get_schema_info` to look up
-paths under dynamic AVD Design keys:
+paths under dynamic keys and custom structured configuration keys in AVD Design:
 
 ```python
 from pyavd_utils.schema_store import SchemaName, get_schema_info
@@ -99,12 +99,13 @@ result = validate_json(
 info = get_schema_info(SchemaName.AvdDesign, ["corporate"], resolved_root_keys=result.resolved_root_keys)
 ```
 
-AVD Design returns a `ResolvedRootKeys` object even when no dynamic keys match.
+AVD Design always returns a `ResolvedRootKeys` object, including when no keys match.
 Other schemas return `None`. For type annotations, import `ResolvedRootKeys` from
 `pyavd_utils.schema_store`.
 
-The object includes only dynamic keys present in the validated document, including
-keys whose values fail validation. Use it with the same schema that produced it.
+The object includes only dynamic and custom structured configuration keys present in
+the validated document, including keys whose values fail validation. Use it with the same
+schema that produced it.
 Static keys always take precedence. Without `resolved_root_keys`, `get_schema_info` lookup uses schema defaults,
 except those for `node_type_keys`, `connected_endpoints_keys`, and `network_services_keys`.
 
