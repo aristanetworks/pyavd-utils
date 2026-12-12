@@ -428,13 +428,15 @@ where
 /// Select the target schema for a concrete key by stripping configured prefixes in order.
 ///
 /// Try overlapping prefixes in order until a declared EOS Config key is found.
-/// Undeclared keys follow the target's unknown-key policy. Return `None` if no prefix matches.
+/// Undeclared keys starting with `_`, before or after prefix removal, are allowed.
+/// Other undeclared keys follow the target's unknown-key policy. Return `None` if no prefix matches.
 fn resolve_custom_structured_configuration_key<'store>(
     target: DictView<'store>,
     prefixes: impl IntoIterator<Item = impl AsRef<str>>,
     key: &str,
 ) -> Option<KeyResolution<'store>> {
     let mut matched = false;
+    let mut custom_variable = key.starts_with('_');
     for prefix in prefixes {
         let prefix = prefix.as_ref();
         if let Some(suffix) = key.strip_prefix(prefix) {
@@ -446,14 +448,19 @@ fn resolve_custom_structured_configuration_key<'store>(
                     prefix_length: prefix.len(),
                 });
             }
+            custom_variable |= suffix.starts_with('_');
         }
     }
-    matched.then(|| {
-        if target.allow_other_keys() {
-            KeyResolution::Allowed
-        } else {
-            KeyResolution::Invalid
-        }
+    if !matched {
+        return None;
+    }
+    if custom_variable {
+        return Some(KeyResolution::Allowed);
+    }
+    Some(if target.allow_other_keys() {
+        KeyResolution::Allowed
+    } else {
+        KeyResolution::Invalid
     })
 }
 

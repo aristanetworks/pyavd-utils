@@ -232,6 +232,67 @@ fn unknown_root_keys_are_not_recorded_as_schema_selections() {
 }
 
 #[test]
+fn custom_root_underscore_keys_are_independent_of_unknown_key_policy() {
+    let configuration = Configuration {
+        return_coerced_data: true,
+        ..Default::default()
+    };
+    for allow_other_keys in [false, true] {
+        let store = Store::from_json(&json!({
+            "avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
+                "custom_structured_configuration_prefix": {"type": "list", "items": {"type": "str"}}
+            }},
+            "eos_config": {"type": "dict", "allow_other_keys": allow_other_keys, "keys": {
+                "number": {"type": "int"}, "_declared": {"type": "int"}
+            }}
+        }).to_string()).unwrap();
+        for (prefixes, prefix) in [
+            (json!(["custom_"]), "custom_"),
+            (json!([""]), ""),
+            (json!(["_custom_"]), "_custom_"),
+            (json!(["custom", "custom_"]), "custom_"),
+        ] {
+            let number = format!("{prefix}number");
+            let declared = format!("{prefix}_declared");
+            let unknown = format!("{}unknown", prefixes[0].as_str().unwrap());
+            let input = json!({
+                "custom_structured_configuration_prefix": prefixes,
+                (number.clone()): "42", (declared.clone()): "43",
+                (unknown.clone()): true, (format!("{prefix}_comment")): "kept",
+                "_private": {"value": true}
+            });
+            let mut expected = input.clone();
+            expected[&number] = json!(42);
+            expected[&declared] = json!(43);
+            let json_output = store
+                .validate_value(&input, SchemaName::AvdDesign, Some(&configuration))
+                .unwrap();
+            assert_eq!(json_output.coerced, Some(expected));
+            let yaml_output = store
+                .validate_yaml(&input.to_string(), SchemaName::AvdDesign, None)
+                .unwrap();
+            assert_eq!(yaml_output.input_diagnostics.as_slice(), []);
+            let yaml_result = yaml_output.documents.into_iter().next().unwrap().result;
+            for result in [json_output.result, yaml_result] {
+                let rejects_unknown = !allow_other_keys && !unknown.starts_with('_');
+                assert_eq!(result.errors.len(), usize::from(rejects_unknown));
+                if rejects_unknown {
+                    assert_eq!(result.errors[0].path, vec![unknown.clone()].into());
+                    assert_eq!(
+                        result.errors[0].issue,
+                        crate::feedback::Violation::UnexpectedKey().into()
+                    );
+                }
+                assert_eq!(result.resolved_root_keys.len(), 2);
+                for key in [&number, &declared] {
+                    assert!(result.resolved_root_keys.contains_key(key));
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn unsupported_sources_are_rejected_when_loading_schema() {
     let error = Store::from_json(
         r#"{"avd_design":{"type":"dict","dynamic_keys":{"node_type_keys.key":{"type":"str"},"unsupported":{"type":"str"}}}}"#,
