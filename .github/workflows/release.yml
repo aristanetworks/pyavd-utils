@@ -188,6 +188,9 @@ jobs:
           apk add nodejs --update-cache
           mkdir /opt/bin
           ln -s /usr/bin/node /opt/bin/node
+      - name: Install Git for sparse checkout
+        # Without Git, checkout downloads the full repository and shadows the installed wheel.
+        run: apk add --no-cache git
       - name: Checkout only the tests
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
