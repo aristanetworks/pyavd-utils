@@ -1881,6 +1881,132 @@ mod tests {
     }
 
     #[test]
+    fn omit_unknown_root_keys_preserves_resolved_keys_and_nested_data() {
+        let store = custom_structured_configuration_store();
+        let input = serde_json::json!({
+            "network_services_keys": [{"name": "dynamic"}], "dynamic": "7",
+            "custom_number": "42", "normal": {"number": "5", "_nested": {"keep": true}},
+            "unknown": {"large": [1, 2, 3]}, "_root": "also unknown"
+        });
+        let mut expected = serde_json::json!({
+            "network_services_keys": [{"name": "dynamic"}], "dynamic": 7,
+            "custom_number": 42, "normal": {"number": 5, "_nested": {"keep": true}}
+        });
+        let (yaml, errors) =
+            yaml_parser::parse_with_source(&input.to_string(), Some(Arc::from("fragment")));
+        assert_eq!(errors, []);
+        for omit in [true, false] {
+            if !omit {
+                expected["unknown"] = input["unknown"].clone();
+                expected["_root"] = input["_root"].clone();
+            }
+            let config = Configuration {
+                omit_unknown_keys_on_root_dict: omit,
+                return_coerced_data: true,
+                ..Default::default()
+            };
+            let output = store
+                .validate_value(&input, avdschema::SchemaName::AvdDesign, Some(&config))
+                .unwrap();
+            assert_eq!(output.result.errors, []);
+            assert_eq!(output.coerced.unwrap(), expected);
+            let yaml_output = store
+                .validate_value(&yaml[0], avdschema::SchemaName::AvdDesign, Some(&config))
+                .unwrap();
+            assert_eq!(yaml_output.result.errors, []);
+            let coerced = yaml_output.coerced.unwrap();
+            assert_eq!(coerced.to_feedback_value(), expected.to_feedback_value());
+            for key in ["custom_number", "normal"] {
+                let value = coerced.get(key).unwrap();
+                let original = yaml[0].get(key).unwrap();
+                assert_eq!(value.source_span(), original.source_span());
+                assert_eq!(value.source, original.source);
+            }
+        }
+    }
+
+    #[test]
+    fn omit_unknown_root_keys_preserves_all_diagnostics() {
+        let store = custom_structured_configuration_store();
+        let (yaml, errors) = yaml_parser::parse_with_source(
+            "number: 1\ncustom_old: old\ncustom_number: invalid\ncustom_unknown: 1\nunknown: 1\n1: allowed\nnormal: {unknown: 1}\n",
+            Some(Arc::from("fragment")),
+        );
+        assert_eq!(errors, []);
+        let baseline = Configuration {
+            return_coerced_data: true,
+            return_coercion_infos: true,
+            warn_eos_config_keys: true,
+            ..Default::default()
+        };
+        let original = store
+            .validate_value(&yaml[0], avdschema::SchemaName::AvdDesign, Some(&baseline))
+            .unwrap();
+        assert_ne!(original.result.errors, []);
+        assert_ne!(original.result.warnings, []);
+        for return_coerced_data in [true, false] {
+            let config = Configuration {
+                omit_unknown_keys_on_root_dict: true,
+                return_coerced_data,
+                ..baseline.clone()
+            };
+            let output = store
+                .validate_value(&yaml[0], avdschema::SchemaName::AvdDesign, Some(&config))
+                .unwrap();
+            assert_eq!(output.result.errors, original.result.errors);
+            assert_eq!(output.result.warnings, original.result.warnings);
+            assert_eq!(output.result.infos, original.result.infos);
+            if let Some(coerced) = output.coerced {
+                let expected = serde_json::json!({
+                    "custom_old": "old", "custom_number": "invalid", "custom_unknown": 1,
+                    "normal": {"unknown": 1}
+                });
+                assert_eq!(coerced.to_feedback_value(), expected.to_feedback_value());
+            }
+        }
+    }
+
+    #[test]
+    fn omit_unknown_root_keys_handles_open_and_empty_dicts() {
+        for schema in [
+            serde_json::json!({"type": "dict"}),
+            serde_json::json!({"type": "dict", "keys": {"nested": {"type": "dict"}}}),
+        ] {
+            let store =
+                avdschema::Store::from_json(&serde_json::json!({"eos_config": schema}).to_string())
+                    .unwrap();
+            for input in [
+                serde_json::json!({}),
+                serde_json::json!({"nested": {"anything": 1}, "unknown": 2}),
+            ] {
+                let config = Configuration {
+                    omit_unknown_keys_on_root_dict: true,
+                    return_coerced_data: true,
+                    ..Default::default()
+                };
+                let output = store
+                    .validate_value(&input, avdschema::SchemaName::EosConfig, Some(&config))
+                    .unwrap();
+                let expected = if schema.get("keys").is_some() && input.get("nested").is_some() {
+                    serde_json::json!({"nested": {"anything": 1}})
+                } else {
+                    serde_json::json!({})
+                };
+                assert_eq!(output.coerced, Some(expected));
+                let baseline = Configuration {
+                    return_coerced_data: true,
+                    ..Default::default()
+                };
+                let original = store
+                    .validate_value(&input, avdschema::SchemaName::EosConfig, Some(&baseline))
+                    .unwrap();
+                assert_eq!(original.coerced, Some(input));
+                assert_eq!(output.result.errors, original.result.errors);
+            }
+        }
+    }
+
+    #[test]
     fn custom_structured_configuration_uses_input_and_default_prefixes() {
         let store = custom_structured_configuration_store();
         let configuration = Configuration {

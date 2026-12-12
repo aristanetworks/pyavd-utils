@@ -317,14 +317,13 @@ impl<'context, 'store> Validator<'context, 'store> {
         input: &M,
         state: &mut ValidationState<'_>,
     ) -> Option<Vec<<M::Value as ValidatableValue>::CoercedMappingItem>> {
-        let mut coerced_items = self
-            .context
-            .configuration
-            .return_coerced_data
-            .then(Vec::new);
-
+        let configuration = &self.context.configuration;
+        let mut coerced_items = configuration.return_coerced_data.then(Vec::new);
+        let omit_unknown = state.path.is_empty() && configuration.omit_unknown_keys_on_root_dict;
         if !schema.has_schema_keys() {
-            if let Some(ref mut items) = coerced_items {
+            if let Some(ref mut items) = coerced_items
+                && !omit_unknown
+            {
                 for pair in input.iter() {
                     items.push(pair.coerced_item(pair.value().borrow().clone_to_coerced()));
                 }
@@ -333,7 +332,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
 
         let eos_config_schema = if state.path.is_empty()
-            && self.context.configuration.warn_eos_config_keys
+            && configuration.warn_eos_config_keys
             && let Some(SchemaView::Dict(eos_config_schema)) =
                 self.schema_store.get(avdschema::SchemaName::EosConfig)
         {
@@ -345,7 +344,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         let overrides = state
             .path
             .is_empty()
-            .then(|| self.context.configuration.dynamic_key_overrides.clone())
+            .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
         let mut resolved_keys = None;
 
@@ -366,6 +365,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             } else {
                 Some(KeyResolution::Invalid)
             };
+            let omit_key = omit_unknown && (schema_key.is_none() || resolution.is_none());
             let coerced_value = match resolution {
                 Some(KeyResolution::Schema(key_schema)) => self.visit_key(
                     key_schema,
@@ -408,7 +408,9 @@ impl<'context, 'store> Validator<'context, 'store> {
                 }
             };
 
-            if let Some(ref mut items) = coerced_items {
+            if let Some(ref mut items) = coerced_items
+                && !omit_key
+            {
                 let coerced_value = coerced_value.unwrap_or_else(|| input_value.clone_to_coerced());
                 items.push(pair.coerced_item(coerced_value));
             }
