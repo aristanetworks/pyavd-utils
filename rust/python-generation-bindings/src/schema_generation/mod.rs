@@ -12,6 +12,7 @@ use avdschema::StoreSource;
 use avdschema::generate_markdown_documentation;
 use avdschema::generate_python_models;
 use avdschema::generate_schema_explorer_rows;
+use avdschema::nominal_model_ir_with_reused_schemas_json;
 use pyo3::PyResult;
 use pyo3::exceptions::PyRuntimeError;
 use pyo3::exceptions::PyValueError;
@@ -98,6 +99,38 @@ pub(crate) mod _schema_generation {
             ))
         })?;
         Ok(counts)
+    }
+
+    /// Return the reference-aware nominal registry used by typed-view artifact renderers.
+    #[pyfunction]
+    #[pyo3(signature = (source, schema_name, reused_schema_names=None))]
+    pub(crate) fn build_nominal_model_registry(
+        source: PathBuf,
+        schema_name: &str,
+        reused_schema_names: Option<Vec<String>>,
+    ) -> PyResult<String> {
+        let store = StoreSource::from_file(Some(&source)).map_err(|err| {
+            PyRuntimeError::new_err(format!(
+                "Error while loading the Schema Store from file: {err}"
+            ))
+        })?;
+        let schema_name = schema_name
+            .parse()
+            .map_err(|error: avdschema::InvalidSchemaName| {
+                PyValueError::new_err(error.to_string())
+            })?;
+        let reused_schema_names = reused_schema_names
+            .unwrap_or_default()
+            .iter()
+            .map(|name| name.parse())
+            .collect::<Result<Vec<avdschema::SchemaName>, _>>()
+            .map_err(|error| PyValueError::new_err(error.to_string()))?;
+        nominal_model_ir_with_reused_schemas_json(&store, schema_name, &reused_schema_names)
+            .map_err(|err| {
+                PyRuntimeError::new_err(format!(
+                    "Error while building the nominal model registry: {err}"
+                ))
+            })
     }
 
     #[pyfunction]

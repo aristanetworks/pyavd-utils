@@ -345,6 +345,29 @@ impl<'store> ResolvedKeys<'store, '_> {
 }
 
 impl<'store> AvdDesignRootView<'store> {
+    /// Resolve concrete names for one declared dynamic-key source.
+    ///
+    /// Uses the same source/default precedence as root validation. Present empty or null sources
+    /// suppress defaults. Removed declarations return `None`; names need not have a payload in
+    /// the input. Consumers exposing separate source groups must also honor later declarations.
+    pub fn dynamic_key_names<'input, M: SchemaDataMapping<'input>>(
+        self,
+        source: DynamicKeySource,
+        input: M,
+    ) -> Option<Vec<String>> {
+        let (_, schema) = self.dynamic_key(source)?;
+        if schema.deprecation().is_some_and(DeprecationView::removed) {
+            return None;
+        }
+        let mut names = Vec::new();
+        if visit_dynamic_values(source, input, |key| names.push(key.to_owned())).is_none()
+            && let Some(defaults) = self.default_dynamic_keys(source)
+        {
+            names.extend(defaults.map(ToOwned::to_owned));
+        }
+        Some(names)
+    }
+
     /// Resolve dynamic names and prepare custom structured configuration lookup.
     pub fn resolve_keys<'names, 'input: 'names, M>(
         self,

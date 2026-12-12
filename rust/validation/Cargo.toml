@@ -13,6 +13,7 @@ avdschema = { path = "../avdschema", default-features = false }
 derive_more = { workspace = true, features = ["display", "from"] }
 log = { workspace = true }
 schema-data = { path = "../schema-data" }
+data-views = { path = "../data-views", optional = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true, features = [
     "arbitrary_precision", # To support very big numbers
@@ -25,12 +26,14 @@ default = ["gzip", "regex-perf", "yaml"]
 gzip = ["avdschema/gzip"]
 regex-perf = ["avdschema/regex-perf"]
 yaml = ["avdschema/yaml"]
+archive = ["dep:data-views", "avdschema/mmap"]
 
 [dev-dependencies]
 avdschema = { path = "../avdschema", features = ["dump_load_files"] }
 criterion = { workspace = true }
 test_schema_store = { path = "../test_schema_store" }
 ordermap = { workspace = true, features = ["serde"] }
+tempfile = "3.23.0"
 
 [lib]
 crate-type = ["cdylib", "lib"]

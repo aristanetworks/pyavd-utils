@@ -168,6 +168,7 @@ impl SchemaOccurrence<'_> {
     /// Return whether this occurrence declares AVD Design dynamic keys.
     pub(crate) fn has_dynamic_keys(&self) -> bool {
         self.path.elements().is_empty()
+            && self.path.schema_name() == crate::SchemaName::AvdDesign
             && self
                 .compiled
                 .avd_design_root
@@ -212,7 +213,7 @@ pub(crate) trait SchemaVisitor {
 #[derive(Debug)]
 pub(crate) struct SchemaTraverser<'a> {
     source: &'a StoreSource,
-    compiled: CompiledStore,
+    compiled: std::borrow::Cow<'a, CompiledStore>,
     schema_name: crate::SchemaName,
     root_source: &'a SourceRootDict,
     root_id: SchemaId,
@@ -225,6 +226,15 @@ impl<'a> SchemaTraverser<'a> {
         schema_name: crate::SchemaName,
     ) -> Result<Self, CompileError> {
         let compiled = CompiledStore::compile_schema(source, schema_name)?;
+        Self::with_compiled(source, schema_name, std::borrow::Cow::Owned(compiled))
+    }
+
+    /// Traverse against an existing store so emitted table IDs share its compilation scope.
+    pub(crate) fn with_compiled(
+        source: &'a StoreSource,
+        schema_name: crate::SchemaName,
+        compiled: std::borrow::Cow<'a, CompiledStore>,
+    ) -> Result<Self, CompileError> {
         let root_source = source
             .get(schema_name)
             .map_err(|error| SchemaDiagnostic::Reference {
@@ -368,7 +378,10 @@ impl<'a> SchemaTraverser<'a> {
                     .compiled
                     .avd_design_root
                     .as_ref()
-                    .filter(|_| path.elements().is_empty())
+                    .filter(|_| {
+                        path.elements().is_empty()
+                            && path.schema_name() == crate::SchemaName::AvdDesign
+                    })
                     .into_iter()
                     .flat_map(|root| root.dynamic_keys.iter());
                 for (source, child_id) in dynamic_keys {
