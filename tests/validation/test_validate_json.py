@@ -209,18 +209,21 @@ def test_configuration_fields_are_writable() -> None:
 
     # Test initial values (all should be False by default)
     assert config.ignore_required_keys_on_root_dict is False
+    assert config.prevent_unknown_custom_structured_config_keys is False
     assert config.return_coercion_infos is False
     assert config.restrict_null_values is False
     assert config.warn_eos_config_keys is False
 
     # Test setting values
     config.ignore_required_keys_on_root_dict = True
+    config.prevent_unknown_custom_structured_config_keys = True
     config.return_coercion_infos = True
     config.restrict_null_values = True
     config.warn_eos_config_keys = True
 
     # Test reading updated values
     assert config.ignore_required_keys_on_root_dict is True
+    assert config.prevent_unknown_custom_structured_config_keys is True
     assert config.return_coercion_infos is True
     assert config.restrict_null_values is True
     assert config.warn_eos_config_keys is True
