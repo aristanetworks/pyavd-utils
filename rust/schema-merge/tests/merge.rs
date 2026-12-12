@@ -41,6 +41,7 @@ mod tests {
 
     fn store() -> Store {
         Store::from_json(&json!({
+            "eos_config": {"type": "dict"},
             "avd_design": {
                 "type": "dict",
                 "keys": {
@@ -765,7 +766,7 @@ mod tests {
         use validation::StoreValidate as _;
         use validation::feedback::SourceSpan;
 
-        let store = Store::from_json(&json!({"avd_design": {"type": "dict", "keys": {
+        let store = Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {"type": "dict", "keys": {
             "interfaces": {"type": "list", "primary_key": "name", "items": {"type": "dict", "keys": {
                 "name": {"type": "str"},
                 "old": {"type": "int", "min": 0},
@@ -1113,7 +1114,7 @@ mod tests {
     fn borrowed_yaml_validation_matches_owned_for_duplicates_and_key_feedback() {
         use validation::StoreValidate as _;
         let store = Store::from_json(
-            &json!({"avd_design": {"type": "dict", "keys": {
+            &json!({"eos_config": {"type": "dict"}, "avd_design": {"type": "dict", "keys": {
                 "old": {"type": "int", "deprecation": {"warning": true, "new_key": "new"}},
                 "new": {"type": "int"},
                 "number": {"type": "int"}
@@ -1170,7 +1171,7 @@ mod tests {
     #[test]
     fn validation_resolves_dynamic_definitions_across_borrowed_and_expanded_views() {
         use validation::StoreValidate as _;
-        let store = Store::from_json(&json!({"avd_design": {
+        let store = Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {
             "type": "dict",
             "keys": {"node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}},
             "dynamic_keys": {"node_type_keys.key": {"type": "int", "max": 10}}
@@ -1219,7 +1220,7 @@ mod tests {
     }
 
     fn coercion_fragments() -> (Store, Node<'static>, Node<'static>) {
-        let store = Store::from_json(&json!({"avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
+        let store = Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {"type": "dict", "allow_other_keys": true, "keys": {
             "settings": {"type": "dict", "keys": {
                 "keep": {"type": "str"}, "number": {"type": "int"},
                 "flag": {"type": "bool"}, "nullable": {"type": "str"},
@@ -1642,7 +1643,7 @@ mod tests {
     fn collection_contributions_reach_validation_and_survive_coercion() {
         use validation::StoreValidate as _;
         use validation::feedback::SourceLocation;
-        let store = Store::from_json(&json!({"avd_design": {"type": "dict", "keys": {
+        let store = Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {"type": "dict", "keys": {
             "items": {"type": "list", "max_length": 3, "items": {"type": "int"}},
             "settings": {"type": "dict", "keys": {"required": {"type": "str", "required": true}}},
             "records": {"type": "list", "primary_key": "name", "unique_keys": ["settings"],
@@ -1895,7 +1896,7 @@ mod tests {
     fn scalar_errors_do_not_inherit_collection_contributions() {
         use validation::StoreValidate as _;
         let store = Store::from_json(
-            &json!({"avd_design": {"type": "dict", "keys": {
+            &json!({"eos_config": {"type": "dict"}, "avd_design": {"type": "dict", "keys": {
                 "items": {"type": "list", "items": {"type": "int"}}
             }}})
             .to_string(),
@@ -1926,17 +1927,65 @@ mod tests {
         let input = yaml("'leaf'", "base");
         let original = schema_merge::DataValue::Original(&input);
         assert_eq!(original.as_str(), Some("leaf"));
+        assert!(matches!(
+            original.as_scalar_string(),
+            Some(std::borrow::Cow::Borrowed("leaf"))
+        ));
         let value = MergedValue::new(&input).coerce_str("spine".into());
         assert_eq!(
             schema_merge::DataValue::Merged(&value).as_str(),
             Some("spine")
         );
+        assert!(matches!(
+            schema_merge::DataValue::Merged(&value).as_scalar_string(),
+            Some(std::borrow::Cow::Borrowed("spine"))
+        ));
         let integer = yaml("12", "base");
         assert!(
             schema_merge::DataValue::Original(&integer)
                 .as_str()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn schema_navigation_formats_original_and_generated_scalars() {
+        use schema_data::SchemaDataValue as _;
+        fn check<V: schema_merge::MergeBackend>(value: &V, expected: Option<&str>) {
+            assert_eq!(
+                schema_merge::DataValue::Original(value)
+                    .as_scalar_string()
+                    .as_deref(),
+                expected
+            );
+            let merged = MergedValue::new(value);
+            assert_eq!(
+                schema_merge::DataValue::Merged(&merged)
+                    .as_scalar_string()
+                    .as_deref(),
+                expected
+            );
+            let generated = merged.coerce_int(42);
+            assert_eq!(
+                schema_merge::DataValue::Merged(&generated)
+                    .as_scalar_string()
+                    .as_deref(),
+                Some("42")
+            );
+        }
+        for (text, expected) in [
+            ("12", Some("12")),
+            ("1.5", Some("1.5")),
+            ("true", Some("True")),
+            ("false", Some("False")),
+            ("null", None),
+            ("[]", None),
+            ("{}", None),
+        ] {
+            check(&serde_json::from_str::<Value>(text).unwrap(), expected);
+            check(&yaml(text, "base"), expected);
+        }
+        check(&yaml("0xC", "base"), Some("12"));
     }
 
     #[test]

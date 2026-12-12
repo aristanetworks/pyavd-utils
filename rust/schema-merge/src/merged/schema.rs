@@ -96,6 +96,12 @@ impl<'a, 'input: 'a, V: MergeBackend + 'input> SchemaDataValue<'a> for DataValue
             Self::Merged(value) => value.original().borrowed_str(),
         }
     }
+    fn as_scalar_string(self) -> Option<Cow<'a, str>> {
+        match self {
+            Self::Original(value) => value.as_str(),
+            Self::Merged(value) => value.original().as_str(),
+        }
+    }
 }
 impl<'a, 'input: 'a, V: MergeBackend + 'input> SchemaDataMapping<'a>
     for DataMapping<'a, 'input, V>
