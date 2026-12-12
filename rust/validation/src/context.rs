@@ -200,6 +200,9 @@ pub struct Configuration {
     /// Stored behind Arc so cloning Configuration for each new Context stays cheap.
     pub dynamic_key_overrides: Option<Arc<DynamicKeyOverrides>>,
     pub ignore_required_keys_on_root_dict: bool,
+    /// Reject prefixed AVD Design keys without a matching EOS Config key.
+    /// Underscore-prefixed custom variables remain allowed. Defaults to false.
+    pub prevent_unknown_custom_structured_config_keys: bool,
     /// By default Null/None values are ignored on optional fields no matter which data type is expected.
     /// Setting this will instead emit type errors for Null values.
     pub restrict_null_values: bool,

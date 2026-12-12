@@ -317,11 +317,8 @@ impl<'context, 'store> Validator<'context, 'store> {
         input: &M,
         state: &mut ValidationState<'_>,
     ) -> Option<Vec<<M::Value as ValidatableValue>::CoercedMappingItem>> {
-        let mut coerced_items = self
-            .context
-            .configuration
-            .return_coerced_data
-            .then(Vec::new);
+        let configuration = &self.context.configuration;
+        let mut coerced_items = configuration.return_coerced_data.then(Vec::new);
 
         if !schema.has_schema_keys() {
             if let Some(ref mut items) = coerced_items {
@@ -333,7 +330,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
 
         let eos_config_schema = if state.path.is_empty()
-            && self.context.configuration.warn_eos_config_keys
+            && configuration.warn_eos_config_keys
             && let Some(SchemaView::Dict(eos_config_schema)) =
                 self.schema_store.get(avdschema::SchemaName::EosConfig)
         {
@@ -345,9 +342,11 @@ impl<'context, 'store> Validator<'context, 'store> {
         let overrides = state
             .path
             .is_empty()
-            .then(|| self.context.configuration.dynamic_key_overrides.clone())
+            .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
         let mut resolved_keys = None;
+        let prevent_unknown_custom_keys =
+            configuration.prevent_unknown_custom_structured_config_keys;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -386,7 +385,8 @@ impl<'context, 'store> Validator<'context, 'store> {
                     (key_span, key_source),
                     path_key.get(..prefix_length).unwrap_or_default(),
                 ),
-                Some(KeyResolution::Invalid) => {
+                Some(KeyResolution::UnknownCustomKey) if !prevent_unknown_custom_keys => None,
+                Some(KeyResolution::Invalid | KeyResolution::UnknownCustomKey) => {
                     self.context.add_error_with_span(
                         state,
                         key_span,
