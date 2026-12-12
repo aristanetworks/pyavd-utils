@@ -35,7 +35,7 @@ use yaml_parser::parse_with_source;
 )]
 fn primary_key_lists(criterion: &mut Criterion) {
     let store = Store::from_json(
-        &json!({"avd_design": {"type": "dict", "keys": {
+        &json!({"eos_config": {"type": "dict"}, "avd_design": {"type": "dict", "keys": {
             "items": {"type": "list", "primary_key": "name", "items": {"type": "dict"}}
         }}})
         .to_string(),
