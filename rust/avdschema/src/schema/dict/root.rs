@@ -72,7 +72,8 @@ pub struct SourceRootDict {
     /// Default is false.
     pub allow_other_keys: Option<bool>,
     /// Whether required-key and deprecated/replacement conflict checks are disabled for descendants.
-    /// Default is false.
+    /// Only applies alongside `$ref`. Defaults to false.
+    /// Custom structured configuration always uses relaxed validation, independently of this field.
     pub relaxed_validation: Option<bool>,
     /// Identifier carried by the authored schema document.
     #[serde(rename = "$id")]
