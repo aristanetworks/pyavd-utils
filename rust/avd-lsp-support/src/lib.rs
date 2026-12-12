@@ -63,6 +63,7 @@ pub mod validation {
     pub use validation::feedback::ParseDiagnosticSource;
     pub use validation::feedback::Path;
     pub use validation::feedback::SourceSpan;
+    pub use validation::feedback::Violation;
     pub use validation::feedback::WarningIssue;
 }
 
@@ -108,6 +109,7 @@ mod tests {
     use super::validation::Path;
     use super::validation::SourceSpan;
     use super::validation::StoreValidate as _;
+    use super::validation::Violation;
     use super::validation::WarningIssue;
     use super::yaml::CollectionStyle;
     use super::yaml::Event;
@@ -150,6 +152,7 @@ mod tests {
         let _: Option<ParseDiagnostic> = None;
         let _: Option<Path> = None;
         let _: Option<SourceSpan> = None;
+        let _: Option<Violation> = None;
         let _: Option<CollectionStyle> = None;
         let _: Option<Event<'_>> = None;
         let _: Option<Integer<'_>> = None;
