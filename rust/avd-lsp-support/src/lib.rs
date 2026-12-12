@@ -34,6 +34,7 @@
 )]
 pub mod schema {
     pub use avdschema::BoolView;
+    pub use avdschema::DeprecationView;
     pub use avdschema::DictView;
     pub use avdschema::DynamicKeySource;
     pub use avdschema::IntView;
@@ -62,6 +63,7 @@ pub mod validation {
     pub use validation::feedback::ParseDiagnosticSource;
     pub use validation::feedback::Path;
     pub use validation::feedback::SourceSpan;
+    pub use validation::feedback::Violation;
     pub use validation::feedback::WarningIssue;
 }
 
@@ -84,6 +86,7 @@ pub mod yaml {
 #[cfg(test)]
 mod tests {
     use super::schema::BoolView;
+    use super::schema::DeprecationView;
     use super::schema::DictView;
     use super::schema::DynamicKeyOverrides;
     use super::schema::DynamicKeySource;
@@ -106,6 +109,7 @@ mod tests {
     use super::validation::Path;
     use super::validation::SourceSpan;
     use super::validation::StoreValidate as _;
+    use super::validation::Violation;
     use super::validation::WarningIssue;
     use super::yaml::CollectionStyle;
     use super::yaml::Event;
@@ -130,6 +134,7 @@ mod tests {
         // Keep the exact imported LSP surface type-checked, including traits
         // and types whose constructors are not part of the consumer contract.
         let _: Option<BoolView<'_>> = None;
+        let _: Option<DeprecationView<'_>> = None;
         let _: Option<DictView<'_>> = None;
         let _: Option<DynamicKeyOverrides> = None;
         let _: Option<IntView<'_>> = None;
@@ -147,6 +152,7 @@ mod tests {
         let _: Option<ParseDiagnostic> = None;
         let _: Option<Path> = None;
         let _: Option<SourceSpan> = None;
+        let _: Option<Violation> = None;
         let _: Option<CollectionStyle> = None;
         let _: Option<Event<'_>> = None;
         let _: Option<Integer<'_>> = None;
