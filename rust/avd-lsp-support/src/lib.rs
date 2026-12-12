@@ -34,6 +34,7 @@
 )]
 pub mod schema {
     pub use avdschema::BoolView;
+    pub use avdschema::DeprecationView;
     pub use avdschema::DictView;
     pub use avdschema::DynamicKeySource;
     pub use avdschema::IntView;
@@ -84,6 +85,7 @@ pub mod yaml {
 #[cfg(test)]
 mod tests {
     use super::schema::BoolView;
+    use super::schema::DeprecationView;
     use super::schema::DictView;
     use super::schema::DynamicKeyOverrides;
     use super::schema::DynamicKeySource;
@@ -130,6 +132,7 @@ mod tests {
         // Keep the exact imported LSP surface type-checked, including traits
         // and types whose constructors are not part of the consumer contract.
         let _: Option<BoolView<'_>> = None;
+        let _: Option<DeprecationView<'_>> = None;
         let _: Option<DictView<'_>> = None;
         let _: Option<DynamicKeyOverrides> = None;
         let _: Option<IntView<'_>> = None;
