@@ -15,9 +15,10 @@ self_cell = { workspace = true }
 zmij = { workspace = true }
 
 [dev-dependencies]
-avdschema = { path = "../avdschema" }
+# Schema-data tests also exercise the serde adapter; keep YAML support test-only.
+avdschema = { path = "../avdschema", default-features = false, features = ["yaml"] }
 criterion = { workspace = true } # Used for benchmarking
-saphyr = "=0.4.1"   # Used for benchmarking
+saphyr = { version = "=0.4.1", default-features = false } # Benchmarks parse UTF-8 strings, not encoded bytes
 yaml_serde = { workspace = true } # Reference backend for compatibility tests and benchmarks
 
 [features]

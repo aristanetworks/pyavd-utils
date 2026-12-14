@@ -8,8 +8,9 @@ exclude = ["rust/test_schema_store"]
 resolver = "2"
 
 [workspace.dependencies]
-criterion = { package = "codspeed-criterion-compat", version = "6.1.0" }
-derive_more = { version = "2.0.1" }
+# Benchmarks use the CLI harness, but not parallel analysis or plot generation.
+criterion = { package = "codspeed-criterion-compat", version = "6.1.0", default-features = false, features = ["cargo_bench_support"] }
+derive_more = { version = "2.0.1", default-features = false }
 log = { version = "0.4.26" }
 mmap-guard = { version = "0.2.2" }
 ordermap = { version = "1.2.0" }
