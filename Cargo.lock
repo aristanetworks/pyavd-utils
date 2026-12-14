@@ -993,7 +993,6 @@ dependencies = [
  "codspeed-criterion-compat",
  "derive_more",
  "log",
- "passwords",
  "pyo3",
  "pyo3-build-config",
  "pyo3-log",
@@ -1011,6 +1010,15 @@ dependencies = [
  "pyo3",
  "pyo3-log",
  "serde_json",
+]
+
+[[package]]
+name = "python-password-bindings"
+version = "0.0.15"
+dependencies = [
+ "passwords",
+ "pyo3",
+ "pyo3-build-config",
 ]
 
 [[package]]
