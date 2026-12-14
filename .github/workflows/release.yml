@@ -63,9 +63,36 @@ jobs:
           TARGET_VERSION="${INPUT_VALUE:-$CURRENT_VERSION}"
           echo "TARGET_VERSION=$TARGET_VERSION" >> $GITHUB_OUTPUT
 
+  publish-pyavd-passwords-testpypi:
+    name: Publish pyavd-passwords to Test PyPI
+    needs: [build-pyavd-utils-wheels]
+    runs-on: ubuntu-latest
+    if: |
+      github.event_name == 'release'
+      || (github.event_name == 'workflow_dispatch')
+    # && github.ref == 'refs/heads/main')
+    environment:
+      name: test
+      url: https://test.pypi.org/p/pyavd-passwords
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Download pyavd-passwords wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist/
+          merge-multiple: true
+          pattern: pyavd-passwords-wheels-*
+      - name: Publish distribution to PyPI
+        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          repository-url: https://test.pypi.org/legacy/
+          skip-existing: true
+
   publish-pyavd-utils-testpypi:
     name: Publish pyavd-utils to Test PyPI
-    needs: [build-pyavd-utils-wheels]
+    needs: [build-pyavd-utils-wheels, publish-pyavd-passwords-testpypi]
     runs-on: ubuntu-latest
     if: |
       github.event_name == 'release'
@@ -140,6 +167,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |-
             tests
+            python/pyavd-passwords/tests
             pyproject.toml
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -149,6 +177,11 @@ jobs:
           TARGET_VERSION: ${{ needs.target_version.outputs.target_version }}
         shell: bash
         run: |-
+          pip install -i https://test.pypi.org/simple/ "pyavd-passwords==${TARGET_VERSION}" --group pytest --extra-index-url https://pypi.org/simple
+          python -I -c "import importlib.util, pyavd_passwords; \
+            assert importlib.util.find_spec('pyavd_utils') is None; \
+            assert importlib.util.find_spec('pyavd_utils_gen') is None"
+          pytest python/pyavd-passwords/tests
           pip install -i https://test.pypi.org/simple/ "pyavd-utils==${TARGET_VERSION}" --group pytest --extra-index-url https://pypi.org/simple
           python -I -c "import importlib.util, pyavd_utils.schema_store, pyavd_utils.validation; \
             assert importlib.util.find_spec('pyavd_utils_gen') is None; \
@@ -197,12 +230,18 @@ jobs:
           persist-credentials: false
           sparse-checkout: |-
             tests
+            python/pyavd-passwords/tests
             pyproject.toml
       - name: Install `pyavd-utils` from test Pypi
         env:
           TARGET_VERSION: ${{ needs.target_version.outputs.target_version }}
         run: |-
           pip install --upgrade "pip>=25.1.0"
+          pip install -i https://test.pypi.org/simple/ "pyavd-passwords==${TARGET_VERSION}" --group pytest --extra-index-url https://pypi.org/simple
+          python -I -c "import importlib.util, pyavd_passwords; \
+            assert importlib.util.find_spec('pyavd_utils') is None; \
+            assert importlib.util.find_spec('pyavd_utils_gen') is None"
+          pytest python/pyavd-passwords/tests
           pip install -i https://test.pypi.org/simple/ "pyavd-utils==${TARGET_VERSION}" --group pytest --extra-index-url https://pypi.org/simple
           python -I -c "import importlib.util, pyavd_utils.schema_store, pyavd_utils.validation; \
             assert importlib.util.find_spec('pyavd_utils_gen') is None; \
@@ -213,7 +252,7 @@ jobs:
           pytest tests
 
   publish-pyavd-utils-pypi:
-    name: Publish pyavd-utils and pyavd-utils-gen to PyPI
+    name: Publish pyavd-passwords, pyavd-utils, and pyavd-utils-gen to PyPI
     needs: [test-pyavd-utils-from-test-pypi, test-pyavd-utils-from-test-pypi-musl]
     runs-on: ubuntu-latest
     # We can only publish to Pypi if running on a published release, not with workflow_dispatch
@@ -237,7 +276,13 @@ jobs:
           path: dist/
           merge-multiple: true
           pattern: pyavd-utils-gen-wheels-*
-      - name: Publish pyavd-utils and pyavd-utils-gen to PyPI
+      - name: Download pyavd-passwords wheels
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist/
+          merge-multiple: true
+          pattern: pyavd-passwords-wheels-*
+      - name: Publish pyavd-passwords, pyavd-utils, and pyavd-utils-gen to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: dist/
