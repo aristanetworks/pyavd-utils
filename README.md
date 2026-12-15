@@ -60,7 +60,6 @@ Rust and runtime Python APIs use `SchemaName` for schema identities. Python call
 it from `pyavd_utils.schema_store`, for example `SchemaName.EosConfig`. Generation APIs
 keep string arguments, which are converted alongside source-loading boundaries.
 Store documents silently skip a top-level `avd_meta_schema` entry.
-The dedicated root model uses archive format version 2.
 
 ### Custom structured configuration
 
