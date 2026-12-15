@@ -173,16 +173,11 @@ jobs:
       - name: Read the declared minimum Rust version
         id: msrv
         run: |
-          python - <<'PY' >> "$GITHUB_OUTPUT"
-          import tomllib
-          from pathlib import Path
-
-          manifest = tomllib.loads(Path("Cargo.toml").read_text())
-          version = manifest["workspace"]["package"]["rust-version"]
-          if version.count(".") == 1:
-              version += ".0"
-          print(f"toolchain={version}")
-          PY
+          version=$(cargo metadata --no-deps --locked --format-version 1 |
+            jq -er '[.packages[].rust_version |
+              split(".") | if length == 2 then . + ["0"] else . end | join(".")] |
+              unique | if length == 1 then .[0] else error("workspace rust-version values differ") end')
+          echo "toolchain=$version" >> "$GITHUB_OUTPUT"
       - name: Resolve compatible dependencies and check library features
         env:
           MSRV_TOOLCHAIN: ${{ steps.msrv.outputs.toolchain }}
