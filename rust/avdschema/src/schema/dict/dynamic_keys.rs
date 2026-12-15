@@ -53,8 +53,8 @@ pub enum DynamicKeySource {
 }
 
 impl DynamicKeySource {
-    /// Every supported source, used for parsing and authoring-schema generation.
-    const ALL: [Self; 5] = [
+    /// Every supported source, used for selector projection, parsing and authoring schemas.
+    pub(crate) const ALL: [Self; 5] = [
         Self::NodeTypes,
         Self::CustomNodeTypes,
         Self::ConnectedEndpoints,
