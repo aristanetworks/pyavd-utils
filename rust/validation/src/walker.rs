@@ -10,6 +10,7 @@
 //! and output ownership stay here.
 
 use std::borrow::Borrow as _;
+use std::ops::ControlFlow;
 
 use avdschema::AvdDesignRootView;
 use avdschema::DictView;
@@ -139,6 +140,24 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Check required-null consistency before optionally preserving an accepted null.
+    fn visit_null<V: ValidatableValue>(
+        &mut self,
+        required: bool,
+        value: &V,
+        state: &ValidationState<'_>,
+        expected: Type,
+    ) -> Option<V::Coerced> {
+        if consistency::validate_required_null(value, required, self.context, state, expected) {
+            None
+        } else {
+            self.context
+                .configuration
+                .return_coerced_data
+                .then(|| value.coerce_null())
+        }
+    }
+
     /// Validate a boolean node and optionally rebuild its accepted scalar or null value.
     fn visit_bool<V: ValidatableValue>(
         &mut self,
@@ -196,24 +215,6 @@ impl<'context, 'store> Validator<'context, 'store> {
                 self.visit_null(schema.common().required(), value, state, Type::Str)
             }
             NodeValidation::Invalid => None,
-        }
-    }
-
-    /// Check required-null consistency before optionally preserving an accepted null.
-    fn visit_null<V: ValidatableValue>(
-        &mut self,
-        required: bool,
-        value: &V,
-        state: &ValidationState<'_>,
-        expected: Type,
-    ) -> Option<V::Coerced> {
-        if consistency::validate_required_null(value, required, self.context, state, expected) {
-            None
-        } else {
-            self.context
-                .configuration
-                .return_coerced_data
-                .then(|| value.coerce_null())
         }
     }
 
@@ -430,14 +431,14 @@ impl<'context, 'store> Validator<'context, 'store> {
         key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
     ) -> Option<<M::Value as ValidatableValue>::Coerced> {
         let (key_span, key_source) = key_location;
-        if self.check_key_deprecation(schema, key_span.as_ref(), key_source, input, state) {
-            None
-        } else {
-            self.visit(schema, value, state)
+        match self.check_key_deprecation(schema, key_span.as_ref(), key_source, input, state) {
+            ControlFlow::Continue(()) => self.visit(schema, value, state),
+            ControlFlow::Break(()) => None,
         }
     }
 
-    /// Keep lifecycle and coexistence checks at the same pre-visit point for all keys.
+    /// Emit lifecycle and replacement-conflict diagnostics before visiting a key's value.
+    /// Break when a removed-key error requires skipping value validation.
     fn check_key_deprecation<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
         schema: SchemaView<'store>,
@@ -445,19 +446,17 @@ impl<'context, 'store> Validator<'context, 'store> {
         key_source: Option<&str>,
         input: &M,
         state: &ValidationState<'_>,
-    ) -> bool {
+    ) -> ControlFlow<()> {
         let Some(deprecation) = schema.deprecation() else {
-            return false;
+            return ControlFlow::Continue(());
         };
-        if conformance::validate_deprecation(
+        conformance::validate_deprecation(
             deprecation,
             key_span.cloned(),
             key_source,
             self.context,
             state,
-        ) {
-            return true;
-        }
+        )?;
         consistency::validate_deprecation(
             deprecation,
             key_span,
@@ -466,7 +465,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             self.context,
             state,
         );
-        false
+        ControlFlow::Continue(())
     }
 
     /// Validate a custom key with relaxed validation and its prefix in replacement suggestions.
@@ -490,14 +489,13 @@ impl<'context, 'store> Validator<'context, 'store> {
             key_prefix: Some(prefix),
         };
         let (key_span, key_source) = key_location;
-        let removed =
+        let deprecation_flow =
             self.check_key_deprecation(schema, key_span.as_ref(), key_source, input, &custom_state);
         // Nested replacement names are relative to their already-prefixed parent path.
         custom_state.key_prefix = None;
-        let coerced = if removed {
-            None
-        } else {
-            self.visit(schema, value, &mut custom_state)
+        let coerced = match deprecation_flow {
+            ControlFlow::Continue(()) => self.visit(schema, value, &mut custom_state),
+            ControlFlow::Break(()) => None,
         };
         state.path = custom_state.path;
         coerced

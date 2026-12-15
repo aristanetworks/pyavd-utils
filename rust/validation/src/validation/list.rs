@@ -63,7 +63,7 @@ pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequen
     for unique_key in schema.unique_keys().into_iter().flatten() {
         validate_unique_key(unique_key, input, ctx, state);
     }
-    super::conformance::validate_list_primary_keys(schema, input, ctx, state);
+    validate_primary_key_uniqueness(schema, input, ctx, state);
 }
 
 /// Establish unambiguous keyed identity within a fragment.

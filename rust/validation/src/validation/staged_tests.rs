@@ -15,6 +15,7 @@ use serde_json::json;
 use super::NodeValidation;
 use super::conformance;
 use super::consistency;
+use super::list::validate_primary_key_uniqueness;
 use crate::context::Configuration;
 use crate::context::Context;
 use crate::context::ValidationState;
@@ -192,7 +193,7 @@ fn list_bounds_are_consistency_even_in_relaxed_mode() {
             else {
                 panic!("partial list should conform")
             };
-            conformance::validate_list_primary_keys(schema, &sequence, &mut ctx, &state);
+            validate_primary_key_uniqueness(schema, &sequence, &mut ctx, &state);
             assert_eq!(ctx.result.errors.as_slice(), []);
             consistency::validate_list(schema, &input, &sequence, &mut ctx, &state);
             assert_eq!(ctx.result.errors.len(), 1);
@@ -255,7 +256,7 @@ fn primary_key_uniqueness_is_shared_and_honors_duplicate_allowed_lists() {
         else {
             panic!("expected list view")
         };
-        conformance::validate_list_primary_keys(schema, &sequence, &mut ctx, &state);
+        validate_primary_key_uniqueness(schema, &sequence, &mut ctx, &state);
         assert_eq!(
             ctx.result.errors.len(),
             if allow_duplicate_primary_key { 0 } else { 2 }
@@ -277,7 +278,7 @@ fn nested_uniqueness<V: ValidatableValue>(
     else {
         panic!("expected list view")
     };
-    conformance::validate_list_primary_keys(schema, &sequence, &mut ctx, &state);
+    validate_primary_key_uniqueness(schema, &sequence, &mut ctx, &state);
     assert_eq!(ctx.result.errors.as_slice(), []);
     consistency::validate_list(schema, input, &sequence, &mut ctx, &state);
     assert_eq!(ctx.result.errors.len(), 2);
@@ -347,15 +348,15 @@ fn lifecycle_is_conformance_and_replacement_coexistence_is_consistency() {
                         path: vec!["value".into()].into(),
                         ..Default::default()
                     };
-                    let stop = conformance::validate_deprecation(
+                    let flow = conformance::validate_deprecation(
                         deprecation,
                         None,
                         None,
                         &mut ctx,
                         &state,
                     );
-                    assert_eq!(stop, removed && warning);
-                    assert_eq!(ctx.result.errors.len(), usize::from(stop));
+                    assert_eq!(flow.is_break(), removed && warning);
+                    assert_eq!(ctx.result.errors.len(), usize::from(flow.is_break()));
                     assert_eq!(ctx.result.warnings.len(), usize::from(warning && !removed));
                     ctx.result.errors.clear();
                     consistency::validate_deprecation(

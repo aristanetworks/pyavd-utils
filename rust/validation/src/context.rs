@@ -173,7 +173,7 @@ impl ValueLocation {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ValidationState<'prefix> {
     /// Suppress ordinary requiredness and deprecated/replacement coexistence checks.
-    /// This policy does not select a stage or establish consistency completion.
+    /// This flag does not switch between conformance and consistency validation.
     /// Used for `structured_config` and custom structured configuration values.
     pub(crate) relaxed_validation: bool,
     pub(crate) path: Path,

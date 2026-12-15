@@ -4,6 +4,7 @@
 
 use std::borrow::Borrow as _;
 use std::borrow::Cow;
+use std::ops::ControlFlow;
 
 use avdschema::DeprecationView;
 use avdschema::DictView;
@@ -138,15 +139,16 @@ fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
 ///
 /// A removed key stops traversal only when its historical warning gate is enabled.
 /// Warnings belong to conformance; replacement coexistence is checked separately.
+/// Break when a removed-key error requires skipping value validation.
 pub(crate) fn validate_deprecation_conformance(
     deprecation: DeprecationView<'_>,
     key_span: Option<crate::feedback::SourceSpan>,
     key_source: Option<&str>,
     ctx: &mut Context,
     state: &ValidationState<'_>,
-) -> bool {
+) -> ControlFlow<()> {
     if !deprecation.warning() {
-        return false;
+        return ControlFlow::Continue(());
     }
     if deprecation.removed() {
         ctx.add_error_with_span(
@@ -155,7 +157,7 @@ pub(crate) fn validate_deprecation_conformance(
             key_source,
             Violation::Removed(removed_from_view(state, deprecation)),
         );
-        true
+        ControlFlow::Break(())
     } else {
         ctx.add_warning_with_span(
             state,
@@ -163,7 +165,7 @@ pub(crate) fn validate_deprecation_conformance(
             key_source,
             deprecated_from_view(state, deprecation),
         );
-        false
+        ControlFlow::Continue(())
     }
 }
 
