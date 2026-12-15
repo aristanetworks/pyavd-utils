@@ -61,6 +61,7 @@ jobs:
       - benchmark_changes
       - python_coverage
       - cargo_build_and_test
+      - cargo_msrv
       - cargo_wasm
       - build_and_test_pyavd_utils_wheels
     if: always()
@@ -158,6 +159,41 @@ jobs:
           matrix.os == 'ubuntu-latest'
       - name: Test building to all targets
         run: cargo build --locked --all-targets --all-features
+
+  cargo_msrv:
+    name: Check declared Rust minimum
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: Read the declared minimum Rust version
+        id: msrv
+        run: |
+          python - <<'PY' >> "$GITHUB_OUTPUT"
+          import tomllib
+          from pathlib import Path
+
+          manifest = tomllib.loads(Path("Cargo.toml").read_text())
+          version = manifest["workspace"]["package"]["rust-version"]
+          if version.count(".") == 1:
+              version += ".0"
+          print(f"toolchain={version}")
+          PY
+      - name: Resolve compatible dependencies and check library features
+        env:
+          MSRV_TOOLCHAIN: ${{ steps.msrv.outputs.toolchain }}
+        run: |
+          rustup show
+          rustup toolchain install "$MSRV_TOOLCHAIN" --profile minimal
+          # The development lock may use newer Rust. Resolve a separate graph with
+          # the pinned Cargo so its release-age policy still applies.
+          cargo generate-lockfile --config 'resolver.incompatible-rust-versions="fallback"'
+          rustc +"$MSRV_TOOLCHAIN" --version
+          cargo +"$MSRV_TOOLCHAIN" check --locked --workspace --lib --all-features
 
   cargo_wasm:
     name: Check AVD LSP support WASM contract
