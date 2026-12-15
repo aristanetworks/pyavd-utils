@@ -46,7 +46,7 @@ pub(crate) const ARCHIVE_MAGIC: &[u8; 8] = b"AVDSCHM\0";
 /// Increment this whenever a previously generated archive cannot be read with exactly the same
 /// semantics. The version is deliberately independent of the crate version; archives are not
 /// otherwise promised to be portable between arbitrary pyavd-utils releases.
-pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 2;
+pub(crate) const ARCHIVE_FORMAT_VERSION: u32 = 3;
 /// Bytes reserved for magic, version, and future header fields before the rkyv root.
 pub(crate) const ARCHIVE_HEADER_LENGTH: usize = 16;
 
@@ -230,6 +230,8 @@ impl Hash for DictSchema {
 #[rkyv(derive(Debug))]
 pub struct AvdDesignRoot {
     pub schema: u32,
+    /// Ordinary dictionary of complete selector fields, sharing the root's child schemas.
+    pub selector_schema: SchemaId,
     pub dynamic_keys: IndexMap<DynamicKeySource, SchemaId>,
     pub default_dynamic_keys: IndexMap<DynamicKeySource, Vec<String>>,
     /// Required by runtime stores; omitted when compiling for generation.
@@ -584,8 +586,32 @@ impl<'a> Compiler<'a> {
         } else {
             None
         };
+        let root_dict = self
+            .output
+            .dicts
+            .get(usize::try_from(index).map_err(|_conversion_error| CompileError::TableOverflow)?)
+            .ok_or(CompileError::TableOverflow)?;
+        let keys = root_dict
+            .keys
+            .iter()
+            .filter(|(key, _)| {
+                key.as_str() == crate::store::CUSTOM_STRUCTURED_CONFIGURATION_PREFIX
+                    || DynamicKeySource::ALL.iter().any(|source| {
+                        let [root_key, _] = source.components();
+                        root_key == key.as_str()
+                    })
+            })
+            .map(|(key, id)| (key.clone(), *id))
+            .collect();
+        let selector_schema = self.intern(NodeKey::Dict(DictSchema {
+            common: Common::default(),
+            keys,
+            allow_other_keys: true,
+            begin_relaxed_validation: false,
+        }))?;
         self.output.avd_design_root = Some(AvdDesignRoot {
             schema: index,
+            selector_schema,
             dynamic_keys,
             default_dynamic_keys,
             structured_config_schema,

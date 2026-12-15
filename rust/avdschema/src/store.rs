@@ -264,6 +264,12 @@ fn validate_integrity(store: &ArchivedCompiledStore) -> Result<(), StoreError> {
     match (expected_root, store.avd_design_root.as_ref()) {
         (None, None) => {}
         (Some(ArchivedSchemaId::Dict(index)), Some(root)) if *index == root.schema => {
+            if !matches!(root.selector_schema, ArchivedSchemaId::Dict(_)) {
+                return Err(StoreError::InvalidArchive(
+                    "Invalid selector dictionary reference for the AVD Design root".to_owned(),
+                ));
+            }
+            validate_schema_id(store, root.selector_schema)?;
             for id in root.dynamic_keys.values() {
                 validate_schema_id(store, *id)?;
             }
@@ -389,6 +395,24 @@ mod tests {
         assert!(selected.get(crate::SchemaName::EosConfig).is_some());
         assert!(selected.get(crate::SchemaName::CvDeploy).is_none());
         assert!(Store::compile_schema(&source, crate::SchemaName::EosConfig).is_ok());
+    }
+
+    #[test]
+    fn runtime_archives_reject_invalid_selector_dictionary_references() {
+        let source = StoreSource::from_json(
+            r#"{"avd_design": {"type": "dict"}, "eos_config": {"type": "dict",
+                "keys": {"enabled": {"type": "bool"}}}}"#,
+        )
+        .unwrap();
+        let compiled = CompiledStore::compile(&source).unwrap();
+        for id in [SchemaId::Dict(u32::MAX), SchemaId::Bool(0)] {
+            let mut invalid = compiled.clone();
+            invalid.avd_design_root.as_mut().unwrap().selector_schema = id;
+            assert!(matches!(
+                Store::from_bytes(ArchiveBytes::Owned(invalid.to_bytes().unwrap())),
+                Err(StoreError::InvalidArchive(_))
+            ));
+        }
     }
 
     #[test]
