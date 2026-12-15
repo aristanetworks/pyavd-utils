@@ -299,6 +299,23 @@ impl<'context, 'store> Validator<'context, 'store> {
         coerced_items.map(|items| value.coerce_mapping(items))
     }
 
+    // Preserve entries without schema validation, unless root output pruning applies.
+    fn coerce_untyped_mapping<'data, M: crate::validatable::ValidatableMapping<'data>>(
+        input: &M,
+        return_coerced_data: bool,
+        omit_unknown: bool,
+    ) -> Option<Vec<<M::Value as ValidatableValue>::CoercedMappingItem>> {
+        return_coerced_data.then(|| {
+            let mut coerced_items = Vec::new();
+            if !omit_unknown {
+                for pair in input.iter() {
+                    coerced_items.push(pair.coerced_item(pair.value().borrow().clone_to_coerced()));
+                }
+            }
+            coerced_items
+        })
+    }
+
     /// Visit mapping entries with static-key precedence and resolved AVD root keys.
     ///
     /// Custom values use relaxed validation. Rebuilt entries retain their keys and metadata.
@@ -316,14 +333,11 @@ impl<'context, 'store> Validator<'context, 'store> {
         let mut coerced_items = configuration.return_coerced_data.then(Vec::new);
         let omit_unknown = state.path.is_empty() && configuration.omit_unknown_keys_on_root_dict;
         if !schema.has_schema_keys() {
-            if let Some(ref mut items) = coerced_items
-                && !omit_unknown
-            {
-                for pair in input.iter() {
-                    items.push(pair.coerced_item(pair.value().borrow().clone_to_coerced()));
-                }
-            }
-            return coerced_items;
+            return Self::coerce_untyped_mapping(
+                input,
+                configuration.return_coerced_data,
+                omit_unknown,
+            );
         }
 
         let eos_config_schema = if state.path.is_empty()
