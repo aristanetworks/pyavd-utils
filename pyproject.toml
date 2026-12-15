@@ -222,7 +222,7 @@ exclude_also = [
 
 [tool.bumpversion]
 
-current_version = "0.0.14"
+current_version = "0.0.15"
 
 allow_dirty = true
 commit = false
