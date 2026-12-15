@@ -5,14 +5,14 @@
 use avdschema::IntView;
 
 use super::NodeValidation;
-use super::invalid_type;
+use super::conformance::invalid_type;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::feedback::Type;
 use crate::feedback::Violation;
 use crate::validatable::ValidatableValue;
 
-pub(crate) fn validate_node<V: ValidatableValue>(
+pub(crate) fn validate_conformance<V: ValidatableValue>(
     schema: IntView<'_>,
     value: &V,
     ctx: &mut Context,
@@ -58,7 +58,7 @@ pub(crate) fn validate_node<V: ValidatableValue>(
         );
         NodeValidation::Invalid
     } else {
-        invalid_type(value, schema.common().required(), ctx, state, Type::Int)
+        invalid_type(value, ctx, state, Type::Int)
     }
 }
 

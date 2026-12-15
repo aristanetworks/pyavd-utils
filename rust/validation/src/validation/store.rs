@@ -23,6 +23,7 @@ pub struct ValidationOutput<T> {
     pub result: ValidationResult,
     /// The coerced data with types adjusted according to the schema.
     /// Only populated when `Configuration::return_coerced_data` is true.
+    /// Its presence does not imply success: callers must inspect diagnostic errors.
     pub coerced: Option<T>,
 }
 

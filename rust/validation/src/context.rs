@@ -172,7 +172,8 @@ impl ValueLocation {
 /// only the location and mode of the node currently being validated.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ValidationState<'prefix> {
-    /// Defer required-key and deprecated/replacement coexistence checks until after merging.
+    /// Suppress ordinary requiredness and deprecated/replacement coexistence checks.
+    /// This flag does not switch between conformance and consistency validation.
     /// Used for `structured_config` and custom structured configuration values.
     pub(crate) relaxed_validation: bool,
     pub(crate) path: Path,
