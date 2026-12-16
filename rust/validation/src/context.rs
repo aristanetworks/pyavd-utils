@@ -205,6 +205,9 @@ pub struct Configuration {
     /// Static, dynamic, and custom-prefix keys resolved by the schema are retained.
     /// Nested dictionaries and validation diagnostics are unchanged.
     pub omit_unknown_keys_on_root_dict: bool,
+    /// Reject prefixed AVD Design keys without a matching EOS Config key.
+    /// Underscore-prefixed custom variables remain allowed. Defaults to false.
+    pub prevent_unknown_custom_structured_config_keys: bool,
     /// By default Null/None values are ignored on optional fields no matter which data type is expected.
     /// Setting this will instead emit type errors for Null values.
     pub restrict_null_values: bool,

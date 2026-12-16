@@ -286,8 +286,10 @@ pub enum KeyResolution<'store> {
     },
     /// Reject the key, for example when a target dictionary rejects a prefix suffix.
     Invalid,
-    /// Accept the value without validation, for example for a permitted undeclared suffix.
+    /// Accept a custom variable or another value that does not require validation.
     Allowed,
+    /// An undeclared prefix suffix permitted by the target dictionary's unknown-key policy.
+    UnknownCustomKey,
 }
 
 /// Dynamic and custom selections alongside the AVD Design root's static keys.
@@ -458,7 +460,7 @@ fn resolve_custom_structured_configuration_key<'store>(
         return Some(KeyResolution::Allowed);
     }
     Some(if target.allow_other_keys() {
-        KeyResolution::Allowed
+        KeyResolution::UnknownCustomKey
     } else {
         KeyResolution::Invalid
     })

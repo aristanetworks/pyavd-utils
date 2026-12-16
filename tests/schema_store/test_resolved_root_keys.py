@@ -24,7 +24,7 @@ from pathlib import Path
 import pytest
 
 from pyavd_utils.schema_store import ResolvedRootKeys, SchemaName, get_schema_info, init_store_from_file
-from pyavd_utils.validation import get_validated_data, validate_json
+from pyavd_utils.validation import Configuration, get_validated_data, validate_json
 from pyavd_utils_gen.schema_store import compile_schema_archive
 
 source_items = {"type": "dict", "keys": {"key": {"type": "str"}}}
@@ -34,7 +34,7 @@ selected_schema = {
     }
 }
 schema = {
-    "type": "dict",
+    "type": "dict", "allow_other_keys": True,
     "keys": {
         "node_type_keys": {"type": "list", "items": source_items, "default": [{"key": "standard_nodes"}]},
         "connected_endpoints_keys": {"type": "list", "items": source_items, "default": [{"key": "standard_endpoints"}]},
@@ -54,7 +54,8 @@ schema = {
 }
 directory = Path(sys.argv[1])
 source, archive = directory / "schemas.json", directory / "schemas.rkyv"
-source.write_text(json.dumps({"avd_design": schema, "eos_config": {"type": "dict", "keys": {"interfaces": selected_schema}}}), encoding="utf-8")
+eos_config = {"type": "dict", "allow_other_keys": True, "keys": {"interfaces": selected_schema}}
+source.write_text(json.dumps({"avd_design": schema, "eos_config": eos_config}), encoding="utf-8")
 compile_schema_archive(source, archive)
 init_store_from_file(archive)
 document = json.dumps({
@@ -127,6 +128,33 @@ empty_selections = validate_json(
     '{"custom_structured_configuration_prefix": [], "custom_interfaces": []}', SchemaName.AvdDesign
 ).resolved_root_keys
 assert get_schema_info(SchemaName.AvdDesign, ["custom_interfaces"], empty_selections) is None
+
+for configuration in [
+    Configuration(),
+    Configuration(prevent_unknown_custom_structured_config_keys=False),
+    Configuration(prevent_unknown_custom_structured_config_keys=True),
+]:
+    for prefix in [None, "custom_", 123]:
+        actual_prefix = "custom_" if prefix is None else str(prefix)
+        unknown = f"{actual_prefix}unknown"
+        payload = {
+            unknown: True, f"{actual_prefix}interfaces": [], f"{actual_prefix}_note": "kept",
+            "_private": "kept", "unknown_root_key": "kept", "custom_node_type_keys": [],
+            "network_services_keys": [{"name": "custom_dynamic"}], "custom_dynamic": [],
+        }
+        if prefix is not None:
+            payload["custom_structured_configuration_prefix"] = [prefix]
+        validated = validate_json(json.dumps(payload), SchemaName.AvdDesign, configuration)
+        expected = [([unknown], "Invalid key.")] if configuration.prevent_unknown_custom_structured_config_keys else []
+        assert [(violation.path, violation.message) for violation in validated.violations] == expected
+        assert get_schema_info(SchemaName.AvdDesign, [unknown], validated.resolved_root_keys) is None
+        rebuilt = get_validated_data(json.dumps(payload), SchemaName.AvdDesign, configuration)
+        assert [(violation.path, violation.message) for violation in rebuilt.validation_result.violations] == expected
+        if expected:
+            assert rebuilt.validated_data is None
+        else:
+            assert json.loads(rebuilt.validated_data)[unknown] is True
+    assert not validate_json('{"unknown": true}', SchemaName.EosConfig, configuration).violations
 
 del result, document
 assert get_schema_info(SchemaName.AvdDesign, ["nodes"], selections).primary_key == "name"
