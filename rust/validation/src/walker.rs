@@ -356,8 +356,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
         let mut resolved_keys = None;
-        let prevent_unknown_custom_keys =
-            configuration.prevent_unknown_custom_structured_config_keys;
+        let prevent_unknown = configuration.prevent_unknown_custom_structured_config_keys;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -397,7 +396,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                     (key_span, key_source),
                     path_key.get(..prefix_length).unwrap_or_default(),
                 ),
-                Some(KeyResolution::UnknownCustomKey) if !prevent_unknown_custom_keys => None,
+                Some(KeyResolution::UnknownCustomKey) if !prevent_unknown => None,
                 Some(KeyResolution::Invalid | KeyResolution::UnknownCustomKey) => {
                     self.context.add_error_with_span(
                         state,

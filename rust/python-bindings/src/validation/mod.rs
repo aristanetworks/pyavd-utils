@@ -106,7 +106,7 @@ pub(crate) mod _validation {
     #[pymethods]
     impl Configuration {
         #[new]
-        #[pyo3(signature = (*, ignore_required_keys_on_root_dict=false, prevent_unknown_custom_structured_config_keys=false, omit_unknown_keys_on_root_dict=false, return_coercion_infos=false, restrict_null_values=false, warn_eos_config_keys=false))]
+        #[pyo3(signature = (*, ignore_required_keys_on_root_dict=false, omit_unknown_keys_on_root_dict=false, prevent_unknown_custom_structured_config_keys=false, return_coercion_infos=false, restrict_null_values=false, warn_eos_config_keys=false))]
         fn new(
             ignore_required_keys_on_root_dict: bool,
             omit_unknown_keys_on_root_dict: bool,
