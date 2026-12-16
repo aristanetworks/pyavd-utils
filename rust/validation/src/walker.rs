@@ -86,8 +86,12 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     }
 }
 
+/// Selects the rule groups for the entire walk, independently of relaxed validation.
 enum ValidationPass {
+    /// Runs conformance and consistency in one traversal, preserving the existing check order.
     Combined,
+    /// Checks and coerces supplied values, including primary-key integrity.
+    /// Defers ordinary requiredness, list bounds, additional uniqueness, and replacement conflicts.
     Conformance,
 }
 
@@ -98,7 +102,7 @@ pub(crate) struct Validator<'context, 'store> {
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
-    /// Bind a walker to the schema store and validation context.
+    /// Create a walker that runs both conformance and consistency checks.
     pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
         Self {
             context,
@@ -107,6 +111,9 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
+    /// Create a walker that checks supplied values without requiring complete input.
+    ///
+    /// Output construction follows the context's coercion setting.
     pub(crate) fn for_conformance(
         schema_store: &'store Store,
         context: &'context mut Context,
@@ -118,7 +125,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Validate the complete value tree rooted at `schema`, starting with an empty path.
+    /// Walk the value tree rooted at `schema` using the selected rule groups.
     ///
     /// Append diagnostics to the context and return rebuilt data only when coercion output
     /// is enabled. `None` is not a validity indicator; errors are recorded in the context.
@@ -487,7 +494,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Emit lifecycle and replacement-conflict diagnostics before visiting a key's value.
+    /// Check key lifecycle in both passes and replacement conflicts only in the combined pass.
     /// Break when a removed-key error requires skipping value validation.
     fn check_key_deprecation<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,

@@ -39,6 +39,7 @@ fn field(store: &Store) -> SchemaView<'_> {
     root.key("value").unwrap()
 }
 
+/// Project an incomplete selector fragment without inserting defaults or dropping YAML locations.
 #[test]
 fn conformance_projects_yaml_selectors_with_original_locations() {
     let store = Store::from_json(
@@ -105,6 +106,7 @@ fn conformance_projects_yaml_selectors_with_original_locations() {
     assert!(normalized.get("role").is_none());
 }
 
+/// Report duplicate primary keys before coercion even when consistency checks are deferred.
 #[test]
 fn conformance_rejects_duplicate_primary_keys_at_their_yaml_locations() {
     let store = store(&json!({

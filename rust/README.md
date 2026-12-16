@@ -85,9 +85,10 @@ requiredness and coexistence; it does not select a stage. Existing root exemptio
 warning gates, removed-key traversal stopping, and absent/null/empty distinctions
 remain in effect. Validation does not materialize defaults.
 
-Combined validation can return coerced data alongside errors. The conformance
-entrypoint returns data only on success. Both paths check primary-key uniqueness
-before coercion; #423 tracks collisions introduced by normalization.
+In Rust, combined validation may populate `ValidationOutput::coerced` even when
+`result.errors` is nonempty. The conformance entrypoint returns coerced data only
+when there are no errors. Both paths check primary-key uniqueness before
+coercion; #423 tracks collisions introduced by normalization.
 A future standalone consistency operation must receive conforming
 input under compatible schema, selector context and policy, read it without
 repeating scalar checks, and run the full enabled rule set before claiming success.
