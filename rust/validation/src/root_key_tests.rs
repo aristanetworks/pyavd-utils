@@ -4,6 +4,7 @@
 
 //! Root schema selections remain usable without retaining the input document.
 
+use avdschema::AvdDesignRootView;
 use avdschema::DynamicKeySource;
 use avdschema::SchemaName;
 use avdschema::SchemaView;
@@ -13,6 +14,7 @@ use serde_json::json;
 use crate::Configuration;
 use crate::StoreValidate as _;
 use crate::StoreValidateInput as _;
+use crate::validate_conformance;
 
 fn store() -> Store {
     Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {
@@ -310,6 +312,38 @@ fn unsupported_sources_are_rejected_when_loading_schema() {
     assert!(error.to_string().contains("unsupported"));
 }
 
+/// Verify prefix lookup from a conformance projection that has no custom payloads.
+fn check_lookup_from_selector_projection(
+    store: &Store,
+    root: AvdDesignRootView<'_>,
+    input: &serde_json::Value,
+    expected: &[&str],
+) {
+    let projection = validate_conformance(
+        store,
+        SchemaView::Dict(root.selector_dict()),
+        input,
+        Some(&Configuration {
+            omit_unknown_keys_on_root_dict: true,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(projection.result.errors.as_slice(), []);
+    let selectors = projection.coerced.unwrap();
+    let lookup = root.prepare_key_lookup(selectors.as_object().unwrap(), None);
+    assert_eq!(
+        lookup.get("custom_interfaces").is_some(),
+        expected.contains(&"custom_interfaces")
+    );
+    for key in expected {
+        assert!(selectors.get(key).is_none());
+        assert!(matches!(
+            lookup.get(key),
+            Some(avdschema::KeyResolution::CustomSchema { .. })
+        ));
+    }
+}
+
 #[test]
 fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
     let store = Store::from_json(r#"{
@@ -323,6 +357,10 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             "static": {"type": "int"}, "dynamic": {"type": "int"}
         }}
     }"#).unwrap();
+    let schema = store.get(SchemaName::AvdDesign).unwrap();
+    let SchemaView::AvdDesignRoot(root) = schema else {
+        panic!("AVD Design root");
+    };
     for (input, expected) in [
         (
             json!({"custom_static": true, "custom_interfaces": [{"name": "Ethernet1"}], "custom_long_interfaces": null,
@@ -342,20 +380,7 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             vec![],
         ),
     ] {
-        if let Some(key) = expected.first() {
-            let Some(SchemaView::AvdDesignRoot(root)) = store.get(SchemaName::AvdDesign) else {
-                panic!("AVD Design root")
-            };
-            let mapping = input.as_object().unwrap();
-            assert!(root.resolve_keys(mapping, None).into_root_keys().is_empty());
-            let mut resolved = root.resolve_keys(mapping, None);
-            assert!(resolved.get(key).is_some());
-            assert!(resolved.select_non_static(key).is_some());
-            assert!(resolved.select_non_static(key).is_some());
-            let selected = resolved.into_root_keys();
-            assert_eq!(selected.len(), 1);
-            assert!(selected.contains_key(*key));
-        }
+        check_lookup_from_selector_projection(&store, root, &input, &expected);
         let json_result = store
             .validate_value(&input, SchemaName::AvdDesign, None)
             .unwrap()
@@ -366,10 +391,12 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             .validate_value(&documents[0], SchemaName::AvdDesign, None)
             .unwrap()
             .result;
+        let json_conformance = validate_conformance(&store, schema, &input, None).result;
+        let yaml_conformance = validate_conformance(&store, schema, &documents[0], None).result;
         drop(documents);
         let expects_dynamic = input.get("custom_dynamic").is_some();
         drop(input);
-        for result in [json_result, yaml_result] {
+        for result in [json_result, yaml_result, json_conformance, yaml_conformance] {
             assert!(result.errors.is_empty(), "{:?}", result.errors);
             let resolved = result.resolved_root_keys;
             assert_eq!(
