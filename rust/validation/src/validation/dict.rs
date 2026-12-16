@@ -4,32 +4,73 @@
 
 use std::borrow::Borrow as _;
 use std::borrow::Cow;
+use std::ops::ControlFlow;
 
 use avdschema::DeprecationView;
 use avdschema::DictView;
-use avdschema::SchemaView;
 
 use super::NodeValidation;
-use super::invalid_type;
+use super::conformance::invalid_type;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::feedback::Deprecated;
+use crate::feedback::IgnoredEosConfigKey;
 use crate::feedback::Removed;
 use crate::feedback::Type;
 use crate::feedback::Violation;
 use crate::validatable::ValidatableMapping;
 use crate::validatable::ValidatableValue;
 
+// This must be kept up to date when adding role keys in eos_config schema.
+// TODO: Eventually this will go away as we stop warning.
+const EOS_CLI_CONFIG_GEN_ROLE_KEYS: [&str; 8] = [
+    "avd_structured_config_file_format",
+    "custom_templates",
+    "eos_cli_config_gen_configuration",
+    "eos_cli_config_gen_documentation",
+    "eos_cli_config_gen_keep_tmp_files",
+    "eos_cli_config_gen_tmp_dir",
+    "eos_cli_config_gen_validate_inputs_batch_size",
+    "read_structured_config_from_file",
+];
+
+/// Apply unknown-key diagnostics after static, dynamic, and custom resolution have failed.
+///
+/// Ignore underscore-prefixed keys. Reject other keys when the dictionary disallows
+/// them, or use the optional EOS target to warn about ignored EOS configuration keys,
+/// excluding the recognized role-control keys.
+pub(crate) fn validate_unknown_key(
+    schema: DictView<'_>,
+    state: &ValidationState<'_>,
+    input_key: &str,
+    key_location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+    eos_config_schema: Option<DictView<'_>>,
+    ctx: &mut Context,
+) {
+    if input_key.starts_with('_') {
+        return;
+    }
+    let (key_span, key_source) = key_location;
+    if !schema.allow_other_keys() {
+        ctx.add_error_with_span(state, key_span, key_source, Violation::UnexpectedKey());
+    } else if let Some(eos_config_schema) = eos_config_schema
+        && eos_config_schema.key(input_key).is_some()
+        && !EOS_CLI_CONFIG_GEN_ROLE_KEYS.contains(&input_key)
+    {
+        ctx.add_warning_with_span(state, key_span, key_source, IgnoredEosConfigKey {});
+    }
+}
+
 /// Validate the mapping node before recursively validating its values.
 ///
-/// Required keys are checked by [`finish_node_validation`] to preserve the
+/// Required keys are checked by [`validate_consistency`] to preserve the
 /// existing diagnostic order around eager child traversal.
 ///
 /// Returns [`NodeValidation::Valid`] with a mapping view when traversal may
 /// continue, [`NodeValidation::Null`] for an accepted null, or
 /// [`NodeValidation::Invalid`] after recording an invalid-type diagnostic.
-pub(crate) fn validate_node<'a, V: ValidatableValue>(
-    schema: DictView<'_>,
+pub(crate) fn validate_conformance<'a, V: ValidatableValue>(
+    _schema: DictView<'_>,
     value: &'a V,
     ctx: &mut Context,
     state: &mut ValidationState<'_>,
@@ -38,12 +79,12 @@ pub(crate) fn validate_node<'a, V: ValidatableValue>(
         validate_duplicate_keys(&mapping, ctx, state);
         NodeValidation::Valid(mapping)
     } else {
-        invalid_type(value, schema.common().required(), ctx, state, Type::Dict)
+        invalid_type(value, ctx, state, Type::Dict)
     }
 }
 
 /// Complete mapping-node validation after recursive child validation.
-pub(crate) fn finish_node_validation<'a, M: ValidatableMapping<'a>>(
+pub(crate) fn validate_consistency<'a, M: ValidatableMapping<'a>>(
     schema: DictView<'_>,
     value: &M::Value,
     input: &M,
@@ -94,79 +135,81 @@ fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     }
 }
 
-/// Emit a key's deprecation diagnostics and indicate whether value traversal must stop.
+/// Enforce lifecycle policy before visiting a key's value.
 ///
-/// Return `true` only for a removed key whose warning gate is enabled. Deprecation warnings
-/// and replacement-key conflicts do not stop other validation. Relaxed validation suppresses
-/// coexistence checks; replacement messages use the current key's optional context prefix.
-pub(crate) fn check_deprecation<'a, M: ValidatableMapping<'a>>(
-    key_schema: SchemaView<'_>,
+/// A removed key stops traversal only when its historical warning gate is enabled.
+/// Warnings belong to conformance; replacement coexistence is checked separately.
+/// Break when a removed-key error requires skipping value validation.
+pub(crate) fn validate_deprecation_conformance(
+    deprecation: DeprecationView<'_>,
     key_span: Option<crate::feedback::SourceSpan>,
+    key_source: Option<&str>,
+    ctx: &mut Context,
+    state: &ValidationState<'_>,
+) -> ControlFlow<()> {
+    if !deprecation.warning() {
+        return ControlFlow::Continue(());
+    }
+    if deprecation.removed() {
+        ctx.add_error_with_span(
+            state,
+            key_span,
+            key_source,
+            Violation::Removed(removed_from_view(state, deprecation)),
+        );
+        ControlFlow::Break(())
+    } else {
+        ctx.add_warning_with_span(
+            state,
+            key_span,
+            key_source,
+            deprecated_from_view(state, deprecation),
+        );
+        ControlFlow::Continue(())
+    }
+}
+
+/// Check a deprecated key against replacements in the resolved parent mapping.
+///
+/// Removed keys never run coexistence checks, even when their warning gate is off.
+pub(crate) fn validate_deprecation_consistency<'a, M: ValidatableMapping<'a>>(
+    deprecation: DeprecationView<'_>,
+    key_span: Option<&crate::feedback::SourceSpan>,
     key_source: Option<&str>,
     parent_dict_input: &M,
     ctx: &mut Context,
     state: &ValidationState<'_>,
-) -> bool {
-    if let Some(deprecation) = key_schema.deprecation() {
-        if deprecation.removed() {
-            // Preserve the existing warning gate for removed keys.
-            if !deprecation.warning() {
-                return false;
-            }
-            ctx.add_error_with_span(
-                state,
-                key_span,
-                key_source,
-                Violation::Removed(removed_from_view(state, deprecation)),
-            );
-            true
-        } else {
-            if deprecation.warning() {
-                ctx.add_warning_with_span(
-                    state,
-                    key_span.clone(),
-                    key_source,
-                    deprecated_from_view(state, deprecation),
-                );
-            }
-            if !state.relaxed_validation
-                && !deprecation.allow_with_new_key()
-                && let Some(schema_new_key) = deprecation.new_key()
+) {
+    if !deprecation.removed()
+        && !state.relaxed_validation
+        && !deprecation.allow_with_new_key()
+        && let Some(schema_new_key) = deprecation.new_key()
+    {
+        // Split the new_key on ' or ' in case of multiple new keys.
+        schema_new_key.split(" or ").for_each(|new_key| {
+            let mut path_parts = new_key.split('.');
+            if let Some(root_key) = path_parts.next()
+                && let Some(root_value) = parent_dict_input.get(root_key)
             {
-                // Split the new_key on ' or ' in case of multiple new keys.
-                // Then check if any of the new keys are set in the inputs at the same time as the deprecated key,
-                // adding conflict errors if found
-                schema_new_key.split(" or ").for_each(|new_key| {
-                    let mut path_parts = new_key.split('.');
-                    if let Some(root_key) = path_parts.next()
-                        && let Some(root_value) = parent_dict_input.get(root_key)
-                    {
-                        // Check if the rest of the path exists
-                        let rest_of_path: Vec<_> = path_parts.collect();
-                        let exists = if rest_of_path.is_empty() {
-                            true
-                        } else {
-                            root_value.borrow().path_exists(&rest_of_path.join("."))
-                        };
-                        if exists {
-                            ctx.add_error_with_span(
-                                state,
-                                key_span.clone(),
-                                key_source,
-                                Violation::DeprecatedConflict {
-                                    other_path: new_key.into(),
-                                    url: deprecation.url().map(ToOwned::to_owned).into(),
-                                },
-                            );
-                        }
-                    }
-                });
+                let rest_of_path: Vec<_> = path_parts.collect();
+                let exists = if rest_of_path.is_empty() {
+                    true
+                } else {
+                    root_value.borrow().path_exists(&rest_of_path.join("."))
+                };
+                if exists {
+                    ctx.add_error_with_span(
+                        state,
+                        key_span.cloned(),
+                        key_source,
+                        Violation::DeprecatedConflict {
+                            other_path: new_key.into(),
+                            url: deprecation.url().map(ToOwned::to_owned).into(),
+                        },
+                    );
+                }
             }
-            // Even with a conflict error we still want to validate everything else.
-            false
-        }
-    } else {
-        false
+        });
     }
 }
 
@@ -1878,6 +1921,132 @@ mod tests {
                 "new": {"type": "str"}
             }}
         }"#).unwrap()
+    }
+
+    #[test]
+    fn omit_unknown_root_keys_preserves_resolved_keys_and_nested_data() {
+        let store = custom_structured_configuration_store();
+        let input = serde_json::json!({
+            "network_services_keys": [{"name": "dynamic"}], "dynamic": "7",
+            "custom_number": "42", "normal": {"number": "5", "_nested": {"keep": true}},
+            "unknown": {"large": [1, 2, 3]}, "_root": "also unknown"
+        });
+        let mut expected = serde_json::json!({
+            "network_services_keys": [{"name": "dynamic"}], "dynamic": 7,
+            "custom_number": 42, "normal": {"number": 5, "_nested": {"keep": true}}
+        });
+        let (yaml, errors) =
+            yaml_parser::parse_with_source(&input.to_string(), Some(Arc::from("fragment")));
+        assert_eq!(errors, []);
+        for omit in [true, false] {
+            if !omit {
+                expected["unknown"] = input["unknown"].clone();
+                expected["_root"] = input["_root"].clone();
+            }
+            let config = Configuration {
+                omit_unknown_keys_on_root_dict: omit,
+                return_coerced_data: true,
+                ..Default::default()
+            };
+            let output = store
+                .validate_value(&input, avdschema::SchemaName::AvdDesign, Some(&config))
+                .unwrap();
+            assert_eq!(output.result.errors, []);
+            assert_eq!(output.coerced.unwrap(), expected);
+            let yaml_output = store
+                .validate_value(&yaml[0], avdschema::SchemaName::AvdDesign, Some(&config))
+                .unwrap();
+            assert_eq!(yaml_output.result.errors, []);
+            let coerced = yaml_output.coerced.unwrap();
+            assert_eq!(coerced.to_feedback_value(), expected.to_feedback_value());
+            for key in ["custom_number", "normal"] {
+                let value = coerced.get(key).unwrap();
+                let original = yaml[0].get(key).unwrap();
+                assert_eq!(value.source_span(), original.source_span());
+                assert_eq!(value.source, original.source);
+            }
+        }
+    }
+
+    #[test]
+    fn omit_unknown_root_keys_preserves_all_diagnostics() {
+        let store = custom_structured_configuration_store();
+        let (yaml, errors) = yaml_parser::parse_with_source(
+            "number: 1\ncustom_old: old\ncustom_number: invalid\ncustom_unknown: 1\nunknown: 1\n1: allowed\nnormal: {unknown: 1}\n",
+            Some(Arc::from("fragment")),
+        );
+        assert_eq!(errors, []);
+        let baseline = Configuration {
+            return_coerced_data: true,
+            return_coercion_infos: true,
+            warn_eos_config_keys: true,
+            ..Default::default()
+        };
+        let original = store
+            .validate_value(&yaml[0], avdschema::SchemaName::AvdDesign, Some(&baseline))
+            .unwrap();
+        assert_ne!(original.result.errors, []);
+        assert_ne!(original.result.warnings, []);
+        for return_coerced_data in [true, false] {
+            let config = Configuration {
+                omit_unknown_keys_on_root_dict: true,
+                return_coerced_data,
+                ..baseline.clone()
+            };
+            let output = store
+                .validate_value(&yaml[0], avdschema::SchemaName::AvdDesign, Some(&config))
+                .unwrap();
+            assert_eq!(output.result.errors, original.result.errors);
+            assert_eq!(output.result.warnings, original.result.warnings);
+            assert_eq!(output.result.infos, original.result.infos);
+            if let Some(coerced) = output.coerced {
+                let expected = serde_json::json!({
+                    "custom_old": "old", "custom_number": "invalid", "custom_unknown": 1,
+                    "normal": {"unknown": 1}
+                });
+                assert_eq!(coerced.to_feedback_value(), expected.to_feedback_value());
+            }
+        }
+    }
+
+    #[test]
+    fn omit_unknown_root_keys_handles_open_and_empty_dicts() {
+        for schema in [
+            serde_json::json!({"type": "dict"}),
+            serde_json::json!({"type": "dict", "keys": {"nested": {"type": "dict"}}}),
+        ] {
+            let store =
+                avdschema::Store::from_json(&serde_json::json!({"eos_config": schema}).to_string())
+                    .unwrap();
+            for input in [
+                serde_json::json!({}),
+                serde_json::json!({"nested": {"anything": 1}, "unknown": 2}),
+            ] {
+                let config = Configuration {
+                    omit_unknown_keys_on_root_dict: true,
+                    return_coerced_data: true,
+                    ..Default::default()
+                };
+                let output = store
+                    .validate_value(&input, avdschema::SchemaName::EosConfig, Some(&config))
+                    .unwrap();
+                let expected = if schema.get("keys").is_some() && input.get("nested").is_some() {
+                    serde_json::json!({"nested": {"anything": 1}})
+                } else {
+                    serde_json::json!({})
+                };
+                assert_eq!(output.coerced, Some(expected));
+                let baseline = Configuration {
+                    return_coerced_data: true,
+                    ..Default::default()
+                };
+                let original = store
+                    .validate_value(&input, avdschema::SchemaName::EosConfig, Some(&baseline))
+                    .unwrap();
+                assert_eq!(original.coerced, Some(input));
+                assert_eq!(output.result.errors, original.result.errors);
+            }
+        }
     }
 
     #[test]

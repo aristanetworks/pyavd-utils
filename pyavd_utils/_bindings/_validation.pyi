@@ -12,8 +12,14 @@ class Configuration:
     ignore_required_keys_on_root_dict: bool
     """Ignore required keys on the root dictionary."""
 
+    omit_unknown_keys_on_root_dict: bool
+    """Omit unmatched root keys from returned data, retaining resolved static, dynamic, and custom-prefix keys.
+
     prevent_unknown_custom_structured_config_keys: bool
     """Reject prefixed AVD Design keys without a matching EOS Config key; allow underscore-prefixed custom variables. Defaults to `False`."""
+
+    Defaults to False. Nested dictionaries and validation diagnostics are unchanged.
+    """
 
     return_coercion_infos: bool
     """Return coercion information in the validation result."""
@@ -28,6 +34,7 @@ class Configuration:
         self,
         *,
         ignore_required_keys_on_root_dict: bool = False,
+        omit_unknown_keys_on_root_dict: bool = False,
         prevent_unknown_custom_structured_config_keys: bool = False,
         return_coercion_infos: bool = False,
         restrict_null_values: bool = False,

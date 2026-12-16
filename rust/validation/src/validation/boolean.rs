@@ -3,14 +3,14 @@
 // that can be found in the LICENSE file.
 
 use super::NodeValidation;
-use super::invalid_type;
+use super::conformance::invalid_type;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::feedback::Type;
 use crate::validatable::ValidatableValue;
 
-pub(crate) fn validate_node<V: ValidatableValue>(
-    schema: avdschema::BoolView<'_>,
+pub(crate) fn validate_conformance<V: ValidatableValue>(
+    _schema: avdschema::BoolView<'_>,
     value: &V,
     ctx: &mut Context,
     state: &mut ValidationState<'_>,
@@ -19,7 +19,7 @@ pub(crate) fn validate_node<V: ValidatableValue>(
         // Boolean schemas have no constraints to validate beyond type checking.
         NodeValidation::Valid(boolean)
     } else {
-        invalid_type(value, schema.common().required(), ctx, state, Type::Bool)
+        invalid_type(value, ctx, state, Type::Bool)
     }
 }
 

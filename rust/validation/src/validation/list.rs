@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use avdschema::ListView;
 
 use super::NodeValidation;
-use super::invalid_type;
+use super::conformance::invalid_type;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::context::ValueLocation;
@@ -18,35 +18,69 @@ use crate::validatable::ValidatableSequence;
 use crate::validatable::ValidatableSequenceItem as _;
 use crate::validatable::ValidatableValue;
 
-/// Validate list-wide constraints without recursively validating item bodies.
+/// Check list structure. Identity checks use [`validate_primary_key_uniqueness`]
+/// and [`validate_item_conformance`] at their existing traversal points.
 ///
 /// Returns [`NodeValidation::Valid`] with a sequence view when traversal may
 /// continue, [`NodeValidation::Null`] for an accepted null, or
 /// [`NodeValidation::Invalid`] after recording an invalid-type diagnostic.
-pub(crate) fn validate_node<'a, V: ValidatableValue>(
-    schema: ListView<'_>,
+pub(crate) fn validate_conformance<'a, V: ValidatableValue>(
+    _schema: ListView<'_>,
     value: &'a V,
     ctx: &mut Context,
     state: &mut ValidationState<'_>,
 ) -> NodeValidation<V::Sequence<'a>> {
     if let Some(sequence) = value.as_sequence() {
-        validate_min_length(schema, value, &sequence, ctx, state);
-        validate_max_length(schema, value, &sequence, ctx, state);
-        validate_unique_keys(schema, &sequence, ctx, state);
         NodeValidation::Valid(sequence)
     } else {
-        invalid_type(value, schema.common().required(), ctx, state, Type::List)
+        invalid_type(value, ctx, state, Type::List)
     }
 }
 
 /// Validate list-item structure before recursively validating the item body.
-pub(crate) fn validate_item_node<V: ValidatableValue>(
+pub(crate) fn validate_item_conformance<V: ValidatableValue>(
     schema: ListView<'_>,
     item: &V,
     ctx: &mut Context,
     state: &ValidationState<'_>,
 ) {
     validate_item_primary_key(schema, item, ctx, state);
+}
+
+/// Check resolved collection bounds and all enabled uniqueness constraints.
+///
+/// The combined walker calls this before visiting items, preserving legacy raw-value
+/// comparisons and diagnostic order. A future staged caller supplies conforming input.
+pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
+    schema: ListView<'_>,
+    value: &V,
+    input: &S,
+    ctx: &mut Context,
+    state: &ValidationState<'_>,
+) {
+    validate_min_length(schema, value, input, ctx, state);
+    validate_max_length(schema, value, input, ctx, state);
+    for unique_key in schema.unique_keys().into_iter().flatten() {
+        validate_unique_key(unique_key, input, ctx, state);
+    }
+    validate_primary_key_uniqueness(schema, input, ctx, state);
+}
+
+/// Establish unambiguous keyed identity within a fragment.
+///
+/// Shared with consistency: both stages honor `allow_duplicate_primary_key`.
+pub(crate) fn validate_primary_key_uniqueness<'a, S: ValidatableSequence<'a>>(
+    schema: ListView<'_>,
+    input: &S,
+    ctx: &mut Context,
+    state: &ValidationState<'_>,
+) {
+    if let Some(primary_key) = schema
+        .primary_key()
+        .filter(|_| !schema.allow_duplicate_primary_key())
+    {
+        validate_unique_key(primary_key, input, ctx, state);
+    }
 }
 
 fn validate_min_length<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
@@ -114,42 +148,33 @@ fn validate_item_primary_key<V: ValidatableValue>(
     }
 }
 
-fn validate_unique_keys<'a, S: ValidatableSequence<'a>>(
-    schema: ListView<'_>,
+fn validate_unique_key<'a, S: ValidatableSequence<'a>>(
+    unique_key: &str,
     items: &S,
     ctx: &mut Context,
     state: &ValidationState<'_>,
 ) {
-    let unique_keys = schema.unique_keys().into_iter().flatten().chain(
-        // the primary key is considered unique unless told otherwise
-        schema
-            .primary_key()
-            .filter(|_| !schema.allow_duplicate_primary_key()),
-    );
+    // Retain diagnostic locations rather than references into temporary views.
+    let mut seen_items: HashMap<String, ValueLocation> = HashMap::new();
 
-    for unique_key in unique_keys {
-        // Retain diagnostic locations rather than references into temporary views.
-        let mut seen_items: HashMap<String, ValueLocation> = HashMap::new();
+    for (i, item) in items.iter().enumerate() {
+        item.value()
+            .borrow()
+            .walk_path(unique_key, &mut |trail_suffix, value| {
+                let mut trail = vec![i.to_string()];
+                trail.extend_from_slice(trail_suffix);
+                let value_str = value_to_string(value);
 
-        for (i, item) in items.iter().enumerate() {
-            item.value()
-                .borrow()
-                .walk_path(unique_key, &mut |trail_suffix, value| {
-                    let mut trail = vec![i.to_string()];
-                    trail.extend_from_slice(trail_suffix);
-                    let value_str = value_to_string(value);
-
-                    if let Some(seen_location) = seen_items.get(&value_str) {
-                        ctx.add_duplicate_value_violation_pair(
-                            state,
-                            seen_location,
-                            &ValueLocation::new(trail, value),
-                        );
-                    } else {
-                        seen_items.insert(value_str, ValueLocation::new(trail, value));
-                    }
-                });
-        }
+                if let Some(seen_location) = seen_items.get(&value_str) {
+                    ctx.add_duplicate_value_violation_pair(
+                        state,
+                        seen_location,
+                        &ValueLocation::new(trail, value),
+                    );
+                } else {
+                    seen_items.insert(value_str, ValueLocation::new(trail, value));
+                }
+            });
     }
 }
 

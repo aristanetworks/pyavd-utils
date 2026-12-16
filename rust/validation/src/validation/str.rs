@@ -7,7 +7,7 @@ use std::borrow::Cow;
 use avdschema::StrView;
 
 use super::NodeValidation;
-use super::invalid_type;
+use super::conformance::invalid_type;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::feedback::ErrorIssue;
@@ -15,7 +15,7 @@ use crate::feedback::Type;
 use crate::feedback::Violation;
 use crate::validatable::ValidatableValue;
 
-pub(crate) fn validate_node<'a, V: ValidatableValue>(
+pub(crate) fn validate_conformance<'a, V: ValidatableValue>(
     schema: StrView<'_>,
     value: &'a V,
     ctx: &mut Context,
@@ -53,7 +53,7 @@ pub(crate) fn validate_node<'a, V: ValidatableValue>(
         validate_pattern(schema, value, input.as_ref(), ctx, state);
         NodeValidation::Valid(input)
     } else {
-        invalid_type(value, schema.common().required(), ctx, state, Type::Str)
+        invalid_type(value, ctx, state, Type::Str)
     }
 }
 

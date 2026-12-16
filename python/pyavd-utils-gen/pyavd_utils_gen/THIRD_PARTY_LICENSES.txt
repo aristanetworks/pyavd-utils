@@ -219,10 +219,10 @@ Apache License 2.0
 ================================================================================
 
 Used by:
-  - avdschema 0.0.14
-  - python-generation-bindings 0.0.14
-  - schema-data 0.0.14
-  - yaml-parser 0.0.14
+  - avdschema 0.0.15
+  - python-generation-bindings 0.0.15
+  - schema-data 0.0.15
+  - yaml-parser 0.0.15
 
 License text:
 --------------------------------------------------------------------------------
@@ -518,7 +518,7 @@ MIT License
 ================================================================================
 
 Used by:
-  - fs4 1.1.0
+  - fs4 1.1.1
   - heck 0.5.0
   - unicode-segmentation 1.13.3
   - unicode-xid 0.2.6
@@ -950,7 +950,7 @@ MIT License
 ================================================================================
 
 Used by:
-  - crc32fast 1.5.5
+  - crc32fast 1.5.6
 
 License text:
 --------------------------------------------------------------------------------
@@ -1043,7 +1043,9 @@ MIT License
 ================================================================================
 
 Used by:
+  - windows-link 0.101.0
   - windows-link 0.2.1
+  - windows-sys 0.101.0
   - windows-sys 0.61.2
 
 License text:
@@ -1268,9 +1270,9 @@ Used by:
   - ref-cast 1.0.27
   - rustix 1.1.6
   - rustversion 1.0.23
-  - serde 1.0.229
-  - serde_core 1.0.229
-  - serde_derive 1.0.229
+  - serde 1.0.230
+  - serde_core 1.0.230
+  - serde_derive 1.0.230
   - serde_derive_internals 0.30.0
   - serde_json 1.0.157
   - syn 2.0.119
@@ -1340,8 +1342,8 @@ MIT License
 ================================================================================
 
 Used by:
-  - memchr 2.8.3
-  - walkdir 2.5.1
+  - memchr 2.8.4
+  - walkdir 3.1.0
 
 License text:
 --------------------------------------------------------------------------------
