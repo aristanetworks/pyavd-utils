@@ -326,13 +326,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
         let coerced_items = self.visit_mapping(schema, &mapping, state);
         if matches!(self.pass, ValidationPass::Combined) {
-            consistency::validate_required_keys(
-                schema.dict(),
-                value,
-                &mapping,
-                self.context,
-                state,
-            );
+            consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
         }
         state.relaxed_validation = previous_relaxed_validation;
 

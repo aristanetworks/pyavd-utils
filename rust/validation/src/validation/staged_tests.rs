@@ -151,7 +151,7 @@ fn missing_required_keys_are_consistency_without_materializing_defaults() {
         panic!("partial dictionary should conform")
     };
     assert_eq!(ctx.result.errors.as_slice(), []);
-    consistency::validate_required_keys(schema, &input, &mapping, &mut ctx, &state);
+    consistency::validate_dict(schema, &input, &mapping, &mut ctx, &state);
     assert_eq!(ctx.result.errors.len(), 1);
     assert_eq!(
         ctx.result.errors[0].issue,

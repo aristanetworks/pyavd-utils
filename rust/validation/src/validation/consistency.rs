@@ -17,8 +17,8 @@
 //! Relaxed validation is a requiredness/coexistence policy, not a stage selector;
 //! neither a partial set of checks nor coerced output proves consistency completion.
 
+pub(crate) use super::dict::validate_consistency as validate_dict;
 pub(crate) use super::dict::validate_deprecation_consistency as validate_deprecation;
-pub(crate) use super::dict::validate_required_keys;
 pub(crate) use super::list::validate_consistency as validate_list;
 use crate::context::Context;
 use crate::context::ValidationState;

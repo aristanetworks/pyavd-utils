@@ -63,7 +63,7 @@ pub(crate) fn validate_unknown_key(
 
 /// Validate the mapping node before recursively validating its values.
 ///
-/// Required keys are checked by [`validate_required_keys`] to preserve the
+/// Required keys are checked by [`validate_consistency`] to preserve the
 /// existing diagnostic order around eager child traversal.
 ///
 /// Returns [`NodeValidation::Valid`] with a mapping view when traversal may
@@ -83,6 +83,17 @@ pub(crate) fn validate_conformance<'a, V: ValidatableValue>(
     }
 }
 
+/// Complete mapping-node validation after recursive child validation.
+pub(crate) fn validate_consistency<'a, M: ValidatableMapping<'a>>(
+    schema: DictView<'_>,
+    value: &M::Value,
+    input: &M,
+    ctx: &mut Context,
+    state: &ValidationState<'_>,
+) {
+    validate_required_keys(schema, value, input, ctx, state);
+}
+
 /// Report backend-discovered duplicate mapping keys at each original source location.
 fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
     input: &M,
@@ -99,7 +110,7 @@ fn validate_duplicate_keys<'a, M: ValidatableMapping<'a>>(
 }
 
 /// Report missing required static keys unless relaxed validation or root configuration defers them.
-pub(crate) fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
+fn validate_required_keys<'a, M: ValidatableMapping<'a>>(
     schema: DictView<'_>,
     value: &M::Value,
     input: &M,
