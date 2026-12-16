@@ -10,8 +10,8 @@
 //! Primary-key uniqueness shares the conformance implementation.
 //!
 //! The existing combined walker invokes these checks at their historical points,
-//! interleaved with conformance in one traversal. It intentionally retains raw-value
-//! uniqueness comparisons until the separate normalization fixes (#423/#422).
+//! interleaved with conformance in one traversal. It compares integer primary keys
+//! by their coerced values and uses the input values for other uniqueness checks.
 //! A future standalone consistency traversal must require successful conformance
 //! under compatible schema/context/policy and run the full enabled rule set.
 //! Relaxed validation is a requiredness/coexistence policy, not a stage selector;

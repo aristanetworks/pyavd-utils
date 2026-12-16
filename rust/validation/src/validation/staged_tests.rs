@@ -334,16 +334,22 @@ fn primary_key_integrity_is_conformance_despite_requiredness_exemptions() {
 
 #[test]
 fn primary_key_uniqueness_is_shared_and_honors_duplicate_allowed_lists() {
-    for allow_duplicate_primary_key in [false, true] {
+    for (key_type, allow_duplicate_primary_key) in
+        [("str", false), ("str", true), ("int", false), ("int", true)]
+    {
         let store = store(
             &json!({"type": "list", "primary_key": "id", "allow_duplicate_primary_key": allow_duplicate_primary_key,
-                "items": {"type": "dict", "keys": {"id": {"type": "str"}}}
+                "items": {"type": "dict", "keys": {"id": {"type": key_type}}}
             }),
         );
         let SchemaView::List(schema) = field(&store) else {
             panic!("expected list")
         };
-        let input = json!([{"id": "same"}, {"id": "same"}]);
+        let input = if key_type == "int" {
+            json!([{"id": "010"}, {"id": 10}])
+        } else {
+            json!([{"id": "same"}, {"id": "same"}])
+        };
         let mut ctx = Context::new(None);
         let mut state = ValidationState {
             relaxed_validation: true,
@@ -640,34 +646,120 @@ fn combined_validation_preserves_interleaved_diagnostics_and_output_modes() {
 }
 
 #[test]
-fn extraction_preserves_legacy_uniqueness_before_child_normalization() {
-    for (key_schema, keys, expected) in [
-        (
-            json!({"type": "str", "convert_to_lower_case": true}),
-            json!(["UPPER", "upper"]),
-            json!(["upper", "upper"]),
-        ),
-        (json!({"type": "int"}), json!(["01", 1]), json!([1, 1])),
-    ] {
-        let store = store(
-            &json!({"type": "list", "primary_key": "id", "items": {"type": "dict", "keys": {"id": key_schema}}}),
-        );
-        let input = json!({"value": [{"id": keys[0]}, {"id": keys[1]}]});
-        let output = store
+fn string_primary_key_comparison_remains_unchanged() {
+    let store = store(&json!({
+        "type": "list", "primary_key": "id", "items": {
+            "type": "dict", "keys": {"id": {"type": "str", "convert_to_lower_case": true}}
+        }
+    }));
+    let input = json!({"value": [{"id": "UPPER"}, {"id": "upper"}]});
+    let output = store
+        .validate_value(
+            &input,
+            SchemaName::CvDeploy,
+            Some(&Configuration {
+                return_coerced_data: true,
+                ..Default::default()
+            }),
+        )
+        .unwrap();
+    assert_eq!(output.result.errors.as_slice(), []);
+    assert_eq!(
+        output.coerced,
+        Some(json!({"value": [{"id": "upper"}, {"id": "upper"}]}))
+    );
+}
+
+/// Run the combined entrypoint with and without coercion output, then run conformance alone.
+fn validation_pass_results<V: ValidatableValue>(
+    store: &Store,
+    input: &V,
+) -> [crate::ValidationResult; 3] {
+    let [diagnostics_only, with_output] = [false, true].map(|return_coerced_data| {
+        store
             .validate_value(
-                &input,
+                input,
                 SchemaName::CvDeploy,
                 Some(&Configuration {
-                    return_coerced_data: true,
+                    return_coerced_data,
                     ..Default::default()
                 }),
             )
-            .unwrap();
-        assert_eq!(output.result.errors.as_slice(), []);
-        assert_eq!(
-            output.coerced,
-            Some(json!({"value": [{"id": expected[0]}, {"id": expected[1]}]}))
-        );
+            .unwrap()
+            .result
+    });
+    let schema = store.get(SchemaName::CvDeploy).unwrap();
+    let conforming = validate_conformance(store, schema, input, None).result;
+    [diagnostics_only, with_output, conforming]
+}
+
+/// Detect the same collision in JSON and YAML without depending on a coerced output tree.
+#[test]
+fn integer_primary_keys_are_compared_after_conversion_in_both_passes() {
+    let store = store(&json!({
+        "type": "list", "primary_key": "id",
+        "items": {"type": "dict", "keys": {"id": {"type": "int"}}}
+    }));
+    let json = json!({"value": [{"id": "010"}, {"id": 10}, {"id": 11}]});
+    let (yaml, errors) = yaml_parser::parse_with_source(
+        "value:\n  - id: '010'\n  - id: 10\n  - id: 11\n",
+        Some(Arc::from("fragment.yml")),
+    );
+    assert_eq!(errors.as_slice(), []);
+    for (source, results) in [
+        (None, validation_pass_results(&store, &json)),
+        (
+            Some("fragment.yml"),
+            validation_pass_results(&store, yaml.first().unwrap()),
+        ),
+    ] {
+        for result in results {
+            let [first, second] = result.errors.as_slice() else {
+                panic!(
+                    "expected duplicate diagnostics for both keys: {:?}",
+                    result.errors
+                );
+            };
+            for (error, other) in [(first, second), (second, first)] {
+                assert!(matches!(
+                    &error.issue,
+                    ErrorIssue::Violation(Violation::ValueNotUnique {
+                        other_path, other_span, other_source,
+                    }) if *other_path == other.path
+                        && *other_span == other.span
+                        && *other_source == other.source
+                ));
+                assert_eq!(error.source.as_deref(), source);
+                assert_eq!(error.span.is_some(), source.is_some());
+            }
+            assert_eq!(first.path.to_string(), "value[0].id");
+            assert_eq!(second.path.to_string(), "value[1].id");
+            if source.is_some() {
+                assert_ne!(first.span, second.span);
+            }
+        }
+    }
+}
+
+/// An invalid container is neither a key nor a collection of candidate keys.
+#[test]
+fn invalid_integer_primary_keys_do_not_report_duplicate_errors() {
+    let store = store(&json!({
+        "type": "list", "primary_key": "id",
+        "items": {"type": "dict", "keys": {"id": {"type": "int"}}}
+    }));
+    let json = json!({"value": [{"id": [1]}, {"id": {}}, {"id": {}}, {"id": 1}]});
+    for result in validation_pass_results(&store, &json) {
+        assert_eq!(result.errors.len(), 3);
+        for error in result.errors {
+            assert!(matches!(
+                error.issue,
+                ErrorIssue::Violation(Violation::InvalidType {
+                    expected: Type::Int,
+                    ..
+                })
+            ));
+        }
     }
 }
 
