@@ -12,6 +12,7 @@ use avdschema::SchemaView;
 
 use super::NodeValidation;
 use super::conformance::invalid_type;
+use super::str::lowercase_if_changed;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::context::ValueLocation;
@@ -52,9 +53,8 @@ pub(crate) fn validate_item_conformance<V: ValidatableValue>(
 
 /// Check resolved collection bounds and all enabled uniqueness constraints.
 ///
-/// The combined walker calls this before visiting items. Integer primary keys are
-/// compared using the same conversion as integer validation; other comparisons
-/// still use the input values.
+/// The combined walker calls this before visiting items. Primary keys are compared
+/// after conversion; additional unique keys still use the input values.
 pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
     value: &V,
@@ -72,7 +72,7 @@ pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequen
 
 /// Check primary-key uniqueness within a list, honoring `allow_duplicate_primary_key`.
 ///
-/// Both passes compare integer keys by their coerced value, even when the
+/// Both passes compare scalar keys by their coerced value, even when the
 /// caller does not request coerced output.
 pub(crate) fn validate_primary_key_uniqueness<'a, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
@@ -86,12 +86,50 @@ pub(crate) fn validate_primary_key_uniqueness<'a, S: ValidatableSequence<'a>>(
     else {
         return;
     };
-    if let Some(SchemaView::Dict(items)) = schema.items()
-        && matches!(items.key(primary_key), Some(SchemaView::Int(_)))
-    {
-        validate_unique_integer_primary_key(primary_key, input, ctx, state);
-    } else {
-        validate_unique_key(primary_key, input, ctx, state);
+    let key_schema = match schema.items() {
+        Some(SchemaView::Dict(items)) => items.key(primary_key),
+        _ => None,
+    };
+    let mut seen_items = HashMap::new();
+    for (index, item) in input.iter().enumerate() {
+        let item_view = item.value();
+        if let Some(key_view) = item_view.borrow().get(primary_key)
+            && let Some(key) = coerce_primary_key(key_schema, key_view.borrow())
+        {
+            let location = ValueLocation::new(
+                vec![index.to_string(), primary_key.to_owned()],
+                key_view.borrow(),
+            );
+            record_unique_value(&mut seen_items, key, location, ctx, state);
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum PrimaryKey {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+}
+
+/// Convert a directly looked up key without emitting diagnostics or building output.
+/// The item validator reports missing keys and invalid values.
+fn coerce_primary_key<V: ValidatableValue>(
+    schema: Option<SchemaView<'_>>,
+    value: &V,
+) -> Option<PrimaryKey> {
+    match schema {
+        Some(SchemaView::Bool(_)) => value.as_bool().map(PrimaryKey::Bool),
+        Some(SchemaView::Int(_)) => value.as_i64().map(PrimaryKey::Int),
+        Some(SchemaView::Str(schema)) => value.as_str().map(|text| {
+            PrimaryKey::Str(
+                lowercase_if_changed(schema, &text).unwrap_or_else(|| text.into_owned()),
+            )
+        }),
+        None => value
+            .as_str()
+            .map(|text| PrimaryKey::Str(text.into_owned())),
+        Some(SchemaView::Dict(_) | SchemaView::List(_) | SchemaView::AvdDesignRoot(_)) => None,
     }
 }
 
@@ -157,29 +195,6 @@ fn validate_item_primary_key<V: ValidatableValue>(
                 key: primary_key.to_owned(),
             },
         );
-    }
-}
-
-/// Read each integer key directly. Values that cannot be converted are left to
-/// item validation, including sequences that a path lookup would expand.
-fn validate_unique_integer_primary_key<'a, S: ValidatableSequence<'a>>(
-    primary_key: &str,
-    items: &S,
-    ctx: &mut Context,
-    state: &ValidationState<'_>,
-) {
-    let mut seen_items = HashMap::new();
-    for (index, item) in items.iter().enumerate() {
-        let item_view = item.value();
-        if let Some(key_view) = item_view.borrow().get(primary_key)
-            && let Some(integer) = key_view.borrow().as_i64()
-        {
-            let location = ValueLocation::new(
-                vec![index.to_string(), primary_key.to_owned()],
-                key_view.borrow(),
-            );
-            record_unique_value(&mut seen_items, integer, location, ctx, state);
-        }
     }
 }
 

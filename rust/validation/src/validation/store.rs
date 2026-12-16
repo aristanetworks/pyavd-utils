@@ -31,7 +31,7 @@ pub struct ValidationOutput<T> {
 /// Validate and normalize a parsed value against a schema view from `store`.
 ///
 /// Checks supplied values without requiring a complete configuration. As in combined validation,
-/// integer primary keys are compared by their coerced values. Ordinary requiredness, list bounds,
+/// scalar primary keys are compared by their coerced values. Ordinary requiredness, list bounds,
 /// non-primary uniqueness, and deprecation conflicts are deferred. Defaults are not inserted.
 ///
 /// Returns coerced data only if no errors were recorded. Unlike combined validation, this

@@ -645,29 +645,37 @@ fn combined_validation_preserves_interleaved_diagnostics_and_output_modes() {
     }
 }
 
+/// Use the declared scalar conversion in both passes, including optional string lowercasing.
 #[test]
-fn string_primary_key_comparison_remains_unchanged() {
-    let store = store(&json!({
-        "type": "list", "primary_key": "id", "items": {
-            "type": "dict", "keys": {"id": {"type": "str", "convert_to_lower_case": true}}
+fn string_and_boolean_primary_keys_follow_the_field_schema() {
+    for (key_schema, left, right, duplicate) in [
+        (json!({"type": "str"}), json!(1), json!("1"), true),
+        (json!({"type": "str"}), json!("01"), json!(1), false),
+        (json!({"type": "str"}), json!("LEAF"), json!("leaf"), false),
+        (
+            json!({"type": "str", "convert_to_lower_case": true}),
+            json!("LEAF"),
+            json!("leaf"),
+            true,
+        ),
+        (json!({"type": "bool"}), json!(true), json!(true), true),
+    ] {
+        let store = store(&json!({
+            "type": "list", "primary_key": "id", "items": {
+                "type": "dict", "keys": {"id": key_schema}
+            }
+        }));
+        let input = json!({"value": [{"id": left}, {"id": right}]});
+        for result in validation_pass_results(&store, &input) {
+            assert_eq!(result.errors.len(), if duplicate { 2 } else { 0 });
+            for error in result.errors {
+                assert!(matches!(
+                    error.issue,
+                    ErrorIssue::Violation(Violation::ValueNotUnique { .. })
+                ));
+            }
         }
-    }));
-    let input = json!({"value": [{"id": "UPPER"}, {"id": "upper"}]});
-    let output = store
-        .validate_value(
-            &input,
-            SchemaName::CvDeploy,
-            Some(&Configuration {
-                return_coerced_data: true,
-                ..Default::default()
-            }),
-        )
-        .unwrap();
-    assert_eq!(output.result.errors.as_slice(), []);
-    assert_eq!(
-        output.coerced,
-        Some(json!({"value": [{"id": "upper"}, {"id": "upper"}]}))
-    );
+    }
 }
 
 /// Run the combined entrypoint with and without coercion output, then run conformance alone.
@@ -741,24 +749,28 @@ fn integer_primary_keys_are_compared_after_conversion_in_both_passes() {
     }
 }
 
-/// An invalid container is neither a key nor a collection of candidate keys.
+/// An invalid container is neither a scalar key nor a collection of candidate keys.
 #[test]
-fn invalid_integer_primary_keys_do_not_report_duplicate_errors() {
-    let store = store(&json!({
-        "type": "list", "primary_key": "id",
-        "items": {"type": "dict", "keys": {"id": {"type": "int"}}}
-    }));
-    let json = json!({"value": [{"id": [1]}, {"id": {}}, {"id": {}}, {"id": 1}]});
-    for result in validation_pass_results(&store, &json) {
-        assert_eq!(result.errors.len(), 3);
-        for error in result.errors {
-            assert!(matches!(
-                error.issue,
-                ErrorIssue::Violation(Violation::InvalidType {
-                    expected: Type::Int,
-                    ..
-                })
-            ));
+fn invalid_primary_keys_do_not_report_duplicate_errors() {
+    for (key_type, expected_type, value) in [
+        ("int", Type::Int, json!(1)),
+        ("str", Type::Str, json!("leaf")),
+        ("bool", Type::Bool, json!(true)),
+    ] {
+        let store = store(&json!({
+            "type": "list", "primary_key": "id",
+            "items": {"type": "dict", "keys": {"id": {"type": key_type}}}
+        }));
+        let input = json!({"value": [{"id": [value]}, {"id": {}}, {"id": {}}, {"id": value}]});
+        for result in validation_pass_results(&store, &input) {
+            assert_eq!(result.errors.len(), 3);
+            for error in result.errors {
+                assert!(matches!(
+                    error.issue,
+                    ErrorIssue::Violation(Violation::InvalidType { expected, .. })
+                        if expected == expected_type
+                ));
+            }
         }
     }
 }
