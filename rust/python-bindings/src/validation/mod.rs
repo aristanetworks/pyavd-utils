@@ -96,6 +96,7 @@ pub(crate) mod _validation {
     #[derive(Clone, Default)]
     pub(crate) struct Configuration {
         pub ignore_required_keys_on_root_dict: bool,
+        pub omit_unknown_keys_on_root_dict: bool,
         pub return_coercion_infos: bool,
         pub restrict_null_values: bool,
         pub warn_eos_config_keys: bool,
@@ -104,15 +105,17 @@ pub(crate) mod _validation {
     #[pymethods]
     impl Configuration {
         #[new]
-        #[pyo3(signature = (*, ignore_required_keys_on_root_dict=false, return_coercion_infos=false, restrict_null_values=false, warn_eos_config_keys=false))]
+        #[pyo3(signature = (*, ignore_required_keys_on_root_dict=false, omit_unknown_keys_on_root_dict=false, return_coercion_infos=false, restrict_null_values=false, warn_eos_config_keys=false))]
         fn new(
             ignore_required_keys_on_root_dict: bool,
+            omit_unknown_keys_on_root_dict: bool,
             return_coercion_infos: bool,
             restrict_null_values: bool,
             warn_eos_config_keys: bool,
         ) -> Self {
             Self {
                 ignore_required_keys_on_root_dict,
+                omit_unknown_keys_on_root_dict,
                 return_coercion_infos,
                 restrict_null_values,
                 warn_eos_config_keys,
@@ -124,6 +127,7 @@ pub(crate) mod _validation {
         fn from(config: Configuration) -> Self {
             Self {
                 ignore_required_keys_on_root_dict: config.ignore_required_keys_on_root_dict,
+                omit_unknown_keys_on_root_dict: config.omit_unknown_keys_on_root_dict,
                 return_coercion_infos: config.return_coercion_infos,
                 restrict_null_values: config.restrict_null_values,
                 warn_eos_config_keys: config.warn_eos_config_keys,

@@ -65,7 +65,6 @@ Rust and runtime Python APIs use `SchemaName` for schema identities. Python call
 it from `pyavd_utils.schema_store`, for example `SchemaName.EosConfig`. Generation APIs
 keep string arguments, which are converted alongside source-loading boundaries.
 Store documents silently skip a top-level `avd_meta_schema` entry.
-The dedicated root model uses archive format version 2.
 
 ### Custom structured configuration
 
@@ -94,6 +93,14 @@ Python model generation selects a `class_name`. Supported
 classes are `EosDesigns`, `EosCliConfigGen`, `EosDesignsFactsProtocol`, and `CvDeploy`.
 `AVDDesign` and `EOSConfig` select the same schemas as `EosDesigns` and `EosCliConfigGen`.
 The requested class name is used in the output; schema names are selected internally.
+
+### Root dictionary output
+
+Validation preserves unknown input keys by default. Set
+`Configuration(omit_unknown_keys_on_root_dict=True)` to omit unmatched root keys
+from the data returned by `get_validated_data`. Static keys, resolved dynamic keys,
+and custom-prefix keys are retained. Nested dictionaries and validation diagnostics
+are unchanged; omitting a key does not suppress an unexpected-key violation.
 
 ### Merge queue
 

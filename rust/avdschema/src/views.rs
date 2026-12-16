@@ -584,6 +584,20 @@ impl<'a> AvdDesignRootView<'a> {
         self.dict
     }
 
+    /// Return an ordinary dictionary containing only root selector fields.
+    ///
+    /// Includes the supported dynamic-key source fields and custom structured configuration
+    /// prefixes when declared. Fields retain their complete interned definitions, including
+    /// nested fields and defaults. Other root keys are permitted; dynamic and custom key
+    /// resolution are not part of this dictionary.
+    pub fn selector_dict(self) -> DictView<'a> {
+        let SchemaView::Dict(dict) = schema_view(self.dict.store, self.schema.selector_schema)
+        else {
+            invalid_schema_id()
+        };
+        dict
+    }
+
     /// Return the EOS Config schema used by custom structured configuration.
     pub fn structured_config_schema(self) -> DictView<'a> {
         let Some(index) = self.schema.structured_config_schema.as_ref() else {
@@ -680,6 +694,101 @@ mod tests {
                     | ("dict", SchemaView::Dict(_))
             ));
         }
+    }
+
+    #[test]
+    fn selector_dict_shares_complete_fields_and_preserves_schema_order() {
+        let store = Store::from_json(
+            &json!({
+                "cv_deploy": {"type": "dict", "keys": {
+                    "node_type_keys": {
+                        "type": "list", "primary_key": "key",
+                        "default": [{"key": "spine", "type": "spine", "extra": true}],
+                        "items": {"type": "dict", "keys": {
+                            "key": {"type": "str"}, "type": {"type": "str"},
+                            "extra": {"type": "bool"}
+                        }}
+                    }
+                }},
+                "eos_config": {"type": "dict"},
+                "avd_design": {"type": "dict", "$ref": "cv_deploy#", "keys": {
+                    "hostname": {"type": "str", "required": true},
+                    "network_services_keys": {"type": "list", "items": {"type": "dict"}},
+                    "custom_structured_configuration_prefix": {
+                        "type": "list", "items": {"type": "str"}, "default": ["custom_"]
+                    },
+                    "custom_connected_endpoints_keys": {"type": "list"},
+                    "connected_endpoints_keys": {"type": "list"},
+                    "custom_node_type_keys": {"type": "list"}
+                }, "dynamic_keys": {"node_type_keys.key": {"type": "dict"}}}
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
+            panic!("AVD Design root")
+        };
+        let selectors = root.selector_dict();
+        assert!(selectors.allow_other_keys());
+        assert!(!selectors.begin_relaxed_validation());
+        assert!(selectors.has_schema_keys());
+        assert!(selectors.key("hostname").is_none());
+        // All fields come from the effective root, including inherited fields. No child
+        // projection or recompilation can change defaults, constraints, or item metadata.
+        let expected = root
+            .dict()
+            .keys()
+            .map(|(key, _)| key)
+            .filter(|key| *key != "hostname")
+            .collect::<Vec<_>>();
+        assert_eq!(
+            selectors.keys().map(|(key, _)| key).collect::<Vec<_>>(),
+            expected
+        );
+        assert_eq!(expected.len(), 6);
+        for key in expected {
+            assert_eq!(
+                selectors.key_with_id(key).unwrap().0,
+                root.dict().key_with_id(key).unwrap().0
+            );
+        }
+        let Some(SchemaView::List(node_types)) = selectors.key("node_type_keys") else {
+            panic!("node type selector")
+        };
+        assert_eq!(node_types.primary_key(), Some("key"));
+        let Some(SchemaView::Dict(item)) = node_types.items() else {
+            panic!("complete selector item")
+        };
+        assert!(item.key("type").is_some());
+        assert!(item.key("extra").is_some());
+        let Some(SchemaValueView::List(default)) = node_types.common().default() else {
+            panic!("complete selector default")
+        };
+        let Some(SchemaValueView::Object(default_item)) = default.iter().next() else {
+            panic!("selector default record")
+        };
+        assert!(
+            default_item
+                .iter()
+                .any(|(key, value)| key == "extra" && matches!(value, SchemaValueView::Bool(true)))
+        );
+    }
+
+    #[test]
+    fn selector_dict_does_not_synthesize_missing_fields() {
+        let store = Store::from_json(
+            r#"{"avd_design": {"type": "dict", "keys": {"hostname": {"type": "str"}}},
+                "eos_config": {"type": "dict"}}"#,
+        )
+        .unwrap();
+        let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
+            panic!("AVD Design root")
+        };
+        let selectors = root.selector_dict();
+        assert!(!selectors.has_schema_keys());
+        assert_eq!(selectors.keys().count(), 0);
+        assert!(selectors.allow_other_keys());
+        assert!(root.dict().key("hostname").is_some());
     }
 
     fn metadata_store() -> Store {
