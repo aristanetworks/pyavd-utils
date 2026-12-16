@@ -87,7 +87,7 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
 }
 
 /// Selects the rule groups for the entire walk, independently of relaxed validation.
-enum ValidationPass {
+pub(crate) enum ValidationPass {
     /// Runs conformance and consistency in one traversal, preserving the existing check order.
     Combined,
     /// Checks and coerces supplied values, including primary-key integrity.
@@ -102,26 +102,18 @@ pub(crate) struct Validator<'context, 'store> {
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
-    /// Create a walker that runs both conformance and consistency checks.
-    pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
-        Self {
-            context,
-            schema_store,
-            pass: ValidationPass::Combined,
-        }
-    }
-
-    /// Create a walker that checks supplied values without requiring complete input.
+    /// Create a walker that runs the selected validation pass.
     ///
     /// Output construction follows the context's coercion setting.
-    pub(crate) fn for_conformance(
+    pub(crate) fn new(
         schema_store: &'store Store,
         context: &'context mut Context,
+        pass: ValidationPass,
     ) -> Self {
         Self {
             context,
             schema_store,
-            pass: ValidationPass::Conformance,
+            pass,
         }
     }
 

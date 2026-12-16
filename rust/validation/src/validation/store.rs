@@ -15,6 +15,7 @@ use crate::context::ValidationResult;
 use crate::feedback::InputDiagnostic;
 use crate::feedback::ParseDiagnostic;
 use crate::validatable::ValidatableValue;
+use crate::walker::ValidationPass;
 use crate::walker::Validator;
 
 #[derive(Debug, Default)]
@@ -44,7 +45,8 @@ pub fn validate_conformance<V: ValidatableValue>(
 ) -> ValidationOutput<V::Coerced> {
     let mut context = Context::new(configuration);
     context.configuration.return_coerced_data = true;
-    let coerced = Validator::for_conformance(store, &mut context).validate(schema, value);
+    let coerced =
+        Validator::new(store, &mut context, ValidationPass::Conformance).validate(schema, value);
     ValidationOutput {
         coerced: coerced.filter(|_| context.result.errors.is_empty()),
         result: context.result,
@@ -123,7 +125,8 @@ where
         let schema = self
             .get(schema_name)
             .ok_or(avdschema::SchemaStoreError::InvalidSchemaName(schema_name))?;
-        let coerced = Validator::new(self, &mut ctx).validate(schema, value);
+        let coerced =
+            Validator::new(self, &mut ctx, ValidationPass::Combined).validate(schema, value);
         debug!("Validating value done");
         Ok(ValidationOutput {
             result: ctx.result,
