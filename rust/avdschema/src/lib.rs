@@ -111,6 +111,7 @@ pub use self::metaschema::generate_metaschema_json;
 pub use self::navigation::KeyResolution;
 pub use self::navigation::ResolvedKeys;
 pub use self::navigation::ResolvedRootKeys;
+pub use self::navigation::RootKeyLookup;
 pub use self::navigation::SchemaInfo;
 pub use self::navigation::SchemaPathError;
 pub use self::navigation::resolve_root_keys;
