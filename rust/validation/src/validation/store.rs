@@ -30,9 +30,9 @@ pub struct ValidationOutput<T> {
 
 /// Validate and normalize a parsed value against a schema view from `store`.
 ///
-/// Checks supplied values and normalized primary-key integrity without requiring a complete
-/// configuration. Ordinary requiredness, list bounds, non-primary uniqueness, and deprecation
-/// conflicts are deferred. Defaults are not inserted.
+/// Checks supplied values without requiring a complete configuration. As in combined validation,
+/// primary-key uniqueness is checked before coercion. Ordinary requiredness, list bounds,
+/// non-primary uniqueness, and deprecation conflicts are deferred. Defaults are not inserted.
 ///
 /// Returns coerced data only if no errors were recorded. Unlike combined validation, this
 /// always requests coercion; other configuration options, including root-key omission, apply.
@@ -41,10 +41,7 @@ pub fn validate_conformance<V: ValidatableValue>(
     schema: SchemaView<'_>,
     value: &V,
     configuration: Option<&Configuration>,
-) -> ValidationOutput<V::Coerced>
-where
-    V::Coerced: ValidatableValue,
-{
+) -> ValidationOutput<V::Coerced> {
     let mut context = Context::new(configuration);
     context.configuration.return_coerced_data = true;
     let coerced = Validator::for_conformance(store, &mut context).validate(schema, value);

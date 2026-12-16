@@ -106,14 +106,14 @@ fn conformance_projects_yaml_selectors_with_original_locations() {
 }
 
 #[test]
-fn conformance_rejects_duplicates_after_normalization() {
+fn conformance_rejects_duplicate_primary_keys_at_their_yaml_locations() {
     let store = store(&json!({
         "type": "list", "primary_key": "name", "items": {
-            "type": "dict", "keys": {"name": {"type": "str", "convert_to_lower_case": true}}
+            "type": "dict", "keys": {"name": {"type": "str"}}
         }
     }));
     let (documents, errors) = yaml_parser::parse_with_source(
-        "- name: LEAF\n- name: leaf\n",
+        "- name: leaf\n- name: leaf\n",
         Some(Arc::from("fabric.yml")),
     );
     assert_eq!(errors.as_slice(), []);
@@ -151,7 +151,7 @@ fn missing_required_keys_are_consistency_without_materializing_defaults() {
         panic!("partial dictionary should conform")
     };
     assert_eq!(ctx.result.errors.as_slice(), []);
-    consistency::validate_dict(schema, &input, &mapping, &mut ctx, &state);
+    consistency::validate_required_keys(schema, &input, &mapping, &mut ctx, &state);
     assert_eq!(ctx.result.errors.len(), 1);
     assert_eq!(
         ctx.result.errors[0].issue,

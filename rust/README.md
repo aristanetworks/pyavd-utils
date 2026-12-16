@@ -86,8 +86,9 @@ warning gates, removed-key traversal stopping, and absent/null/empty distinction
 remain in effect. Validation does not materialize defaults.
 
 Combined validation can return coerced data alongside errors. The conformance
-entrypoint returns data only on success and checks primary-key uniqueness after
-coercion. A future standalone consistency operation must receive conforming
+entrypoint returns data only on success. Both paths check primary-key uniqueness
+before coercion; #423 tracks collisions introduced by normalization.
+A future standalone consistency operation must receive conforming
 input under compatible schema, selector context and policy, read it without
 repeating scalar checks, and run the full enabled rule set before claiming success.
 Expression results and other transformations must establish or preserve conformance
