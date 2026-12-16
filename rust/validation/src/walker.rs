@@ -17,7 +17,8 @@ use avdschema::DictView;
 use avdschema::DynamicKeyOverrides;
 use avdschema::KeyResolution;
 use avdschema::ListView;
-use avdschema::ResolvedKeys;
+use avdschema::ResolvedRootKeys;
+use avdschema::RootKeyLookup;
 use avdschema::SchemaView;
 use avdschema::Store;
 
@@ -42,7 +43,8 @@ trait DictionarySchema<'store>: Copy {
         key: &str,
         _input: &'names M,
         _overrides: Option<&'names DynamicKeyOverrides>,
-        _resolved: &mut Option<ResolvedKeys<'store, 'names>>,
+        _lookup: &mut Option<RootKeyLookup<'store, 'names>>,
+        _selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
         'store: 'names,
@@ -72,35 +74,62 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
         key: &str,
         input: &'names M,
         overrides: Option<&'names DynamicKeyOverrides>,
-        resolved: &mut Option<ResolvedKeys<'store, 'names>>,
+        lookup: &mut Option<RootKeyLookup<'store, 'names>>,
+        selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
         'store: 'names,
     {
         self.dict().key(key).map(KeyResolution::Schema).or_else(|| {
-            let input = input.as_schema_data_mapping();
-            resolved
-                .get_or_insert_with(|| self.resolve_keys(input, overrides))
-                .select_non_static(key)
+            lookup
+                .get_or_insert_with(|| {
+                    self.prepare_key_lookup(input.as_schema_data_mapping(), overrides)
+                })
+                .select_non_static(key, selected)
         })
     }
+}
+
+/// Selects the rule groups for the entire walk, independently of relaxed validation.
+enum ValidationPass {
+    /// Runs conformance and consistency in one traversal, preserving the existing check order.
+    Combined,
+    /// Checks and coerces supplied values, including primary-key integrity.
+    /// Defers ordinary requiredness, list bounds, additional uniqueness, and replacement conflicts.
+    Conformance,
 }
 
 pub(crate) struct Validator<'context, 'store> {
     context: &'context mut Context,
     schema_store: &'store Store,
+    pass: ValidationPass,
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
-    /// Bind a walker to the schema store and validation context.
+    /// Create a walker that runs both conformance and consistency checks.
     pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
         Self {
             context,
             schema_store,
+            pass: ValidationPass::Combined,
         }
     }
 
-    /// Validate the complete value tree rooted at `schema`, starting with an empty path.
+    /// Create a walker that checks supplied values without requiring complete input.
+    ///
+    /// Output construction follows the context's coercion setting.
+    pub(crate) fn for_conformance(
+        schema_store: &'store Store,
+        context: &'context mut Context,
+    ) -> Self {
+        Self {
+            context,
+            schema_store,
+            pass: ValidationPass::Conformance,
+        }
+    }
+
+    /// Walk the value tree rooted at `schema` using the selected rule groups.
     ///
     /// Append diagnostics to the context and return rebuilt data only when coercion output
     /// is enabled. `None` is not a validity indicator; errors are recorded in the context.
@@ -148,7 +177,9 @@ impl<'context, 'store> Validator<'context, 'store> {
         state: &ValidationState<'_>,
         expected: Type,
     ) -> Option<V::Coerced> {
-        if consistency::validate_required_null(value, required, self.context, state, expected) {
+        if matches!(self.pass, ValidationPass::Combined)
+            && consistency::validate_required_null(value, required, self.context, state, expected)
+        {
             None
         } else {
             self.context
@@ -235,7 +266,19 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             NodeValidation::Invalid => return None,
         };
-        consistency::validate_list(schema, value, &sequence, self.context, state);
+        match self.pass {
+            ValidationPass::Combined => {
+                consistency::validate_list(schema, value, &sequence, self.context, state);
+            }
+            ValidationPass::Conformance => {
+                conformance::validate_primary_key_uniqueness(
+                    schema,
+                    &sequence,
+                    self.context,
+                    state,
+                );
+            }
+        }
         let mut coerced = self
             .context
             .configuration
@@ -293,7 +336,9 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.relaxed_validation = true;
         }
         let coerced_items = self.visit_mapping(schema, &mapping, state);
-        consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
+        if matches!(self.pass, ValidationPass::Combined) {
+            consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
+        }
         state.relaxed_validation = previous_relaxed_validation;
 
         coerced_items.map(|items| value.coerce_mapping(items))
@@ -355,7 +400,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             .is_empty()
             .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
-        let mut resolved_keys = None;
+        let mut root_lookup = None;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -368,7 +413,13 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.push(path_key.to_owned());
 
             let resolution = if let Some(key) = schema_key.as_deref() {
-                schema.resolve_key(key, input, overrides.as_deref(), &mut resolved_keys)
+                schema.resolve_key(
+                    key,
+                    input,
+                    overrides.as_deref(),
+                    &mut root_lookup,
+                    &mut self.context.result.resolved_root_keys,
+                )
             } else if schema.dict().allow_other_keys() {
                 Some(KeyResolution::Allowed)
             } else {
@@ -426,11 +477,6 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
-        if state.path.is_empty()
-            && let Some(keys) = resolved_keys
-        {
-            self.context.result.resolved_root_keys = keys.into_root_keys();
-        }
         coerced_items
     }
 
@@ -453,7 +499,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Emit lifecycle and replacement-conflict diagnostics before visiting a key's value.
+    /// Check key lifecycle in both passes and replacement conflicts only in the combined pass.
     /// Break when a removed-key error requires skipping value validation.
     fn check_key_deprecation<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
@@ -473,14 +519,16 @@ impl<'context, 'store> Validator<'context, 'store> {
             self.context,
             state,
         )?;
-        consistency::validate_deprecation(
-            deprecation,
-            key_span,
-            key_source,
-            input,
-            self.context,
-            state,
-        );
+        if matches!(self.pass, ValidationPass::Combined) {
+            consistency::validate_deprecation(
+                deprecation,
+                key_span,
+                key_source,
+                input,
+                self.context,
+                state,
+            );
+        }
         ControlFlow::Continue(())
     }
 
