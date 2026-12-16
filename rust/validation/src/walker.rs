@@ -86,17 +86,49 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     }
 }
 
-pub(crate) struct Validator<'context, 'store> {
-    context: &'context mut Context,
-    schema_store: &'store Store,
+type CheckNormalizedKeys<Output> = fn(ListView<'_>, &Output, &mut Context, &ValidationState<'_>);
+
+enum ValidationPass<Output> {
+    Combined,
+    Conformance(CheckNormalizedKeys<Output>),
 }
 
-impl<'context, 'store> Validator<'context, 'store> {
+pub(crate) struct Validator<'context, 'store, Output> {
+    context: &'context mut Context,
+    schema_store: &'store Store,
+    pass: ValidationPass<Output>,
+}
+
+impl<'context, 'store, Output> Validator<'context, 'store, Output> {
     /// Bind a walker to the schema store and validation context.
     pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
         Self {
             context,
             schema_store,
+            pass: ValidationPass::Combined,
+        }
+    }
+
+    pub(crate) fn for_conformance(
+        schema_store: &'store Store,
+        context: &'context mut Context,
+    ) -> Self
+    where
+        Output: ValidatableValue,
+    {
+        Self {
+            context,
+            schema_store,
+            pass: ValidationPass::Conformance(|schema, value, diagnostic_context, state| {
+                if let Some(sequence) = value.as_sequence() {
+                    conformance::validate_primary_key_uniqueness(
+                        schema,
+                        &sequence,
+                        diagnostic_context,
+                        state,
+                    );
+                }
+            }),
         }
     }
 
@@ -104,7 +136,7 @@ impl<'context, 'store> Validator<'context, 'store> {
     ///
     /// Append diagnostics to the context and return rebuilt data only when coercion output
     /// is enabled. `None` is not a validity indicator; errors are recorded in the context.
-    pub(crate) fn validate<V: ValidatableValue>(
+    pub(crate) fn validate<V: ValidatableValue<Coerced = Output>>(
         &mut self,
         schema: SchemaView<'store>,
         value: &V,
@@ -114,7 +146,7 @@ impl<'context, 'store> Validator<'context, 'store> {
 
     /// Exercise traversal with a caller-supplied path and validation mode in unit tests.
     #[cfg(test)]
-    pub(crate) fn validate_with_state<V: ValidatableValue>(
+    pub(crate) fn validate_with_state<V: ValidatableValue<Coerced = Output>>(
         &mut self,
         schema: SchemaView<'store>,
         value: &V,
@@ -124,7 +156,7 @@ impl<'context, 'store> Validator<'context, 'store> {
     }
 
     /// Dispatch the current node to its schema-type visitor without changing its path or mode.
-    fn visit<V: ValidatableValue>(
+    fn visit<V: ValidatableValue<Coerced = Output>>(
         &mut self,
         schema: SchemaView<'store>,
         value: &V,
@@ -148,7 +180,9 @@ impl<'context, 'store> Validator<'context, 'store> {
         state: &ValidationState<'_>,
         expected: Type,
     ) -> Option<V::Coerced> {
-        if consistency::validate_required_null(value, required, self.context, state, expected) {
+        if matches!(self.pass, ValidationPass::Combined)
+            && consistency::validate_required_null(value, required, self.context, state, expected)
+        {
             None
         } else {
             self.context
@@ -222,7 +256,7 @@ impl<'context, 'store> Validator<'context, 'store> {
     ///
     /// Container validation handles uniqueness; item checks and recursive visits handle
     /// each value. Rebuilt entries retain the backend's item metadata.
-    fn visit_list<V: ValidatableValue>(
+    fn visit_list<V: ValidatableValue<Coerced = Output>>(
         &mut self,
         schema: ListView<'store>,
         value: &V,
@@ -235,7 +269,18 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             NodeValidation::Invalid => return None,
         };
-        consistency::validate_list(schema, value, &sequence, self.context, state);
+        let check_normalized_keys = match self.pass {
+            ValidationPass::Combined => {
+                consistency::validate_list(schema, value, &sequence, self.context, state);
+                None
+            }
+            ValidationPass::Conformance(check)
+                if schema.primary_key().is_some() && !schema.allow_duplicate_primary_key() =>
+            {
+                Some((check, self.context.result.errors.len()))
+            }
+            ValidationPass::Conformance(_) => None,
+        };
         let mut coerced = self
             .context
             .configuration
@@ -262,14 +307,21 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             state.path.pop();
         }
-        coerced.map(|items| value.coerce_sequence(items))
+        let coerced = coerced.map(|items| value.coerce_sequence(items));
+        if let Some((check, previous_errors)) = check_normalized_keys
+            && self.context.result.errors.len() == previous_errors
+            && let Some(output) = &coerced
+        {
+            check(schema, output, self.context, state);
+        }
+        coerced
     }
 
     /// Validate a dictionary while scoping its declared relaxed-validation mode to its children.
     ///
     /// Visit entries before checking missing required keys to preserve diagnostic order,
     /// then restore the caller's mode and optionally rebuild the backend mapping.
-    fn visit_dict<V: ValidatableValue, S: DictionarySchema<'store>>(
+    fn visit_dict<V: ValidatableValue<Coerced = Output>, S: DictionarySchema<'store>>(
         &mut self,
         schema: S,
         value: &V,
@@ -293,7 +345,9 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.relaxed_validation = true;
         }
         let coerced_items = self.visit_mapping(schema, &mapping, state);
-        consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
+        if matches!(self.pass, ValidationPass::Combined) {
+            consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
+        }
         state.relaxed_validation = previous_relaxed_validation;
 
         coerced_items.map(|items| value.coerce_mapping(items))
@@ -321,7 +375,7 @@ impl<'context, 'store> Validator<'context, 'store> {
     /// Custom values use relaxed validation. Rebuilt entries retain their keys and metadata.
     fn visit_mapping<
         'data,
-        M: crate::validatable::ValidatableMapping<'data>,
+        M: crate::validatable::ValidatableMapping<'data, Value: ValidatableValue<Coerced = Output>>,
         S: DictionarySchema<'store>,
     >(
         &mut self,
@@ -438,7 +492,10 @@ impl<'context, 'store> Validator<'context, 'store> {
     ///
     /// The caller has already pushed the original key onto the path. A removed-key error
     /// stops value traversal; warnings and coexistence errors allow other checks to continue.
-    fn visit_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn visit_key<
+        'data,
+        M: crate::validatable::ValidatableMapping<'data, Value: ValidatableValue<Coerced = Output>>,
+    >(
         &mut self,
         schema: SchemaView<'store>,
         value: &M::Value,
@@ -473,14 +530,16 @@ impl<'context, 'store> Validator<'context, 'store> {
             self.context,
             state,
         )?;
-        consistency::validate_deprecation(
-            deprecation,
-            key_span,
-            key_source,
-            input,
-            self.context,
-            state,
-        );
+        if matches!(self.pass, ValidationPass::Combined) {
+            consistency::validate_deprecation(
+                deprecation,
+                key_span,
+                key_source,
+                input,
+                self.context,
+                state,
+            );
+        }
         ControlFlow::Continue(())
     }
 
@@ -490,7 +549,10 @@ impl<'context, 'store> Validator<'context, 'store> {
     /// The caller's path and validation mode are preserved.
     // Keep the scoped custom state out of the ordinary dictionary walker's stack frame.
     #[inline(never)]
-    fn visit_custom_key<'data, M: crate::validatable::ValidatableMapping<'data>>(
+    fn visit_custom_key<
+        'data,
+        M: crate::validatable::ValidatableMapping<'data, Value: ValidatableValue<Coerced = Output>>,
+    >(
         &mut self,
         schema: SchemaView<'store>,
         value: &M::Value,
