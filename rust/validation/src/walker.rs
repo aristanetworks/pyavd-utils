@@ -17,7 +17,8 @@ use avdschema::DictView;
 use avdschema::DynamicKeyOverrides;
 use avdschema::KeyResolution;
 use avdschema::ListView;
-use avdschema::ResolvedKeys;
+use avdschema::ResolvedRootKeys;
+use avdschema::RootKeyLookup;
 use avdschema::SchemaView;
 use avdschema::Store;
 
@@ -42,7 +43,8 @@ trait DictionarySchema<'store>: Copy {
         key: &str,
         _input: &'names M,
         _overrides: Option<&'names DynamicKeyOverrides>,
-        _resolved: &mut Option<ResolvedKeys<'store, 'names>>,
+        _lookup: &mut Option<RootKeyLookup<'store, 'names>>,
+        _selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
         'store: 'names,
@@ -72,16 +74,18 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
         key: &str,
         input: &'names M,
         overrides: Option<&'names DynamicKeyOverrides>,
-        resolved: &mut Option<ResolvedKeys<'store, 'names>>,
+        lookup: &mut Option<RootKeyLookup<'store, 'names>>,
+        selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
         'store: 'names,
     {
         self.dict().key(key).map(KeyResolution::Schema).or_else(|| {
-            let input = input.as_schema_data_mapping();
-            resolved
-                .get_or_insert_with(|| self.resolve_keys(input, overrides))
-                .select_non_static(key)
+            lookup
+                .get_or_insert_with(|| {
+                    self.prepare_key_lookup(input.as_schema_data_mapping(), overrides)
+                })
+                .select_non_static(key, selected)
         })
     }
 }
@@ -396,7 +400,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             .is_empty()
             .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
-        let mut resolved_keys = None;
+        let mut root_lookup = None;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -409,7 +413,13 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.push(path_key.to_owned());
 
             let resolution = if let Some(key) = schema_key.as_deref() {
-                schema.resolve_key(key, input, overrides.as_deref(), &mut resolved_keys)
+                schema.resolve_key(
+                    key,
+                    input,
+                    overrides.as_deref(),
+                    &mut root_lookup,
+                    &mut self.context.result.resolved_root_keys,
+                )
             } else if schema.dict().allow_other_keys() {
                 Some(KeyResolution::Allowed)
             } else {
@@ -466,11 +476,6 @@ impl<'context, 'store> Validator<'context, 'store> {
                 items.push(pair.coerced_item(coerced_value));
             }
             state.path.pop();
-        }
-        if state.path.is_empty()
-            && let Some(keys) = resolved_keys
-        {
-            self.context.result.resolved_root_keys = keys.into_root_keys();
         }
         coerced_items
     }

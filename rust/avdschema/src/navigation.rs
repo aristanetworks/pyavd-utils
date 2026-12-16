@@ -224,14 +224,15 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
 ) -> ResolvedRootKeys {
-    let mut resolved = schema.resolve_keys(input, overrides);
+    let lookup = schema.prepare_key_lookup(input, overrides);
     let dict = schema.dict();
+    let mut selected = ResolvedRootKeys::new();
     for key in input.keys() {
         if dict.key(key.as_ref()).is_none() {
-            resolved.select_non_static(key.as_ref());
+            lookup.select_non_static(key.as_ref(), &mut selected);
         }
     }
-    resolved.into_root_keys()
+    selected
 }
 
 /// Visit effective dynamic names in precedence order, applying overrides last.
@@ -290,12 +291,73 @@ pub enum KeyResolution<'store> {
     Allowed,
 }
 
-/// Dynamic and custom selections alongside the AVD Design root's static keys.
+/// A reusable AVD Design root lookup containing dynamic candidates and ordered custom prefixes.
+///
+/// It can resolve keys that were not present in the input used to prepare it. Any record
+/// of keys selected for a particular document is kept separately.
 #[derive(Debug)]
-pub struct ResolvedKeys<'store, 'names> {
+pub struct RootKeyLookup<'store, 'names> {
     schema: AvdDesignRootView<'store>,
     keys: HashMap<&'names str, ArchivedSchemaId>,
     prefixes: Vec<Cow<'names, str>>,
+}
+
+impl<'store> RootKeyLookup<'store, '_> {
+    /// Look up a key using static, dynamic, then custom precedence.
+    pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
+        self.schema
+            .dict()
+            .key(key)
+            .map(KeyResolution::Schema)
+            .or_else(|| self.get_non_static(key))
+    }
+
+    /// Look up a key after static lookup has failed, without recording the selection.
+    pub fn get_non_static(&self, key: &str) -> Option<KeyResolution<'store>> {
+        self.resolve_non_static(key)
+            .map(|(resolution, _)| resolution)
+    }
+
+    /// Look up a key after static lookup has failed and record any selected schema
+    /// in the caller's map for this document.
+    pub fn select_non_static(
+        &self,
+        key: &str,
+        selected: &mut ResolvedRootKeys,
+    ) -> Option<KeyResolution<'store>> {
+        let (resolution, id) = self.resolve_non_static(key)?;
+        if let Some(id) = id
+            && !selected.contains_key(key)
+        {
+            selected.insert(key.to_owned(), id);
+        }
+        Some(resolution)
+    }
+
+    /// Return the effective handling of a key and its schema ID, if a schema was selected.
+    fn resolve_non_static(
+        &self,
+        key: &str,
+    ) -> Option<(KeyResolution<'store>, Option<ArchivedSchemaId>)> {
+        if let Some(&id) = self.keys.get(key) {
+            return Some((
+                KeyResolution::Schema(schema_view(self.schema.store(), id)),
+                Some(id),
+            ));
+        }
+        let resolution = self.schema.resolve_custom_key(&self.prefixes, key)?;
+        let id = match resolution {
+            KeyResolution::CustomSchema { schema_id, .. } => Some(schema_id),
+            _ => None,
+        };
+        Some((resolution, id))
+    }
+}
+
+/// Dynamic and custom lookup with a record of selections for one document.
+#[derive(Debug)]
+pub struct ResolvedKeys<'store, 'names> {
+    lookup: RootKeyLookup<'store, 'names>,
     selected: ResolvedRootKeys,
 }
 
@@ -307,45 +369,22 @@ impl<'store> ResolvedKeys<'store, '_> {
 
     /// Look up a key using static, dynamic, then custom precedence.
     pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
-        self.schema
-            .dict()
-            .key(key)
-            .map(KeyResolution::Schema)
-            .or_else(|| self.get_non_static(key))
+        self.lookup.get(key)
     }
 
     /// Look up a key after static lookup has failed.
     pub fn get_non_static(&self, key: &str) -> Option<KeyResolution<'store>> {
-        if let Some(&id) = self.keys.get(key) {
-            Some(KeyResolution::Schema(schema_view(self.schema.store(), id)))
-        } else {
-            self.schema.resolve_custom_key(&self.prefixes, key)
-        }
+        self.lookup.get_non_static(key)
     }
 
     /// Record the schema used for an input key after static lookup has failed.
     pub fn select_non_static(&mut self, key: &str) -> Option<KeyResolution<'store>> {
-        let (id, resolution) = if let Some(&id) = self.keys.get(key) {
-            (
-                id,
-                KeyResolution::Schema(schema_view(self.schema.store(), id)),
-            )
-        } else {
-            let resolution = self.schema.resolve_custom_key(&self.prefixes, key)?;
-            let KeyResolution::CustomSchema { schema_id, .. } = resolution else {
-                return Some(resolution);
-            };
-            (schema_id, resolution)
-        };
-        if !self.selected.contains_key(key) {
-            self.selected.insert(key.to_owned(), id);
-        }
-        Some(resolution)
+        self.lookup.select_non_static(key, &mut self.selected)
     }
 }
 
 impl<'store> AvdDesignRootView<'store> {
-    /// Resolve dynamic names and prepare custom structured configuration lookup.
+    /// Prepare root-key lookup and start an empty record of selections for one document.
     pub fn resolve_keys<'names, 'input: 'names, M>(
         self,
         input: M,
@@ -355,15 +394,33 @@ impl<'store> AvdDesignRootView<'store> {
         'store: 'names,
         M: SchemaDataMapping<'input>,
     {
+        ResolvedKeys {
+            lookup: self.prepare_key_lookup(input, overrides),
+            selected: ResolvedRootKeys::new(),
+        }
+    }
+
+    /// Collect dynamic names and ordered custom prefixes from selector fields and schema defaults.
+    ///
+    /// The input can be a full document or a selector-only mapping. A present selector
+    /// suppresses its default, and caller overrides take precedence over declared dynamic names.
+    pub fn prepare_key_lookup<'names, 'input: 'names, M>(
+        self,
+        input: M,
+        overrides: Option<&'names DynamicKeyOverrides>,
+    ) -> RootKeyLookup<'store, 'names>
+    where
+        'store: 'names,
+        M: SchemaDataMapping<'input>,
+    {
         let mut keys = HashMap::new();
         visit_root_key_schemas(self, input, overrides, |key, id| {
             keys.insert(key, id);
         });
-        ResolvedKeys {
+        RootKeyLookup {
             schema: self,
             keys,
             prefixes: custom_structured_configuration_prefixes(self.dict(), input).collect(),
-            selected: ResolvedRootKeys::new(),
         }
     }
 
@@ -548,6 +605,30 @@ mod tests {
                 .unwrap(),
             Some(SchemaView::Bool(_))
         ));
+    }
+
+    /// Separate documents can record selections from one prepared selector mapping.
+    #[test]
+    fn prepared_root_lookup_is_reusable_without_sharing_selections() {
+        let store = navigation_store();
+        let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
+            panic!("AVD Design root")
+        };
+        let selectors = json!({"network_services_keys": [{"name": "one"}, {"name": "two"}]});
+        let lookup = root.prepare_key_lookup(selectors.as_object().unwrap(), None);
+        let mut first = ResolvedRootKeys::new();
+        let mut second = ResolvedRootKeys::new();
+        for (key, selected) in [("one", &mut first), ("two", &mut second)] {
+            assert!(matches!(
+                lookup.select_non_static(key, selected),
+                Some(KeyResolution::Schema(SchemaView::Bool(_)))
+            ));
+            assert_eq!(selected.len(), 1);
+            assert!(selected.contains_key(key));
+        }
+        assert!(!first.contains_key("two"));
+        assert!(!second.contains_key("one"));
+        assert!(lookup.get("one").is_some() && lookup.get("two").is_some());
     }
 
     #[test]
