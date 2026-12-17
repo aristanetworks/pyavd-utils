@@ -59,7 +59,7 @@ args = ["--locked"]
 [dependency-groups]
 pytest = [
     "pytest>=8.2.0",
-    "ruff==0.17.6",
+    "ruff==0.17.7",
 ]
 coverage = [
     "coverage[toml]==7.18.0",
