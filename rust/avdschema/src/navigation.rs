@@ -303,6 +303,11 @@ pub struct RootKeyResolver<'store, 'names> {
 }
 
 impl<'store> RootKeyResolver<'store, '_> {
+    /// Return the AVD Design root that supplied the schemas for this resolver.
+    pub fn schema(&self) -> AvdDesignRootView<'store> {
+        self.schema
+    }
+
     /// Look up a key using static, dynamic, then custom precedence.
     pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
         self.schema
