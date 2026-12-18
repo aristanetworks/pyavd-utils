@@ -2,6 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
+use avdschema::SchemaView;
 use avdschema::Store;
 use log::debug;
 use serde_json::Value;
@@ -14,6 +15,7 @@ use crate::context::ValidationResult;
 use crate::feedback::InputDiagnostic;
 use crate::feedback::ParseDiagnostic;
 use crate::validatable::ValidatableValue;
+use crate::walker::ValidationPass;
 use crate::walker::Validator;
 
 #[derive(Debug, Default)]
@@ -22,9 +24,33 @@ pub struct ValidationOutput<T> {
     /// The validation result with errors, warnings, and infos.
     pub result: ValidationResult,
     /// The coerced data with types adjusted according to the schema.
-    /// Only populated when `Configuration::return_coerced_data` is true.
+    /// Combined validation only populates this when `Configuration::return_coerced_data` is true.
     /// Its presence does not imply success: callers must inspect diagnostic errors.
     pub coerced: Option<T>,
+}
+
+/// Validate and normalize a parsed value against a schema view from `store`.
+///
+/// Checks supplied values without requiring a complete configuration. As in combined validation,
+/// primary-key uniqueness is checked before coercion. Ordinary requiredness, list bounds,
+/// non-primary uniqueness, and deprecation conflicts are deferred. Defaults are not inserted.
+///
+/// Returns coerced data only if no errors were recorded. Unlike combined validation, this
+/// always requests coercion; other configuration options, including root-key omission, apply.
+pub fn validate_conformance<V: ValidatableValue>(
+    store: &Store,
+    schema: SchemaView<'_>,
+    value: &V,
+    configuration: Option<&Configuration>,
+) -> ValidationOutput<V::Coerced> {
+    let mut context = Context::new(configuration);
+    context.configuration.return_coerced_data = true;
+    let coerced =
+        Validator::new(store, &mut context, ValidationPass::Conformance).validate(schema, value);
+    ValidationOutput {
+        coerced: coerced.filter(|_| context.result.errors.is_empty()),
+        result: context.result,
+    }
 }
 
 #[derive(Debug)]
@@ -99,7 +125,8 @@ where
         let schema = self
             .get(schema_name)
             .ok_or(avdschema::SchemaStoreError::InvalidSchemaName(schema_name))?;
-        let coerced = Validator::new(self, &mut ctx).validate(schema, value);
+        let coerced =
+            Validator::new(self, &mut ctx, ValidationPass::Combined).validate(schema, value);
         debug!("Validating value done");
         Ok(ValidationOutput {
             result: ctx.result,

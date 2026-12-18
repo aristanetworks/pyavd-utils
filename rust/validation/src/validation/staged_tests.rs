@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
-//! Exercise the shared rule groups without introducing standalone staged walkers.
+//! Exercise the shared rule groups and the conformance entrypoint.
 
 use std::sync::Arc;
 
@@ -25,6 +25,7 @@ use crate::feedback::Violation;
 use crate::validatable::ValidatableValue;
 use crate::validation::store::StoreValidate as _;
 use crate::validation::store::StoreValidateInput as _;
+use crate::validation::store::validate_conformance;
 
 fn store(field: &Value) -> Store {
     Store::from_json(&json!({"cv_deploy": {"type": "dict", "keys": {"value": field}}}).to_string())
@@ -36,6 +37,103 @@ fn field(store: &Store) -> SchemaView<'_> {
         panic!("expected dictionary root")
     };
     root.key("value").unwrap()
+}
+
+/// Project an incomplete selector fragment without inserting defaults or dropping YAML locations.
+#[test]
+fn conformance_projects_yaml_selectors_with_original_locations() {
+    let store = Store::from_json(
+        r#"{
+            "eos_config": {"type": "dict"},
+            "avd_design": {"type": "dict", "keys": {
+                "node_type_keys": {"type": "list", "min_length": 2, "primary_key": "key", "items": {
+                    "type": "dict", "keys": {
+                        "key": {"type": "str", "convert_to_lower_case": true},
+                        "label": {"type": "str", "required": true},
+                        "role": {"type": "str", "required": true}
+                    }
+                }},
+                "custom_structured_configuration_prefix": {
+                    "type": "list", "items": {"type": "str"}, "default": ["custom_"]
+                }
+            }}
+        }"#,
+    )
+    .unwrap();
+    let SchemaView::AvdDesignRoot(root) = store.get(SchemaName::AvdDesign).unwrap() else {
+        panic!("expected AVD Design root");
+    };
+    let (documents, errors) = yaml_parser::parse_with_source(
+        "unrelated: {hostname: leaf1}\nnode_type_keys:\n  - key: LEAF\n    label: null\n",
+        Some(Arc::from("fabric.yml")),
+    );
+    assert_eq!(errors.as_slice(), []);
+    let input = documents.first().unwrap();
+    let result = validate_conformance(
+        &store,
+        SchemaView::Dict(root.selector_dict()),
+        input,
+        Some(&Configuration {
+            omit_unknown_keys_on_root_dict: true,
+            ..Default::default()
+        }),
+    );
+
+    assert_eq!(result.result.errors.as_slice(), []);
+    let projected = result.coerced.unwrap();
+    assert!(projected.get("unrelated").is_none());
+    assert!(
+        projected
+            .get("custom_structured_configuration_prefix")
+            .is_none()
+    );
+    let original = &input.get("node_type_keys").unwrap().as_sequence().unwrap()[0].node;
+    let normalized = &projected
+        .get("node_type_keys")
+        .unwrap()
+        .as_sequence()
+        .unwrap()[0]
+        .node;
+    let key = normalized.get("key").unwrap();
+    assert_eq!(key.as_str().as_deref(), Some("leaf"));
+    assert_eq!(key.source().map(AsRef::as_ref), Some("fabric.yml"));
+    assert_eq!(
+        key.source_span(),
+        original.get("key").unwrap().source_span()
+    );
+    assert!(key.source_span().is_some());
+    assert!(normalized.get("label").unwrap().is_null());
+    assert!(normalized.get("role").is_none());
+}
+
+/// Report duplicate primary keys before coercion even when consistency checks are deferred.
+#[test]
+fn conformance_rejects_duplicate_primary_keys_at_their_yaml_locations() {
+    let store = store(&json!({
+        "type": "list", "primary_key": "name", "items": {
+            "type": "dict", "keys": {"name": {"type": "str"}}
+        }
+    }));
+    let (documents, errors) = yaml_parser::parse_with_source(
+        "- name: leaf\n- name: leaf\n",
+        Some(Arc::from("fabric.yml")),
+    );
+    assert_eq!(errors.as_slice(), []);
+    let output = validate_conformance(&store, field(&store), documents.first().unwrap(), None);
+    assert!(output.coerced.is_none());
+    let [first, second] = output.result.errors.as_slice() else {
+        panic!("expected diagnostics for both original keys");
+    };
+    assert!(matches!(
+        &first.issue,
+        ErrorIssue::Violation(Violation::ValueNotUnique { .. })
+    ));
+    assert_eq!(first.path.to_string(), "[0].name");
+    assert_eq!(second.path.to_string(), "[1].name");
+    assert_eq!(first.source.as_deref(), Some("fabric.yml"));
+    assert_eq!(second.source.as_deref(), Some("fabric.yml"));
+    assert!(first.span.is_some() && second.span.is_some());
+    assert_ne!(first.span, second.span);
 }
 
 #[test]

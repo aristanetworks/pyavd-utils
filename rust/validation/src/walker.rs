@@ -86,21 +86,38 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
     }
 }
 
+/// Selects the rule groups for the entire walk, independently of relaxed validation.
+pub(crate) enum ValidationPass {
+    /// Runs conformance and consistency in one traversal, preserving the existing check order.
+    Combined,
+    /// Checks and coerces supplied values, including primary-key integrity.
+    /// Defers ordinary requiredness, list bounds, additional uniqueness, and replacement conflicts.
+    Conformance,
+}
+
 pub(crate) struct Validator<'context, 'store> {
     context: &'context mut Context,
     schema_store: &'store Store,
+    pass: ValidationPass,
 }
 
 impl<'context, 'store> Validator<'context, 'store> {
-    /// Bind a walker to the schema store and validation context.
-    pub(crate) fn new(schema_store: &'store Store, context: &'context mut Context) -> Self {
+    /// Create a walker that runs the selected validation pass.
+    ///
+    /// Output construction follows the context's coercion setting.
+    pub(crate) fn new(
+        schema_store: &'store Store,
+        context: &'context mut Context,
+        pass: ValidationPass,
+    ) -> Self {
         Self {
             context,
             schema_store,
+            pass,
         }
     }
 
-    /// Validate the complete value tree rooted at `schema`, starting with an empty path.
+    /// Walk the value tree rooted at `schema` using the selected rule groups.
     ///
     /// Append diagnostics to the context and return rebuilt data only when coercion output
     /// is enabled. `None` is not a validity indicator; errors are recorded in the context.
@@ -148,7 +165,9 @@ impl<'context, 'store> Validator<'context, 'store> {
         state: &ValidationState<'_>,
         expected: Type,
     ) -> Option<V::Coerced> {
-        if consistency::validate_required_null(value, required, self.context, state, expected) {
+        if matches!(self.pass, ValidationPass::Combined)
+            && consistency::validate_required_null(value, required, self.context, state, expected)
+        {
             None
         } else {
             self.context
@@ -235,7 +254,19 @@ impl<'context, 'store> Validator<'context, 'store> {
             }
             NodeValidation::Invalid => return None,
         };
-        consistency::validate_list(schema, value, &sequence, self.context, state);
+        match self.pass {
+            ValidationPass::Combined => {
+                consistency::validate_list(schema, value, &sequence, self.context, state);
+            }
+            ValidationPass::Conformance => {
+                conformance::validate_primary_key_uniqueness(
+                    schema,
+                    &sequence,
+                    self.context,
+                    state,
+                );
+            }
+        }
         let mut coerced = self
             .context
             .configuration
@@ -293,7 +324,9 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.relaxed_validation = true;
         }
         let coerced_items = self.visit_mapping(schema, &mapping, state);
-        consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
+        if matches!(self.pass, ValidationPass::Combined) {
+            consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
+        }
         state.relaxed_validation = previous_relaxed_validation;
 
         coerced_items.map(|items| value.coerce_mapping(items))
@@ -455,7 +488,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Emit lifecycle and replacement-conflict diagnostics before visiting a key's value.
+    /// Check key lifecycle in both passes and replacement conflicts only in the combined pass.
     /// Break when a removed-key error requires skipping value validation.
     fn check_key_deprecation<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
@@ -475,14 +508,16 @@ impl<'context, 'store> Validator<'context, 'store> {
             self.context,
             state,
         )?;
-        consistency::validate_deprecation(
-            deprecation,
-            key_span,
-            key_source,
-            input,
-            self.context,
-            state,
-        );
+        if matches!(self.pass, ValidationPass::Combined) {
+            consistency::validate_deprecation(
+                deprecation,
+                key_span,
+                key_source,
+                input,
+                self.context,
+                state,
+            );
+        }
         ControlFlow::Continue(())
     }
 

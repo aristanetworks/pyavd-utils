@@ -57,41 +57,8 @@ Consumers select gzip, YAML file support, and performance accelerators directly
 on their `avdschema` dependency. Unicode-aware Perl classes and variable-length
 lookbehinds are always enabled.
 
-## Validation rule groups
-
-`validation::conformance` and `validation::consistency` are internal node and edge
-checks shared by the existing combined walker. They do not expose standalone
-staged validation entrypoints yet.
-
-| Group | Rules |
-| --- | --- |
-| Conformance | Types/structure, key admission, duplicate mapping keys, scalar coercion/normalization, static valid values, integer bounds, string lengths/patterns, explicit null policy, deprecation/removal lifecycle, primary-key presence/non-nullness and uniqueness. |
-| Consistency | Ordinary required fields and required nulls, list bounds, primary-key and additional `unique_keys` uniqueness, deprecated/replacement coexistence. |
-
-The walker owns schema/key resolution, paths, recursion and optional output.
-It calls these groups at the original execution points in a single traversal:
-list bounds and uniqueness precede item validation, lifecycle and coexistence
-checks precede a key's value, and missing required keys follow dictionary children.
-Diagnostics-only validation does not build coerced data or retain a node list.
-Primary-key uniqueness uses one implementation in both groups and honors
-`allow_duplicate_primary_key`. The combined path intentionally retains raw-value
-comparison behavior pending the normalization and comparison fixes in #423/#422.
-
-Conformance permits ordinary missing required fields and required nulls, while
-`restrict_null_values` independently rejects supplied nulls. Primary-key integrity
-is checked even under relaxed validation. `relaxed_validation` suppresses ordinary
-requiredness and coexistence; it does not select a stage. Existing root exemptions,
-warning gates, removed-key traversal stopping, and absent/null/empty distinctions
-remain in effect. Validation does not materialize defaults.
-
-A usable node view or returned coerced data is not proof of diagnostic success.
-A future checked loader must run all applicable conformance checks and inspect
-errors before allowing a handoff. Consistency must receive successfully conforming
-input under compatible schema, selector context and policy, read it without
-repeating scalar checks, and run the full enabled rule set before claiming success.
-Expression results and other transformations must establish or preserve conformance
-before consumers rely on typed values. Selector extraction, checked loading,
-inventory merging and profile orchestration remain separate work.
+For validation entrypoints, diagnostics, and coerced output, see the
+[`validation` crate README](validation/README.md).
 
 ## Benchmarks
 
@@ -101,13 +68,12 @@ Run the Criterion-compatible benchmark suites locally from the repository root:
 cargo bench --locked --workspace --all-features
 ```
 
-Schema-store and configuration-validation suites use the small, checked-in
-schema fixture at `tests/schemas/schemas.json`.
-These microbenchmarks do not characterize full AVD schema startup.
-Schema benchmarks measure compilation and compiled archive mapping separately;
-validation and Python benchmarks compare already-valid string descriptions with
-numeric descriptions requiring coercion, checking the expected output before
-measurement. The Rust validation setup also checks coercion diagnostic counts.
+Schema-store benchmarks use the small schema fixture at
+`tests/schemas/schemas.json` and measure compilation and compiled archive mapping
+separately. They do not characterize full AVD schema startup. Python validation
+benchmarks compare string descriptions with numeric descriptions that require
+coercion. See the [`validation` benchmarks](validation/README.md#benchmarks) for
+the Rust validation suites.
 
 YAML benchmarks compare owned AST parsing with `ParsedYaml`, which retains the
 input and borrows its strings where possible. They cover plain text, escaped
@@ -116,13 +82,6 @@ strings, block scalars, and generated configurations at several sizes. The
 callers that transfer an existing buffer. Both parser cases include AST teardown.
 Setup checks that both parsers return equivalent documents without errors and
 retain every generated interface.
-
-Regex validation benchmarks cover simple patterns and lookaheads, with both
-matching and nonmatching values. Cold cases use a fresh store per iteration,
-excluding schema compilation and store teardown from measurement; cached cases
-reuse a store after preflight validation has populated its regex cache. Both
-cases exclude result teardown. Setup checks the diagnostic type as well as the
-count, so an internal regex error cannot stand in for an expected mismatch.
 
 Install `cargo-codspeed` with the version pinned by `CARGO_CODSPEED_VERSION` in
 `.github/workflows/codspeed.yml`. Renovate updates this pin and the workspace's
