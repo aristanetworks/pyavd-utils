@@ -566,7 +566,8 @@ pub struct AvdDesignRootView<'a> {
 }
 
 impl<'a> AvdDesignRootView<'a> {
-    pub(crate) fn store(self) -> &'a Store {
+    /// Return the store backing this root view.
+    pub fn store(self) -> &'a Store {
         self.dict.store
     }
 

@@ -43,7 +43,8 @@ trait DictionarySchema<'store>: Copy {
         key: &str,
         _input: &'names M,
         _overrides: Option<&'names DynamicKeyOverrides>,
-        _resolver: &mut Option<RootKeyResolver<'store, 'names>>,
+        _prepared_resolver: Option<&RootKeyResolver<'store, '_>>,
+        _input_resolver: &mut Option<RootKeyResolver<'store, 'names>>,
         _selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
@@ -74,18 +75,21 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
         key: &str,
         input: &'names M,
         overrides: Option<&'names DynamicKeyOverrides>,
-        resolver: &mut Option<RootKeyResolver<'store, 'names>>,
+        prepared_resolver: Option<&RootKeyResolver<'store, '_>>,
+        input_resolver: &mut Option<RootKeyResolver<'store, 'names>>,
         selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
         'store: 'names,
     {
         self.dict().key(key).map(KeyResolution::Schema).or_else(|| {
-            resolver
-                .get_or_insert_with(|| {
+            let resolver = match prepared_resolver {
+                Some(resolver) => resolver,
+                None => input_resolver.get_or_insert_with(|| {
                     self.root_key_resolver(input.as_schema_data_mapping(), overrides)
-                })
-                .select_non_static(key, selected)
+                }),
+            };
+            resolver.select_non_static(key, selected)
         })
     }
 }
@@ -133,6 +137,20 @@ impl<'context, 'store> Validator<'context, 'store> {
         self.visit(schema, value, &mut ValidationState::default())
     }
 
+    /// Walk an AVD Design root using key resolution prepared from effective selectors.
+    pub(crate) fn validate_with_root_key_resolver<V: ValidatableValue>(
+        &mut self,
+        resolver: &RootKeyResolver<'store, '_>,
+        value: &V,
+    ) -> Option<V::Coerced> {
+        self.visit_dict(
+            resolver.schema(),
+            value,
+            &mut ValidationState::default(),
+            Some(resolver),
+        )
+    }
+
     /// Exercise traversal with a caller-supplied path and validation mode in unit tests.
     #[cfg(test)]
     pub(crate) fn validate_with_state<V: ValidatableValue>(
@@ -156,8 +174,8 @@ impl<'context, 'store> Validator<'context, 'store> {
             SchemaView::Int(schema) => self.visit_int(schema, value, state),
             SchemaView::Str(schema) => self.visit_str(schema, value, state),
             SchemaView::List(schema) => self.visit_list(schema, value, state),
-            SchemaView::Dict(schema) => self.visit_dict(schema, value, state),
-            SchemaView::AvdDesignRoot(schema) => self.visit_dict(schema, value, state),
+            SchemaView::Dict(schema) => self.visit_dict(schema, value, state, None),
+            SchemaView::AvdDesignRoot(schema) => self.visit_dict(schema, value, state, None),
         }
     }
 
@@ -309,6 +327,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         schema: S,
         value: &V,
         state: &mut ValidationState<'_>,
+        prepared_resolver: Option<&RootKeyResolver<'store, '_>>,
     ) -> Option<V::Coerced> {
         let mapping = match conformance::validate_dict(schema.dict(), value, self.context, state) {
             NodeValidation::Valid(mapping) => mapping,
@@ -327,7 +346,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         if schema.dict().begin_relaxed_validation() {
             state.relaxed_validation = true;
         }
-        let coerced_items = self.visit_mapping(schema, &mapping, state);
+        let coerced_items = self.visit_mapping(schema, &mapping, state, prepared_resolver);
         if matches!(self.pass, ValidationPass::Combined) {
             consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
         }
@@ -365,6 +384,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         schema: S,
         input: &M,
         state: &mut ValidationState<'_>,
+        prepared_resolver: Option<&RootKeyResolver<'store, '_>>,
     ) -> Option<Vec<<M::Value as ValidatableValue>::CoercedMappingItem>> {
         let configuration = &self.context.configuration;
         let mut coerced_items = configuration.return_coerced_data.then(Vec::new);
@@ -387,9 +407,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             None
         };
         // Keep caller overrides available while recursive validation borrows the context.
-        let overrides = state
-            .path
-            .is_empty()
+        let overrides = (prepared_resolver.is_none() && state.path.is_empty())
             .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
         let mut root_key_resolver = None;
@@ -410,6 +428,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                     key,
                     input,
                     overrides.as_deref(),
+                    prepared_resolver,
                     &mut root_key_resolver,
                     &mut self.context.result.resolved_root_keys,
                 )
