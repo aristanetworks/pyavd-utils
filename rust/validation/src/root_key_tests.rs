@@ -321,15 +321,15 @@ fn check_lookup_from_selector_projection(
     );
     assert_eq!(projection.result.errors.as_slice(), []);
     let selectors = projection.coerced.unwrap();
-    let lookup = root.prepare_key_lookup(selectors.as_object().unwrap(), None);
+    let resolver = root.root_key_resolver(selectors.as_object().unwrap(), None);
     assert_eq!(
-        lookup.get("custom_interfaces").is_some(),
+        resolver.get("custom_interfaces").is_some(),
         expected.contains(&"custom_interfaces")
     );
     for key in expected {
         assert!(selectors.get(key).is_none());
         assert!(matches!(
-            lookup.get(key),
+            resolver.get(key),
             Some(avdschema::KeyResolution::CustomSchema { .. })
         ));
     }

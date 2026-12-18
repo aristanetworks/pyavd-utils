@@ -224,12 +224,12 @@ pub fn resolve_root_keys<'input, M: SchemaDataMapping<'input>>(
     input: M,
     overrides: Option<&DynamicKeyOverrides>,
 ) -> ResolvedRootKeys {
-    let lookup = schema.prepare_key_lookup(input, overrides);
+    let resolver = schema.root_key_resolver(input, overrides);
     let dict = schema.dict();
     let mut selected = ResolvedRootKeys::new();
     for key in input.keys() {
         if dict.key(key.as_ref()).is_none() {
-            lookup.select_non_static(key.as_ref(), &mut selected);
+            resolver.select_non_static(key.as_ref(), &mut selected);
         }
     }
     selected
@@ -291,31 +291,28 @@ pub enum KeyResolution<'store> {
     Allowed,
 }
 
-/// A reusable AVD Design root lookup containing dynamic candidates and ordered custom prefixes.
+/// Resolves AVD Design root keys using dynamic candidates and ordered custom prefixes.
 ///
 /// It can resolve keys that were not present in the input used to prepare it. Any record
 /// of keys selected for a particular document is kept separately.
 #[derive(Debug)]
-pub struct RootKeyLookup<'store, 'names> {
+pub struct RootKeyResolver<'store, 'names> {
     schema: AvdDesignRootView<'store>,
     keys: HashMap<&'names str, ArchivedSchemaId>,
     prefixes: Vec<Cow<'names, str>>,
 }
 
-impl<'store> RootKeyLookup<'store, '_> {
+impl<'store> RootKeyResolver<'store, '_> {
     /// Look up a key using static, dynamic, then custom precedence.
     pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
         self.schema
             .dict()
             .key(key)
             .map(KeyResolution::Schema)
-            .or_else(|| self.get_non_static(key))
-    }
-
-    /// Look up a key after static lookup has failed, without recording the selection.
-    pub fn get_non_static(&self, key: &str) -> Option<KeyResolution<'store>> {
-        self.resolve_non_static(key)
-            .map(|(resolution, _)| resolution)
+            .or_else(|| {
+                self.resolve_non_static(key)
+                    .map(|(resolution, _)| resolution)
+            })
     }
 
     /// Look up a key after static lookup has failed and record any selected schema
@@ -354,61 +351,16 @@ impl<'store> RootKeyLookup<'store, '_> {
     }
 }
 
-/// Dynamic and custom lookup with a record of selections for one document.
-#[derive(Debug)]
-pub struct ResolvedKeys<'store, 'names> {
-    lookup: RootKeyLookup<'store, 'names>,
-    selected: ResolvedRootKeys,
-}
-
-impl<'store> ResolvedKeys<'store, '_> {
-    /// Return the schemas selected while visiting input keys.
-    pub fn into_root_keys(self) -> ResolvedRootKeys {
-        self.selected
-    }
-
-    /// Look up a key using static, dynamic, then custom precedence.
-    pub fn get(&self, key: &str) -> Option<KeyResolution<'store>> {
-        self.lookup.get(key)
-    }
-
-    /// Look up a key after static lookup has failed.
-    pub fn get_non_static(&self, key: &str) -> Option<KeyResolution<'store>> {
-        self.lookup.get_non_static(key)
-    }
-
-    /// Record the schema used for an input key after static lookup has failed.
-    pub fn select_non_static(&mut self, key: &str) -> Option<KeyResolution<'store>> {
-        self.lookup.select_non_static(key, &mut self.selected)
-    }
-}
-
 impl<'store> AvdDesignRootView<'store> {
-    /// Prepare root-key lookup and start an empty record of selections for one document.
-    pub fn resolve_keys<'names, 'input: 'names, M>(
-        self,
-        input: M,
-        overrides: Option<&'names DynamicKeyOverrides>,
-    ) -> ResolvedKeys<'store, 'names>
-    where
-        'store: 'names,
-        M: SchemaDataMapping<'input>,
-    {
-        ResolvedKeys {
-            lookup: self.prepare_key_lookup(input, overrides),
-            selected: ResolvedRootKeys::new(),
-        }
-    }
-
     /// Collect dynamic names and ordered custom prefixes from selector fields and schema defaults.
     ///
     /// The input can be a full document or a selector-only mapping. A present selector
     /// suppresses its default, and caller overrides take precedence over declared dynamic names.
-    pub fn prepare_key_lookup<'names, 'input: 'names, M>(
+    pub fn root_key_resolver<'names, 'input: 'names, M>(
         self,
         input: M,
         overrides: Option<&'names DynamicKeyOverrides>,
-    ) -> RootKeyLookup<'store, 'names>
+    ) -> RootKeyResolver<'store, 'names>
     where
         'store: 'names,
         M: SchemaDataMapping<'input>,
@@ -417,7 +369,7 @@ impl<'store> AvdDesignRootView<'store> {
         visit_root_key_schemas(self, input, overrides, |key, id| {
             keys.insert(key, id);
         });
-        RootKeyLookup {
+        RootKeyResolver {
             schema: self,
             keys,
             prefixes: custom_structured_configuration_prefixes(self.dict(), input).collect(),
@@ -609,18 +561,18 @@ mod tests {
 
     /// Separate documents can record selections from one prepared selector mapping.
     #[test]
-    fn prepared_root_lookup_is_reusable_without_sharing_selections() {
+    fn root_key_resolver_keeps_document_selections_separate() {
         let store = navigation_store();
         let Some(SchemaView::AvdDesignRoot(root)) = store.get(crate::SchemaName::AvdDesign) else {
             panic!("AVD Design root")
         };
         let selectors = json!({"network_services_keys": [{"name": "one"}, {"name": "two"}]});
-        let lookup = root.prepare_key_lookup(selectors.as_object().unwrap(), None);
+        let resolver = root.root_key_resolver(selectors.as_object().unwrap(), None);
         let mut first = ResolvedRootKeys::new();
         let mut second = ResolvedRootKeys::new();
         for (key, selected) in [("one", &mut first), ("two", &mut second)] {
             assert!(matches!(
-                lookup.select_non_static(key, selected),
+                resolver.select_non_static(key, selected),
                 Some(KeyResolution::Schema(SchemaView::Bool(_)))
             ));
             assert_eq!(selected.len(), 1);
@@ -628,7 +580,7 @@ mod tests {
         }
         assert!(!first.contains_key("two"));
         assert!(!second.contains_key("one"));
-        assert!(lookup.get("one").is_some() && lookup.get("two").is_some());
+        assert!(resolver.get("one").is_some() && resolver.get("two").is_some());
     }
 
     #[test]
@@ -642,15 +594,18 @@ mod tests {
             "three": null, "two": false, "one": true
         });
         let input = input.as_object().unwrap();
-        assert!(root.resolve_keys(input, None).into_root_keys().is_empty());
-        let mut resolved = root.resolve_keys(input, None);
-        assert!(resolved.get("one").is_some());
-        assert!(resolved.select_non_static("two").is_some());
-        assert!(resolved.select_non_static("two").is_some());
-        assert!(resolved.select_non_static("unknown").is_none());
-        assert!(resolved.select_non_static("three").is_some());
-        assert!(resolved.get("one").is_some());
-        let selected = resolved.into_root_keys();
+        let resolver = root.root_key_resolver(input, None);
+        let mut selected = ResolvedRootKeys::new();
+        assert!(resolver.get("one").is_some());
+        assert!(resolver.select_non_static("two", &mut selected).is_some());
+        assert!(resolver.select_non_static("two", &mut selected).is_some());
+        assert!(
+            resolver
+                .select_non_static("unknown", &mut selected)
+                .is_none()
+        );
+        assert!(resolver.select_non_static("three", &mut selected).is_some());
+        assert!(resolver.get("one").is_some());
         assert_eq!(
             selected
                 .keys()
@@ -658,13 +613,9 @@ mod tests {
                 .collect::<std::collections::BTreeSet<_>>(),
             std::collections::BTreeSet::from(["two", "three"])
         );
-        let mut all_selected = root.resolve_keys(input, None);
-        for key in ["three", "two", "one", "three"] {
-            assert!(all_selected.select_non_static(key).is_some());
-        }
+        let all_selected = resolve_root_keys(root, input, None);
         assert_eq!(
             all_selected
-                .into_root_keys()
                 .keys()
                 .map(String::as_str)
                 .collect::<std::collections::BTreeSet<_>>(),
@@ -682,15 +633,15 @@ mod tests {
             (0..4096).map(|index| (format!("tenant_{index}"), DynamicKeySource::NetworkServices)),
         );
         let input = json!({"tenant_4095": true});
+        let resolver = root.root_key_resolver(input.as_object().unwrap(), Some(&overrides));
         for indices in [&[4095][..], &[4095, 64, 63, 0, 65][..]] {
-            let mut resolved = root.resolve_keys(input.as_object().unwrap(), Some(&overrides));
+            let mut selected = ResolvedRootKeys::new();
             for index in indices.iter().chain(indices) {
                 assert!(matches!(
-                    resolved.select_non_static(&format!("tenant_{index}")),
+                    resolver.select_non_static(&format!("tenant_{index}"), &mut selected),
                     Some(KeyResolution::Schema(SchemaView::Bool(_)))
                 ));
             }
-            let selected = resolved.into_root_keys();
             assert_eq!(selected.len(), indices.len());
             for index in indices {
                 assert!(selected.contains_key(&format!("tenant_{index}")));

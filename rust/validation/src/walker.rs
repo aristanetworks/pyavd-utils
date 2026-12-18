@@ -18,7 +18,7 @@ use avdschema::DynamicKeyOverrides;
 use avdschema::KeyResolution;
 use avdschema::ListView;
 use avdschema::ResolvedRootKeys;
-use avdschema::RootKeyLookup;
+use avdschema::RootKeyResolver;
 use avdschema::SchemaView;
 use avdschema::Store;
 
@@ -43,7 +43,7 @@ trait DictionarySchema<'store>: Copy {
         key: &str,
         _input: &'names M,
         _overrides: Option<&'names DynamicKeyOverrides>,
-        _lookup: &mut Option<RootKeyLookup<'store, 'names>>,
+        _resolver: &mut Option<RootKeyResolver<'store, 'names>>,
         _selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
@@ -74,16 +74,16 @@ impl<'store> DictionarySchema<'store> for AvdDesignRootView<'store> {
         key: &str,
         input: &'names M,
         overrides: Option<&'names DynamicKeyOverrides>,
-        lookup: &mut Option<RootKeyLookup<'store, 'names>>,
+        resolver: &mut Option<RootKeyResolver<'store, 'names>>,
         selected: &mut ResolvedRootKeys,
     ) -> Option<KeyResolution<'store>>
     where
         'store: 'names,
     {
         self.dict().key(key).map(KeyResolution::Schema).or_else(|| {
-            lookup
+            resolver
                 .get_or_insert_with(|| {
-                    self.prepare_key_lookup(input.as_schema_data_mapping(), overrides)
+                    self.root_key_resolver(input.as_schema_data_mapping(), overrides)
                 })
                 .select_non_static(key, selected)
         })
@@ -400,7 +400,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             .is_empty()
             .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
-        let mut root_lookup = None;
+        let mut root_key_resolver = None;
 
         for pair in input.iter() {
             let display_key = pair.display_key();
@@ -417,7 +417,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                     key,
                     input,
                     overrides.as_deref(),
-                    &mut root_lookup,
+                    &mut root_key_resolver,
                     &mut self.context.result.resolved_root_keys,
                 )
             } else if schema.dict().allow_other_keys() {
