@@ -11,7 +11,7 @@
 //! shared with consistency. Key admission and schema selection remain at the
 //! walker's key-resolution points.
 //!
-//! These are node/edge checks, not a standalone traversal or a checked-value API.
+//! These are node/edge checks, not a checked-value API.
 //! Callers must run all applicable checks and inspect diagnostics before treating
 //! data as conforming; `NodeValidation::Valid` alone is insufficient.
 
@@ -23,6 +23,7 @@ pub(crate) use super::dict::validate_unknown_key;
 pub(crate) use super::int::validate_conformance as validate_int;
 pub(crate) use super::list::validate_conformance as validate_list;
 pub(crate) use super::list::validate_item_conformance as validate_list_item;
+pub(crate) use super::list::validate_primary_key_uniqueness;
 pub(crate) use super::str::validate_conformance as validate_str;
 use crate::context::Context;
 use crate::context::ValidationState;

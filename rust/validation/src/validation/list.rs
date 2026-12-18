@@ -4,11 +4,15 @@
 
 use std::borrow::Borrow as _;
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
+use std::hash::Hash;
 
 use avdschema::ListView;
+use avdschema::SchemaView;
 
 use super::NodeValidation;
 use super::conformance::invalid_type;
+use super::str::lowercase_if_changed;
 use crate::context::Context;
 use crate::context::ValidationState;
 use crate::context::ValueLocation;
@@ -49,8 +53,8 @@ pub(crate) fn validate_item_conformance<V: ValidatableValue>(
 
 /// Check resolved collection bounds and all enabled uniqueness constraints.
 ///
-/// The combined walker calls this before visiting items, preserving legacy raw-value
-/// comparisons and diagnostic order. A future staged caller supplies conforming input.
+/// The combined walker calls this before visiting items. Primary keys are compared
+/// after conversion; additional unique keys still use the input values.
 pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
     value: &V,
@@ -66,20 +70,66 @@ pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequen
     validate_primary_key_uniqueness(schema, input, ctx, state);
 }
 
-/// Establish unambiguous keyed identity within a fragment.
+/// Check primary-key uniqueness within a list, honoring `allow_duplicate_primary_key`.
 ///
-/// Shared with consistency: both stages honor `allow_duplicate_primary_key`.
+/// Both passes compare scalar keys by their coerced value, even when the
+/// caller does not request coerced output.
 pub(crate) fn validate_primary_key_uniqueness<'a, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
     input: &S,
     ctx: &mut Context,
     state: &ValidationState<'_>,
 ) {
-    if let Some(primary_key) = schema
+    let Some(primary_key) = schema
         .primary_key()
         .filter(|_| !schema.allow_duplicate_primary_key())
-    {
-        validate_unique_key(primary_key, input, ctx, state);
+    else {
+        return;
+    };
+    let key_schema = match schema.items() {
+        Some(SchemaView::Dict(items)) => items.key(primary_key),
+        _ => None,
+    };
+    let mut seen_items = HashMap::new();
+    for (index, item) in input.iter().enumerate() {
+        let item_view = item.value();
+        if let Some(key_view) = item_view.borrow().get(primary_key)
+            && let Some(key) = coerce_primary_key(key_schema, key_view.borrow())
+        {
+            let location = ValueLocation::new(
+                vec![index.to_string(), primary_key.to_owned()],
+                key_view.borrow(),
+            );
+            record_unique_value(&mut seen_items, key, location, ctx, state);
+        }
+    }
+}
+
+#[derive(PartialEq, Eq, Hash)]
+enum PrimaryKey {
+    Bool(bool),
+    Int(i64),
+    Str(String),
+}
+
+/// Convert a directly looked up key without emitting diagnostics or building output.
+/// The item validator reports missing keys and invalid values.
+fn coerce_primary_key<V: ValidatableValue>(
+    schema: Option<SchemaView<'_>>,
+    value: &V,
+) -> Option<PrimaryKey> {
+    match schema {
+        Some(SchemaView::Bool(_)) => value.as_bool().map(PrimaryKey::Bool),
+        Some(SchemaView::Int(_)) => value.as_i64().map(PrimaryKey::Int),
+        Some(SchemaView::Str(schema)) => value.as_str().map(|text| {
+            PrimaryKey::Str(
+                lowercase_if_changed(schema, &text).unwrap_or_else(|| text.into_owned()),
+            )
+        }),
+        None => value
+            .as_str()
+            .map(|text| PrimaryKey::Str(text.into_owned())),
+        Some(SchemaView::Dict(_) | SchemaView::List(_) | SchemaView::AvdDesignRoot(_)) => None,
     }
 }
 
@@ -163,18 +213,33 @@ fn validate_unique_key<'a, S: ValidatableSequence<'a>>(
             .walk_path(unique_key, &mut |trail_suffix, value| {
                 let mut trail = vec![i.to_string()];
                 trail.extend_from_slice(trail_suffix);
-                let value_str = value_to_string(value);
-
-                if let Some(seen_location) = seen_items.get(&value_str) {
-                    ctx.add_duplicate_value_violation_pair(
-                        state,
-                        seen_location,
-                        &ValueLocation::new(trail, value),
-                    );
-                } else {
-                    seen_items.insert(value_str, ValueLocation::new(trail, value));
-                }
+                let location = ValueLocation::new(trail, value);
+                record_unique_value(
+                    &mut seen_items,
+                    value_to_string(value),
+                    location,
+                    ctx,
+                    state,
+                );
             });
+    }
+}
+
+/// Keep the first occurrence and report each duplicate at both original locations.
+fn record_unique_value<Key: Eq + Hash>(
+    seen_items: &mut HashMap<Key, ValueLocation>,
+    key: Key,
+    location: ValueLocation,
+    ctx: &mut Context,
+    state: &ValidationState<'_>,
+) {
+    match seen_items.entry(key) {
+        Entry::Occupied(first) => {
+            ctx.add_duplicate_value_violation_pair(state, first.get(), &location);
+        }
+        Entry::Vacant(entry) => {
+            entry.insert(location);
+        }
     }
 }
 

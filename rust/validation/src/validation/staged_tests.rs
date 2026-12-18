@@ -2,7 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
-//! Exercise the shared rule groups without introducing standalone staged walkers.
+//! Exercise the shared rule groups and the conformance entrypoint.
 
 use std::sync::Arc;
 
@@ -25,6 +25,7 @@ use crate::feedback::Violation;
 use crate::validatable::ValidatableValue;
 use crate::validation::store::StoreValidate as _;
 use crate::validation::store::StoreValidateInput as _;
+use crate::validation::store::validate_conformance;
 
 fn store(field: &Value) -> Store {
     Store::from_json(&json!({"cv_deploy": {"type": "dict", "keys": {"value": field}}}).to_string())
@@ -36,6 +37,103 @@ fn field(store: &Store) -> SchemaView<'_> {
         panic!("expected dictionary root")
     };
     root.key("value").unwrap()
+}
+
+/// Project an incomplete selector fragment without inserting defaults or dropping YAML locations.
+#[test]
+fn conformance_projects_yaml_selectors_with_original_locations() {
+    let store = Store::from_json(
+        r#"{
+            "eos_config": {"type": "dict"},
+            "avd_design": {"type": "dict", "keys": {
+                "node_type_keys": {"type": "list", "min_length": 2, "primary_key": "key", "items": {
+                    "type": "dict", "keys": {
+                        "key": {"type": "str", "convert_to_lower_case": true},
+                        "label": {"type": "str", "required": true},
+                        "role": {"type": "str", "required": true}
+                    }
+                }},
+                "custom_structured_configuration_prefix": {
+                    "type": "list", "items": {"type": "str"}, "default": ["custom_"]
+                }
+            }}
+        }"#,
+    )
+    .unwrap();
+    let SchemaView::AvdDesignRoot(root) = store.get(SchemaName::AvdDesign).unwrap() else {
+        panic!("expected AVD Design root");
+    };
+    let (documents, errors) = yaml_parser::parse_with_source(
+        "unrelated: {hostname: leaf1}\nnode_type_keys:\n  - key: LEAF\n    label: null\n",
+        Some(Arc::from("fabric.yml")),
+    );
+    assert_eq!(errors.as_slice(), []);
+    let input = documents.first().unwrap();
+    let result = validate_conformance(
+        &store,
+        SchemaView::Dict(root.selector_dict()),
+        input,
+        Some(&Configuration {
+            omit_unknown_keys_on_root_dict: true,
+            ..Default::default()
+        }),
+    );
+
+    assert_eq!(result.result.errors.as_slice(), []);
+    let projected = result.coerced.unwrap();
+    assert!(projected.get("unrelated").is_none());
+    assert!(
+        projected
+            .get("custom_structured_configuration_prefix")
+            .is_none()
+    );
+    let original = &input.get("node_type_keys").unwrap().as_sequence().unwrap()[0].node;
+    let normalized = &projected
+        .get("node_type_keys")
+        .unwrap()
+        .as_sequence()
+        .unwrap()[0]
+        .node;
+    let key = normalized.get("key").unwrap();
+    assert_eq!(key.as_str().as_deref(), Some("leaf"));
+    assert_eq!(key.source().map(AsRef::as_ref), Some("fabric.yml"));
+    assert_eq!(
+        key.source_span(),
+        original.get("key").unwrap().source_span()
+    );
+    assert!(key.source_span().is_some());
+    assert!(normalized.get("label").unwrap().is_null());
+    assert!(normalized.get("role").is_none());
+}
+
+/// Report duplicate primary keys before coercion even when consistency checks are deferred.
+#[test]
+fn conformance_rejects_duplicate_primary_keys_at_their_yaml_locations() {
+    let store = store(&json!({
+        "type": "list", "primary_key": "name", "items": {
+            "type": "dict", "keys": {"name": {"type": "str"}}
+        }
+    }));
+    let (documents, errors) = yaml_parser::parse_with_source(
+        "- name: leaf\n- name: leaf\n",
+        Some(Arc::from("fabric.yml")),
+    );
+    assert_eq!(errors.as_slice(), []);
+    let output = validate_conformance(&store, field(&store), documents.first().unwrap(), None);
+    assert!(output.coerced.is_none());
+    let [first, second] = output.result.errors.as_slice() else {
+        panic!("expected diagnostics for both original keys");
+    };
+    assert!(matches!(
+        &first.issue,
+        ErrorIssue::Violation(Violation::ValueNotUnique { .. })
+    ));
+    assert_eq!(first.path.to_string(), "[0].name");
+    assert_eq!(second.path.to_string(), "[1].name");
+    assert_eq!(first.source.as_deref(), Some("fabric.yml"));
+    assert_eq!(second.source.as_deref(), Some("fabric.yml"));
+    assert!(first.span.is_some() && second.span.is_some());
+    assert_ne!(first.span, second.span);
 }
 
 #[test]
@@ -236,16 +334,22 @@ fn primary_key_integrity_is_conformance_despite_requiredness_exemptions() {
 
 #[test]
 fn primary_key_uniqueness_is_shared_and_honors_duplicate_allowed_lists() {
-    for allow_duplicate_primary_key in [false, true] {
+    for (key_type, allow_duplicate_primary_key) in
+        [("str", false), ("str", true), ("int", false), ("int", true)]
+    {
         let store = store(
             &json!({"type": "list", "primary_key": "id", "allow_duplicate_primary_key": allow_duplicate_primary_key,
-                "items": {"type": "dict", "keys": {"id": {"type": "str"}}}
+                "items": {"type": "dict", "keys": {"id": {"type": key_type}}}
             }),
         );
         let SchemaView::List(schema) = field(&store) else {
             panic!("expected list")
         };
-        let input = json!([{"id": "same"}, {"id": "same"}]);
+        let input = if key_type == "int" {
+            json!([{"id": "010"}, {"id": 10}])
+        } else {
+            json!([{"id": "same"}, {"id": "same"}])
+        };
         let mut ctx = Context::new(None);
         let mut state = ValidationState {
             relaxed_validation: true,
@@ -541,35 +645,133 @@ fn combined_validation_preserves_interleaved_diagnostics_and_output_modes() {
     }
 }
 
+/// Use the declared scalar conversion in both passes, including optional string lowercasing.
 #[test]
-fn extraction_preserves_legacy_uniqueness_before_child_normalization() {
-    for (key_schema, keys, expected) in [
+fn string_and_boolean_primary_keys_follow_the_field_schema() {
+    for (key_schema, left, right, duplicate) in [
+        (json!({"type": "str"}), json!(1), json!("1"), true),
+        (json!({"type": "str"}), json!("01"), json!(1), false),
+        (json!({"type": "str"}), json!("LEAF"), json!("leaf"), false),
         (
             json!({"type": "str", "convert_to_lower_case": true}),
-            json!(["UPPER", "upper"]),
-            json!(["upper", "upper"]),
+            json!("LEAF"),
+            json!("leaf"),
+            true,
         ),
-        (json!({"type": "int"}), json!(["01", 1]), json!([1, 1])),
+        (json!({"type": "bool"}), json!(true), json!(true), true),
     ] {
-        let store = store(
-            &json!({"type": "list", "primary_key": "id", "items": {"type": "dict", "keys": {"id": key_schema}}}),
-        );
-        let input = json!({"value": [{"id": keys[0]}, {"id": keys[1]}]});
-        let output = store
+        let store = store(&json!({
+            "type": "list", "primary_key": "id", "items": {
+                "type": "dict", "keys": {"id": key_schema}
+            }
+        }));
+        let input = json!({"value": [{"id": left}, {"id": right}]});
+        for result in validation_pass_results(&store, &input) {
+            assert_eq!(result.errors.len(), if duplicate { 2 } else { 0 });
+            for error in result.errors {
+                assert!(matches!(
+                    error.issue,
+                    ErrorIssue::Violation(Violation::ValueNotUnique { .. })
+                ));
+            }
+        }
+    }
+}
+
+/// Run the combined entrypoint with and without coercion output, then run conformance alone.
+fn validation_pass_results<V: ValidatableValue>(
+    store: &Store,
+    input: &V,
+) -> [crate::ValidationResult; 3] {
+    let [diagnostics_only, with_output] = [false, true].map(|return_coerced_data| {
+        store
             .validate_value(
-                &input,
+                input,
                 SchemaName::CvDeploy,
                 Some(&Configuration {
-                    return_coerced_data: true,
+                    return_coerced_data,
                     ..Default::default()
                 }),
             )
-            .unwrap();
-        assert_eq!(output.result.errors.as_slice(), []);
-        assert_eq!(
-            output.coerced,
-            Some(json!({"value": [{"id": expected[0]}, {"id": expected[1]}]}))
-        );
+            .unwrap()
+            .result
+    });
+    let schema = store.get(SchemaName::CvDeploy).unwrap();
+    let conforming = validate_conformance(store, schema, input, None).result;
+    [diagnostics_only, with_output, conforming]
+}
+
+/// Detect the same collision in JSON and YAML without depending on a coerced output tree.
+#[test]
+fn integer_primary_keys_are_compared_after_conversion_in_both_passes() {
+    let store = store(&json!({
+        "type": "list", "primary_key": "id",
+        "items": {"type": "dict", "keys": {"id": {"type": "int"}}}
+    }));
+    let json = json!({"value": [{"id": "010"}, {"id": 10}, {"id": 11}]});
+    let (yaml, errors) = yaml_parser::parse_with_source(
+        "value:\n  - id: '010'\n  - id: 10\n  - id: 11\n",
+        Some(Arc::from("fragment.yml")),
+    );
+    assert_eq!(errors.as_slice(), []);
+    for (source, results) in [
+        (None, validation_pass_results(&store, &json)),
+        (
+            Some("fragment.yml"),
+            validation_pass_results(&store, yaml.first().unwrap()),
+        ),
+    ] {
+        for result in results {
+            let [first, second] = result.errors.as_slice() else {
+                panic!(
+                    "expected duplicate diagnostics for both keys: {:?}",
+                    result.errors
+                );
+            };
+            for (error, other) in [(first, second), (second, first)] {
+                assert!(matches!(
+                    &error.issue,
+                    ErrorIssue::Violation(Violation::ValueNotUnique {
+                        other_path, other_span, other_source,
+                    }) if *other_path == other.path
+                        && *other_span == other.span
+                        && *other_source == other.source
+                ));
+                assert_eq!(error.source.as_deref(), source);
+                assert_eq!(error.span.is_some(), source.is_some());
+            }
+            assert_eq!(first.path.to_string(), "value[0].id");
+            assert_eq!(second.path.to_string(), "value[1].id");
+            if source.is_some() {
+                assert_ne!(first.span, second.span);
+            }
+        }
+    }
+}
+
+/// An invalid container is neither a scalar key nor a collection of candidate keys.
+#[test]
+fn invalid_primary_keys_do_not_report_duplicate_errors() {
+    for (key_type, expected_type, value) in [
+        ("int", Type::Int, json!(1)),
+        ("str", Type::Str, json!("leaf")),
+        ("bool", Type::Bool, json!(true)),
+    ] {
+        let store = store(&json!({
+            "type": "list", "primary_key": "id",
+            "items": {"type": "dict", "keys": {"id": {"type": key_type}}}
+        }));
+        let input = json!({"value": [{"id": [value]}, {"id": {}}, {"id": {}}, {"id": value}]});
+        for result in validation_pass_results(&store, &input) {
+            assert_eq!(result.errors.len(), 3);
+            for error in result.errors {
+                assert!(matches!(
+                    error.issue,
+                    ErrorIssue::Violation(Violation::InvalidType { expected, .. })
+                        if expected == expected_type
+                ));
+            }
+        }
     }
 }
 

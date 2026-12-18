@@ -59,9 +59,10 @@ lookbehinds are always enabled.
 
 ## Validation rule groups
 
-`validation::conformance` and `validation::consistency` are internal node and edge
-checks shared by the existing combined walker. They do not expose standalone
-staged validation entrypoints yet.
+The combined walker uses shared conformance and consistency checks.
+`validation::validate_conformance` also runs conformance alone on a parsed value and
+a supplied schema view. Use the AVD Design root's `selector_dict()` view and enable
+`omit_unknown_keys_on_root_dict` to project only selectors.
 
 | Group | Rules |
 | --- | --- |
@@ -84,9 +85,12 @@ requiredness and coexistence; it does not select a stage. Existing root exemptio
 warning gates, removed-key traversal stopping, and absent/null/empty distinctions
 remain in effect. Validation does not materialize defaults.
 
-A usable node view or returned coerced data is not proof of diagnostic success.
-A future checked loader must run all applicable conformance checks and inspect
-errors before allowing a handoff. Consistency must receive successfully conforming
+In Rust, combined validation may populate `ValidationOutput::coerced` even when
+`result.errors` is nonempty. The conformance entrypoint returns coerced data only
+when there are no errors. Both paths read primary keys directly and compare
+scalar keys by their coerced values, even for diagnostics-only validation.
+For example, `"010"` and `10` report a duplicate for an integer primary key.
+A future standalone consistency operation must receive conforming
 input under compatible schema, selector context and policy, read it without
 repeating scalar checks, and run the full enabled rule set before claiming success.
 Expression results and other transformations must establish or preserve conformance

@@ -64,15 +64,18 @@ fn convert_to_lower_case<'a, V: ValidatableValue>(
     ctx: &mut Context,
     state: &ValidationState<'_>,
 ) -> Cow<'a, str> {
-    if !schema.convert_to_lower_case() {
+    let Some(lower) = lowercase_if_changed(schema, &input) else {
         return input;
-    }
-    if input.chars().flat_map(char::to_lowercase).eq(input.chars()) {
-        return input;
-    }
-    let lower = input.to_lowercase();
+    };
     ctx.add_string_lowered_for(state, value, &input, &lower);
     Cow::Owned(lower)
+}
+
+/// Apply the schema's lowercasing rule only when it changes the string.
+pub(super) fn lowercase_if_changed(schema: StrView<'_>, input: &str) -> Option<String> {
+    (schema.convert_to_lower_case()
+        && !input.chars().flat_map(char::to_lowercase).eq(input.chars()))
+    .then(|| input.to_lowercase())
 }
 
 fn validate_min_length<V: ValidatableValue>(
