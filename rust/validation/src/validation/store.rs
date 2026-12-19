@@ -70,6 +70,27 @@ pub fn validate_conformance_with_root_key_resolver<V: ValidatableValue>(
     })
 }
 
+/// Run final consistency checks on a conforming, resolved AVD Design value.
+///
+/// The value must have passed conformance under this resolver and the same validation
+/// policy. Checks required values, collection bounds and uniqueness, and deprecated key
+/// coexistence. Returns findings and selected root schemas without coercing or rebuilding data.
+pub fn validate_consistency_with_root_key_resolver<V: ValidatableValue>(
+    resolver: &RootKeyResolver<'_, '_>,
+    value: &V,
+    configuration: Option<&Configuration>,
+) -> ValidationResult {
+    let mut context = Context::new(configuration);
+    context.configuration.return_coerced_data = false;
+    Validator::new(
+        resolver.schema().store(),
+        &mut context,
+        ValidationPass::Consistency,
+    )
+    .validate_with_root_key_resolver(resolver, value);
+    context.result
+}
+
 fn conformance_output<T, F: FnOnce(&mut Context) -> Option<T>>(
     configuration: Option<&Configuration>,
     validate: F,

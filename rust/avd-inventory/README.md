@@ -38,7 +38,7 @@ handling are provided by `schema-merge`.
 
 ## Merging and validation
 
-For AVD Design, `resolve_avd_design` borrows the inventory and runs two passes:
+For AVD Design, `resolve_avd_design` borrows the inventory and runs three stages:
 
 1. Conform the selector projection of each applicable fragment against the AVD
    Design selector dictionary. Merge the projections in insertion order using
@@ -50,11 +50,14 @@ For AVD Design, `resolve_avd_design` borrows the inventory and runs two passes:
    key mappings and prefix order. Conform each applicable fragment once per distinct
    resolver, using the original parsed document. Devices share full merge steps when
    both the fragment history and the resolver match.
+3. Check each distinct merged device root with the same resolver. Consistency
+   checks cover required fields and required nulls, list bounds and uniqueness,
+   and deprecated/replacement coexistence. The checks borrow the existing tree.
 
-`AvdDesignOutput` exposes effective selectors and inputs by device. It borrows the
-parsed YAML or JSON, so callers can work with the effective tree and retain YAML
-source spans. Returned inputs are ready for profile application. Ordinary
-requiredness and consistency checks on the complete configuration are deferred.
+`AvdDesignOutput` exposes effective selectors, consistency findings, and validated
+inputs by device. Any validation error withholds inputs for every device, while
+findings remain accessible. The validated inputs are the merged values with their
+original YAML locations. Python callers handle profile application.
 
 A selector conformance error blocks full-fragment conformance. Any full-fragment
 conformance error blocks full merging, including when a later fragment would have
@@ -65,11 +68,11 @@ fields again. Schema lookup, merge, worker, and encoding failures return
 `ValidationError`.
 
 `merge_and_validate` consumes the inventory and returns owned JSON and
-findings. For `SchemaName::AvdDesign`, it uses the two passes above, and AVD
-Design findings appear in `fragment_diagnostics`. For other schemas, it merges
-in insertion order and runs combined validation on each distinct device root.
-The combined path returns findings with each device result. Call `has_errors()`
-before using the output in a common build.
+findings. For `SchemaName::AvdDesign`, it uses the stages above. Fragment findings
+appear in `fragment_diagnostics` and consistency findings appear in each device
+result. For other schemas, it merges in insertion order and runs combined
+validation on each distinct device root. Call `has_errors()` before using the
+output in a common build.
 
 Merge steps release intermediate roots after their final child unless a device
 still references them. Shared containers use the merger's `Arc` storage.

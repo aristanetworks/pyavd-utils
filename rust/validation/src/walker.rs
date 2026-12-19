@@ -101,6 +101,8 @@ pub(crate) enum ValidationPass {
     /// Checks and coerces supplied values, including primary-key integrity.
     /// Defers ordinary requiredness, list bounds, additional uniqueness, and replacement conflicts.
     Conformance,
+    /// Check merged inputs that already passed conformance, without rebuilding them.
+    Consistency,
 }
 
 pub(crate) struct Validator<'context, 'store> {
@@ -169,6 +171,21 @@ impl<'context, 'store> Validator<'context, 'store> {
         value: &V,
         state: &mut ValidationState<'_>,
     ) -> Option<V::Coerced> {
+        if matches!(self.pass, ValidationPass::Consistency) {
+            let scalar_type = match schema {
+                SchemaView::Bool(_) => Some(Type::Bool),
+                SchemaView::Int(_) => Some(Type::Int),
+                SchemaView::Str(_) => Some(Type::Str),
+                _ => None,
+            };
+            if let Some(expected) = scalar_type {
+                return if value.is_null() {
+                    self.visit_null(schema.required(), value, state, expected)
+                } else {
+                    None
+                };
+            }
+        }
         match schema {
             SchemaView::Bool(schema) => self.visit_bool(schema, value, state),
             SchemaView::Int(schema) => self.visit_int(schema, value, state),
@@ -187,7 +204,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         state: &ValidationState<'_>,
         expected: Type,
     ) -> Option<V::Coerced> {
-        if matches!(self.pass, ValidationPass::Combined)
+        if !matches!(self.pass, ValidationPass::Conformance)
             && consistency::validate_required_null(value, required, self.context, state, expected)
         {
             None
@@ -277,7 +294,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             NodeValidation::Invalid => return None,
         };
         match self.pass {
-            ValidationPass::Combined => {
+            ValidationPass::Combined | ValidationPass::Consistency => {
                 consistency::validate_list(schema, value, &sequence, self.context, state);
             }
             ValidationPass::Conformance => {
@@ -300,7 +317,9 @@ impl<'context, 'store> Validator<'context, 'store> {
             let item_view = item.value();
             let item_value = item_view.borrow();
             state.path.push(index.to_string());
-            conformance::validate_list_item(schema, item_value, self.context, state);
+            if !matches!(self.pass, ValidationPass::Consistency) {
+                conformance::validate_list_item(schema, item_value, self.context, state);
+            }
             let coerced_item = if let Some(item_schema) = schema.items() {
                 self.visit(item_schema, item_value, state)
             } else {
@@ -329,7 +348,15 @@ impl<'context, 'store> Validator<'context, 'store> {
         state: &mut ValidationState<'_>,
         prepared_resolver: Option<&RootKeyResolver<'store, '_>>,
     ) -> Option<V::Coerced> {
-        let mapping = match conformance::validate_dict(schema.dict(), value, self.context, state) {
+        let node = if matches!(self.pass, ValidationPass::Consistency) {
+            value.as_mapping().map_or_else(
+                || conformance::invalid_type(value, self.context, state, Type::Dict),
+                NodeValidation::Valid,
+            )
+        } else {
+            conformance::validate_dict(schema.dict(), value, self.context, state)
+        };
+        let mapping = match node {
             NodeValidation::Valid(mapping) => mapping,
             NodeValidation::Null => {
                 return self.visit_null(
@@ -347,7 +374,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.relaxed_validation = true;
         }
         let coerced_items = self.visit_mapping(schema, &mapping, state, prepared_resolver);
-        if matches!(self.pass, ValidationPass::Combined) {
+        if !matches!(self.pass, ValidationPass::Conformance) {
             consistency::validate_dict(schema.dict(), value, &mapping, self.context, state);
         }
         state.relaxed_validation = previous_relaxed_validation;
@@ -397,7 +424,9 @@ impl<'context, 'store> Validator<'context, 'store> {
             );
         }
 
-        let eos_config_schema = if state.path.is_empty()
+        let check_conformance = !matches!(self.pass, ValidationPass::Consistency);
+        let eos_config_schema = if check_conformance
+            && state.path.is_empty()
             && configuration.warn_eos_config_keys
             && let Some(SchemaView::Dict(eos_config_schema)) =
                 self.schema_store.get(avdschema::SchemaName::EosConfig)
@@ -411,8 +440,6 @@ impl<'context, 'store> Validator<'context, 'store> {
             .then(|| configuration.dynamic_key_overrides.clone())
             .flatten();
         let mut root_key_resolver = None;
-        let prevent_unknown = configuration.prevent_unknown_custom_structured_config_keys;
-
         for pair in input.iter() {
             let display_key = pair.display_key();
             let schema_key = pair.schema_key();
@@ -458,30 +485,20 @@ impl<'context, 'store> Validator<'context, 'store> {
                     (key_span, key_source),
                     path_key.get(..prefix_length).unwrap_or_default(),
                 ),
-                Some(KeyResolution::UnknownCustomKey) if !prevent_unknown => None,
-                Some(KeyResolution::Invalid | KeyResolution::UnknownCustomKey) => {
-                    self.context.add_error_with_span(
-                        state,
-                        key_span,
-                        key_source,
-                        Violation::UnexpectedKey(),
-                    );
-                    None
-                }
-                Some(KeyResolution::Allowed) => None,
-                None => {
-                    conformance::validate_unknown_key(
-                        schema.dict(),
-                        state,
-                        path_key,
-                        (key_span, key_source),
-                        eos_config_schema,
-                        self.context,
-                    );
+                unresolved => {
+                    if check_conformance {
+                        self.report_unresolved_key(
+                            unresolved,
+                            schema.dict(),
+                            state,
+                            path_key,
+                            (key_span, key_source),
+                            eos_config_schema,
+                        );
+                    }
                     None
                 }
             };
-
             if let Some(ref mut items) = coerced_items
                 && !omit_key
             {
@@ -491,6 +508,41 @@ impl<'context, 'store> Validator<'context, 'store> {
             state.path.pop();
         }
         coerced_items
+    }
+
+    /// Apply the dictionary's unknown-key policy during conformance.
+    fn report_unresolved_key(
+        &mut self,
+        resolution: Option<KeyResolution<'store>>,
+        schema: DictView<'store>,
+        state: &ValidationState<'_>,
+        key: &str,
+        location: (Option<crate::feedback::SourceSpan>, Option<&str>),
+        eos_config_schema: Option<DictView<'store>>,
+    ) {
+        if resolution.is_none() {
+            conformance::validate_unknown_key(
+                schema,
+                state,
+                key,
+                location,
+                eos_config_schema,
+                self.context,
+            );
+        } else if matches!(resolution, Some(KeyResolution::Invalid))
+            || matches!(resolution, Some(KeyResolution::UnknownCustomKey))
+                && self
+                    .context
+                    .configuration
+                    .prevent_unknown_custom_structured_config_keys
+        {
+            self.context.add_error_with_span(
+                state,
+                location.0,
+                location.1,
+                Violation::UnexpectedKey(),
+            );
+        }
     }
 
     /// Check a resolved key's deprecation before recursively validating its value.
@@ -512,7 +564,7 @@ impl<'context, 'store> Validator<'context, 'store> {
         }
     }
 
-    /// Check key lifecycle in both passes and replacement conflicts only in the combined pass.
+    /// Check lifecycle during conformance and replacement conflicts during consistency.
     /// Break when a removed-key error requires skipping value validation.
     fn check_key_deprecation<'data, M: crate::validatable::ValidatableMapping<'data>>(
         &mut self,
@@ -525,14 +577,16 @@ impl<'context, 'store> Validator<'context, 'store> {
         let Some(deprecation) = schema.deprecation() else {
             return ControlFlow::Continue(());
         };
-        conformance::validate_deprecation(
-            deprecation,
-            key_span.cloned(),
-            key_source,
-            self.context,
-            state,
-        )?;
-        if matches!(self.pass, ValidationPass::Combined) {
+        if !matches!(self.pass, ValidationPass::Consistency) {
+            conformance::validate_deprecation(
+                deprecation,
+                key_span.cloned(),
+                key_source,
+                self.context,
+                state,
+            )?;
+        }
+        if !matches!(self.pass, ValidationPass::Conformance) {
             consistency::validate_deprecation(
                 deprecation,
                 key_span,

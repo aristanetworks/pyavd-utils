@@ -22,6 +22,7 @@ use validation::ValidationOutput;
 use validation::ValidationResult;
 use validation::validate_conformance;
 use validation::validate_conformance_with_root_key_resolver;
+use validation::validate_consistency_with_root_key_resolver;
 
 use crate::DeviceOutput;
 use crate::FragmentId;
@@ -62,7 +63,7 @@ pub struct FragmentDiagnostic {
 pub struct AvdDesignOutput<'input, V: schema_merge::MergeBackend> {
     fragment_diagnostics: Vec<FragmentDiagnostic>,
     selectors: Option<DeviceRoots<'input, V>>,
-    inputs: Option<DeviceRoots<'input, V>>,
+    inputs: Option<CheckedInputs<'input, V>>,
 }
 
 impl<'input, V: schema_merge::MergeBackend> AvdDesignOutput<'input, V> {
@@ -71,11 +72,12 @@ impl<'input, V: schema_merge::MergeBackend> AvdDesignOutput<'input, V> {
         &self.fragment_diagnostics
     }
 
-    /// Whether a fragment error blocked inventory assembly.
+    /// Whether fragment conformance or post-merge consistency blocked inventory assembly.
     pub fn has_errors(&self) -> bool {
         self.fragment_diagnostics
             .iter()
             .any(|diagnostic| !diagnostic.result.errors.is_empty())
+            || self.inputs.as_ref().is_some_and(CheckedInputs::has_errors)
     }
 
     /// Effective selectors for this device, when any fragments supplied selectors.
@@ -86,9 +88,15 @@ impl<'input, V: schema_merge::MergeBackend> AvdDesignOutput<'input, V> {
         self.selectors.as_ref()?.get(device)
     }
 
-    /// Effective inputs for this device. Any fragment error withholds the entire inventory.
+    /// The merged, validated inputs for this device. Any error withholds all device inputs.
     pub fn inputs_for_device(&self, device: &str) -> Option<&MergedValue<'_, V>> {
-        self.inputs.as_ref()?.get(device)
+        self.inputs.as_ref()?.data.get(device)
+    }
+
+    /// Post-merge consistency result. Devices that share a merged root share this result.
+    pub fn consistency_for_device(&self, device: &str) -> Option<&ValidationResult> {
+        let inputs = self.inputs.as_ref()?;
+        inputs.results.get(inputs.data.devices.get(device)?)
     }
 
     #[allow(
@@ -100,22 +108,26 @@ impl<'input, V: schema_merge::MergeBackend> AvdDesignOutput<'input, V> {
         encode: impl Fn(&MergedValue<'input, V>) -> Result<String, serde_json::Error>,
     ) -> Result<crate::ValidationOutput, ValidationError> {
         let devices = if let Some(inputs) = self.inputs {
-            let roots = inputs
-                .roots
-                .iter()
-                .map(|(id, value)| {
-                    let validated_data = encode(value).map_err(ValidationError::Json)?;
+            let CheckedInputs { data, results } = inputs;
+            let roots = results
+                .into_iter()
+                .map(|(id, validation)| {
+                    let validated_data = data
+                        .roots
+                        .get(&id)
+                        .map(&encode)
+                        .transpose()
+                        .map_err(ValidationError::Json)?;
                     Ok((
-                        *id,
+                        id,
                         Arc::new(DeviceOutput {
-                            validation: ValidationResult::default(),
-                            validated_data: Some(validated_data),
+                            validation,
+                            validated_data,
                         }),
                     ))
                 })
                 .collect::<Result<IndexMap<_, _>, ValidationError>>()?;
-            inputs
-                .devices
+            data.devices
                 .into_iter()
                 .map(|(device, id)| (device, roots[&id].clone()))
                 .collect()
@@ -138,6 +150,20 @@ struct DeviceRoots<'input, V: schema_merge::MergeBackend> {
 impl<V: schema_merge::MergeBackend> DeviceRoots<'_, V> {
     fn get(&self, device: &str) -> Option<&MergedValue<'_, V>> {
         self.roots.get(self.devices.get(device)?)
+    }
+}
+
+#[derive(Debug)]
+struct CheckedInputs<'input, V: schema_merge::MergeBackend> {
+    data: DeviceRoots<'input, V>,
+    results: IndexMap<StepId, ValidationResult>,
+}
+
+impl<V: schema_merge::MergeBackend> CheckedInputs<'_, V> {
+    fn has_errors(&self) -> bool {
+        self.results
+            .values()
+            .any(|result| !result.errors.is_empty())
     }
 }
 
@@ -250,8 +276,11 @@ where
     }
     let resolver_for = |device: &str| resolver_ids[&selector_graph.devices.get(device).copied()];
     let (graph, contexts) = inputs.graph.scoped(resolver_for);
-    let (effective_inputs, fragment_diagnostics) =
+    let (merged, fragment_diagnostics) =
         merge_full_fragments(inputs, graph, &contexts, resolver_for, &resolvers, options)?;
+    let checked = merged
+        .map(|data| check_consistency(data, &contexts, &resolvers, options))
+        .transpose()?;
     drop(resolvers);
     Ok(AvdDesignOutput {
         fragment_diagnostics,
@@ -259,7 +288,7 @@ where
             roots: selector_roots,
             devices: selector_graph.devices,
         }),
-        inputs: effective_inputs,
+        inputs: checked,
     })
 }
 
@@ -328,6 +357,36 @@ where
         })
     };
     Ok((roots, fragment_diagnostics))
+}
+
+#[allow(
+    clippy::indexing_slicing,
+    reason = "Each terminal merge step has a resolver assigned by the scoped graph"
+)]
+fn check_consistency<'input, V: schema_merge::MergeBackend>(
+    data: DeviceRoots<'input, V>,
+    contexts: &[ResolverId],
+    resolvers: &IndexSet<RootKeyResolver<'_, '_>>,
+    options: &ValidationOptions,
+) -> Result<CheckedInputs<'input, V>, ValidationError>
+where
+    MergedValue<'input, V>: Sync,
+{
+    let results = map_ordered(data.roots.iter().collect(), options, |(&step, value)| {
+        let resolver = &resolvers[contexts[step].0];
+        (
+            step,
+            validate_consistency_with_root_key_resolver(resolver, value, Some(&options.validation)),
+        )
+    })?;
+    let mut checked = CheckedInputs {
+        data,
+        results: results.into_iter().collect(),
+    };
+    if checked.has_errors() {
+        checked.data.roots.clear();
+    }
+    Ok(checked)
 }
 
 type FragmentResult<'input, V, C> = ((FragmentId, C), ValidationOutput<MergedValue<'input, V>>);

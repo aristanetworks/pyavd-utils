@@ -12,8 +12,8 @@
 //! The existing combined walker invokes these checks at their historical points,
 //! interleaved with conformance in one traversal. It intentionally retains raw-value
 //! uniqueness comparisons until the separate normalization fixes (#423/#422).
-//! A future standalone consistency traversal must require successful conformance
-//! under compatible schema/context/policy and run the full enabled rule set.
+//! The standalone consistency pass requires conforming input under the same
+//! schema and validation policy, and runs the full enabled rule set.
 //! Relaxed validation is a requiredness/coexistence policy, not a stage selector;
 //! neither a partial set of checks nor coerced output proves consistency completion.
 
