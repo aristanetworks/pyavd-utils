@@ -8,11 +8,13 @@ use avdschema::Store;
 use indexmap::IndexMap;
 use rayon::prelude::*;
 use schema_merge::MergeInput;
+use schema_merge::MergeSchema;
 use schema_merge::MergedValue;
 use schema_merge::StoreSchema;
 use validation::StoreValidate as _;
 
 use crate::DeviceOutput;
+use crate::FragmentId;
 use crate::InventoryFragment;
 use crate::StoredFragment;
 use crate::ValidationError;
@@ -41,8 +43,7 @@ pub(crate) struct Validated<'input> {
 impl<F: InventoryFragment> Inputs<F> {
     #[allow(
         clippy::indexing_slicing,
-        clippy::expect_used,
-        reason = "The private append-only graph references earlier steps and valid fragment IDs; parent results remain until their last child"
+        reason = "The graph refers to stored fragment IDs"
     )]
     pub(crate) fn merge(
         &self,
@@ -51,16 +52,35 @@ impl<F: InventoryFragment> Inputs<F> {
     ) -> Result<Merged<'_, F>, ValidationError> {
         let schema =
             StoreSchema::new(store, options.schema_name).map_err(ValidationError::Schema)?;
-        let mut terminal = vec![false; self.graph.steps.len()];
-        for head in self.graph.devices.values() {
+        let roots = self.merge_graph(&self.graph, |_, fragment| {
+            (MergedValue::new(&self.fragments[fragment.0].value), schema)
+        })?;
+        Ok(Merged {
+            roots,
+            devices: &self.graph.devices,
+        })
+    }
+
+    #[allow(
+        clippy::indexing_slicing,
+        clippy::expect_used,
+        reason = "The private append-only graph references earlier steps and valid fragment IDs; parent results remain until their last child"
+    )]
+    pub(crate) fn merge_graph<'input, S: MergeSchema>(
+        &'input self,
+        graph: &MergeGraph,
+        mut input: impl FnMut(StepId, FragmentId) -> (MergedValue<'input, F::Value>, S),
+    ) -> Result<IndexMap<StepId, MergedValue<'input, F::Value>>, ValidationError> {
+        let mut terminal = vec![false; graph.steps.len()];
+        for head in graph.devices.values() {
             terminal[*head] = true;
         }
-        let mut remaining: Vec<_> = self.graph.steps.iter().map(|step| step.children).collect();
+        let mut remaining: Vec<_> = graph.steps.iter().map(|step| step.children).collect();
         let mut results: Vec<Option<MergedValue<'_, F::Value>>> =
-            Vec::with_capacity(self.graph.steps.len());
-        for step in &self.graph.steps {
+            Vec::with_capacity(graph.steps.len());
+        for (id, step) in graph.steps.iter().enumerate() {
             let fragment = &self.fragments[step.fragment.0];
-            let incoming = MergedValue::new(&fragment.value);
+            let (incoming, schema) = input(id, step.fragment);
             let result = if let Some(parent) = step.parent {
                 // Move the final non-terminal consumer's input rather than retaining a
                 // spare Arc that would force a copy of every participating container.
@@ -89,17 +109,13 @@ impl<F: InventoryFragment> Inputs<F> {
             };
             results.push(Some(result));
         }
-        let roots = results
+        Ok(results
             .into_iter()
             .enumerate()
             .filter_map(|(index, value)| {
                 terminal[index].then(|| (index, value.expect("terminal result must be retained")))
             })
-            .collect();
-        Ok(Merged {
-            roots,
-            devices: &self.graph.devices,
-        })
+            .collect())
     }
 }
 
@@ -136,40 +152,36 @@ impl<'input, F: InventoryFragment> Merged<'input, F> {
                 }),
             ))
         };
-        // Collect into a Vec before parallel iteration so result order remains
-        // deterministic without enabling IndexMap's optional Rayon support.
-        let roots: Vec<_> = self.roots.into_iter().collect();
-        let roots: Vec<_> = if options
-            .validation_threads
-            .is_some_and(|count| count.get() == 1)
-            || roots.len() < 2
-        {
-            roots
-                .into_iter()
-                .map(validate)
-                .collect::<Result<_, ValidationError>>()?
-        } else {
-            let workers = options
-                .validation_threads
-                .map_or_else(
-                    || std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
-                    std::num::NonZeroUsize::get,
-                )
-                .min(roots.len());
-            let pool = rayon::ThreadPoolBuilder::new()
-                .num_threads(workers)
-                .build()
-                .map_err(ValidationError::WorkerPool)?;
-            pool.install(|| {
-                roots
-                    .into_par_iter()
-                    .map(validate)
-                    .collect::<Result<_, ValidationError>>()
-            })?
-        };
+        let roots = map_ordered(self.roots.into_iter().collect(), options, validate)?;
         Ok(Validated {
-            roots: roots.into_iter().collect(),
+            roots: roots.into_iter().collect::<Result<_, _>>()?,
             devices: self.devices,
         })
     }
+}
+
+pub(crate) fn map_ordered<T: Send, U: Send>(
+    inputs: Vec<T>,
+    options: &ValidationOptions,
+    apply: impl Fn(T) -> U + Send + Sync,
+) -> Result<Vec<U>, ValidationError> {
+    if options
+        .validation_threads
+        .is_some_and(|count| count.get() == 1)
+        || inputs.len() < 2
+    {
+        return Ok(inputs.into_iter().map(apply).collect());
+    }
+    let workers = options
+        .validation_threads
+        .map_or_else(
+            || std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
+            std::num::NonZeroUsize::get,
+        )
+        .min(inputs.len());
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(workers)
+        .build()
+        .map_err(ValidationError::WorkerPool)?;
+    Ok(pool.install(|| inputs.into_par_iter().map(apply).collect()))
 }

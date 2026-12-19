@@ -4,10 +4,9 @@
 
 //! Typed fragment collection with shared merging and validation.
 //!
-//! Adding a fragment decodes it once and extends the merge graph. Calling `merge_and_validate` consumes
-//! the inventory, merges common fragment histories once, and validates each distinct
-//! device root in parallel. Results own JSON output and diagnostics carrying original
-//! sources and spans, independent of the parsed fragments.
+//! Adding a fragment decodes it once and extends the merge graph. AVD Design assembly
+//! borrows the stored documents for a selector pass and a full-fragment conformance pass.
+//! Other schemas use combined validation of the merged device roots.
 //!
 //! ```
 //! use avd_inventory::{Inventory, ValidationOptions, YamlFragment};
@@ -45,6 +44,7 @@ mod fragments;
 mod graph;
 mod json;
 mod phases;
+mod staged;
 
 use std::num::NonZeroUsize;
 use std::sync::Arc;
@@ -64,6 +64,9 @@ use phases::Validated;
 use schema_merge::MergeOptions;
 use schema_merge::MergeableValue as _;
 use schema_merge::MergedValue;
+pub use staged::AvdDesignOutput;
+pub use staged::FragmentDiagnostic;
+pub use staged::FragmentPass;
 use validation::Configuration;
 use validation::ValidationResult;
 
@@ -99,8 +102,10 @@ impl ValidationOptions {
 /// Owned merge and validation results, safe to return after parsed inputs are dropped.
 #[derive(Debug)]
 pub struct ValidationOutput {
-    /// Per-device results. Devices with identical fragment histories share one result.
+    /// Per-device results. AVD Design entries also share the same effective selector history.
     pub devices: IndexMap<String, Arc<DeviceOutput>>,
+    /// AVD Design fragment findings. Any error here withholds the complete inventory.
+    pub fragment_diagnostics: Vec<FragmentDiagnostic>,
 }
 
 impl ValidationOutput {
@@ -108,18 +113,22 @@ impl ValidationOutput {
     ///
     /// Callers must gate their common build stage on this inventory-wide result.
     pub fn has_errors(&self) -> bool {
-        self.devices
-            .values()
-            .any(|output| !output.validation.errors.is_empty())
+        self.fragment_diagnostics
+            .iter()
+            .any(|diagnostic| !diagnostic.result.errors.is_empty())
+            || self
+                .devices
+                .values()
+                .any(|output| !output.validation.errors.is_empty())
     }
 }
 
 /// Validation feedback and JSON for one distinct merged device root.
 #[derive(Debug)]
 pub struct DeviceOutput {
-    /// Errors, warnings and infos with original fragment sources and spans where available.
+    /// Findings from combined validation. AVD Design findings are in `fragment_diagnostics`.
     pub validation: ValidationResult,
-    /// Coerced JSON, present only when this root has no validation errors.
+    /// Coerced JSON. AVD Design returns no device output if any fragment fails conformance.
     pub validated_data: Option<String>,
 }
 
@@ -167,6 +176,7 @@ impl<F: InventoryFragment> Inventory<F> {
         self.inputs.fragments.push(StoredFragment {
             value: parsed.value,
             source: parsed.source,
+            devices: parsed.devices,
             merge: parsed.merge,
         });
         Ok(id)
@@ -174,10 +184,9 @@ impl<F: InventoryFragment> Inventory<F> {
 
     /// Consume the inventory, merge and validate device variables, and encode JSON.
     ///
-    /// Distinct roots are validated and encoded in parallel with a dedicated
-    /// worker pool. Findings remain structured output; schema, execution and JSON
-    /// encoding failures are execution errors. Call [`ValidationOutput::has_errors`] before
-    /// continuing with a common build stage. No archive is published.
+    /// AVD Design uses the selector and full-fragment passes. Other schemas use combined
+    /// validation on distinct merged roots. Findings remain structured output. Call
+    /// [`ValidationOutput::has_errors`] before continuing with a common build stage.
     /// Inputs cannot be added after this call because it consumes `self`.
     ///
     /// ```compile_fail,E0382
@@ -197,6 +206,11 @@ impl<F: InventoryFragment> Inventory<F> {
     where
         for<'a> MergedValue<'a, F::Value>: Send + Sync,
     {
+        if options.schema_name == avdschema::SchemaName::AvdDesign {
+            return self
+                .resolve_avd_design(store, options)?
+                .into_json(F::encode_json);
+        }
         let inputs = self.seal();
         let merged = inputs.merge(store, options)?;
         let Validated { roots, devices } = merged.validate(store, options)?;
@@ -211,7 +225,33 @@ impl<F: InventoryFragment> Inventory<F> {
                 (device.clone(), Arc::clone(&roots[root]))
             })
             .collect();
-        Ok(ValidationOutput { devices })
+        Ok(ValidationOutput {
+            devices,
+            fragment_diagnostics: Vec::new(),
+        })
+    }
+
+    /// Project and merge selectors, then conform and merge the full AVD Design fragments.
+    ///
+    /// Always uses the AVD Design schema from `store`. Options supply the validation
+    /// settings and worker limit. Both passes borrow the inventory's parsed fragments. Each pass must succeed
+    /// before the next merge. Returned inputs are ready for profile application and final consistency checks.
+    pub fn resolve_avd_design(
+        &self,
+        store: &Store,
+        options: &ValidationOptions,
+    ) -> Result<AvdDesignOutput<'_, F::Value>, ValidationError>
+    where
+        for<'a> MergedValue<'a, F::Value>: Send + Sync,
+    {
+        let Some(avdschema::SchemaView::AvdDesignRoot(root)) =
+            store.get(avdschema::SchemaName::AvdDesign)
+        else {
+            return Err(ValidationError::Schema(
+                avdschema::SchemaPathError::InvalidSchemaName(avdschema::SchemaName::AvdDesign),
+            ));
+        };
+        staged::resolve_avd_design(&self.inputs, root, options)
     }
 
     fn seal(self) -> Inputs<F> {
@@ -223,6 +263,7 @@ impl<F: InventoryFragment> Inventory<F> {
 pub(crate) struct StoredFragment<V> {
     value: V,
     source: Arc<str>,
+    devices: Vec<String>,
     merge: MergeOptions,
 }
 

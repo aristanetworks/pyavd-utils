@@ -38,51 +38,49 @@ handling are provided by `schema-merge`.
 
 ## Merging and validation
 
-`merge_and_validate(self, store, options) -> Result<ValidationOutput, ValidationError>` consumes collection
-and privately seals the inputs, merges, and validates. All devices use the schema
-and validation settings selected by `ValidationOptions`; merge behavior belongs to each
-incoming fragment.
+For AVD Design, `resolve_avd_design` borrows the inventory and runs two passes:
 
-Merge steps execute once in dependency order. Expanded containers use the
-merger's Arc sharing when histories branch. Intermediate roots are released
-after their final child unless a device still references them; the final child
-can consume an otherwise unused parent to preserve unique container ownership.
-Only distinct terminal roots proceed to validation. A device may reference an
-internal graph node while other devices continue into more specific fragments.
+1. Conform the selector projection of each applicable fragment against the AVD
+   Design selector dictionary. Merge the projections in insertion order using
+   the fragments' merge options. A projection with no selector keys leaves its
+   previous selector history intact. Explicit null and empty selector values
+   participate in merging.
+2. Build a root key resolver per effective selector history, including a shared
+   resolver for devices using schema defaults. Conform each applicable fragment
+   once per selector history, using the original parsed document. Merge the
+   conformed values under the same resolver. Devices share full merge steps when
+   both the fragment history and the selector history match.
 
-The sealed inputs own the parsed values. Merged and coerced roots borrow those
-inputs and stay local to `merge_and_validate`. Validation and JSON encoding run in
-parallel over distinct terminal roots, with one Rayon pool for this call.
-`ValidationOptions::validation_threads` accepts a nonzero worker limit, matching the
-Python service's validation concurrency setting. The default uses available
-parallelism; the pool never exceeds the number of distinct roots. A limit of one
-runs on the calling thread. Results retain device insertion order regardless of
-scheduling. There is no subtree validation cache.
+`AvdDesignOutput` exposes effective selectors and inputs by device. It borrows the
+parsed YAML or JSON, so callers can work with the effective tree and retain YAML
+source spans. Returned inputs are ready for profile application. Ordinary
+requiredness and consistency checks on the complete configuration are deferred.
 
-`ValidationOutput::devices` maps each device to an `Arc<DeviceOutput>` containing
-validation errors, warnings and infos, plus `validated_data: Option<String>`.
-Identical histories share their validation and JSON result. Invalid roots have
-no JSON output. Call `ValidationOutput::has_errors()` to gate the common build stage:
-any device's validation errors prevent the caller from continuing the build.
-Findings remain structured data; schema, merge, worker-pool and encoding failures
-are returned as execution errors.
+A selector conformance error blocks full-fragment conformance. Any full-fragment
+conformance error blocks full merging, including when a later fragment would have
+replaced the invalid value. `fragment_diagnostics` identifies the pass, fragment,
+affected devices, and original source locations. A successful selector pass's
+findings are reported by full-fragment conformance, which visits the selector
+fields again. Schema lookup, merge, worker, and encoding failures return
+`ValidationError`.
 
-The returned JSON and diagnostics own their data and outlive all parsed inputs.
-YAML diagnostic sources and byte spans still refer to the original uncompressed
-fragment text, rather than the returned JSON. The JSON adapter walks the effective
-merged/coerced tree directly without constructing an intermediate JSON value tree
-or adding serialization to `MergedValue`. Arbitrary-size integers retain numeric
-precision. Non-string YAML keys and non-finite floats cannot be represented by
-this JSON boundary and produce explicit encoding errors.
+`merge_and_validate` consumes the inventory and returns owned JSON and
+findings. For `SchemaName::AvdDesign`, it uses the two passes above, and AVD
+Design findings appear in `fragment_diagnostics`. For other schemas, it merges
+in insertion order and runs combined validation on each distinct device root.
+The combined path returns findings with each device result. Call `has_errors()`
+before using the output in a common build.
 
-A Python binding can release the GIL around the complete merge and validation
-operation, letting Rust perform the parallel validation, and feed returned JSON
-into the existing Python loader. Python bindings, service integration, arena construction,
-rkyv/mmap publication, and validation caching are separate work.
-Data-dependent dynamic-key merging retains the merger's existing
-unsupported status. Ordinary validation can resolve dynamic definitions from an
-assembled device root, but the preliminary merge needed for complete dynamic-key
-merge semantics is not implemented.
+Merge steps release intermediate roots after their final child unless a device
+still references them. Shared containers use the merger's `Arc` storage.
+`ValidationOptions::validation_threads` bounds the parallel validation workers.
+The default uses available parallelism, limited by the number of validations in
+each pass. A limit of one runs validation on the calling thread. Device results
+retain insertion order.
+
+The JSON adapter encodes effective values directly and preserves arbitrary-size
+integers. YAML diagnostics still refer to the original text. Non-string YAML
+keys and non-finite floats produce an encoding error at this boundary.
 
 ## Verification
 
@@ -91,8 +89,7 @@ cargo test --locked -p avd-inventory
 cargo clippy --locked -p avd-inventory --all-targets -- -D warnings
 ```
 
-Tests exercise incremental graph sharing, divergent histories, per-device merge
-equivalence in both formats, shared Arc subtrees, input rejection, coercion and
-feedback provenance, per-fragment merge options, parallel/serial equivalence,
-worker limits, JSON numeric precision, shared output, and the owning result boundary. Doctests verify the public API
-and reject mixed formats and additions after merging and validation at compile time.
+Tests cover graph sharing in both passes, one parse per YAML fragment, context-specific
+primary-key merging, default suppression, original error spans, and errors that
+block subsequent passes. The combined path also covers JSON numeric precision,
+per-fragment merge options and bounded parallel validation.

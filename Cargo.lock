@@ -81,6 +81,7 @@ dependencies = [
  "avdschema",
  "indexmap 2.15.0",
  "rayon",
+ "schema-data",
  "schema-merge",
  "serde",
  "serde_json",

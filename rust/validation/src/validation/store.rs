@@ -61,8 +61,12 @@ pub fn validate_conformance_with_root_key_resolver<V: ValidatableValue>(
     configuration: Option<&Configuration>,
 ) -> ValidationOutput<V::Coerced> {
     conformance_output(configuration, |context| {
-        Validator::new(resolver.schema().store(), context, ValidationPass::Conformance)
-            .validate_with_root_key_resolver(resolver, value)
+        Validator::new(
+            resolver.schema().store(),
+            context,
+            ValidationPass::Conformance,
+        )
+        .validate_with_root_key_resolver(resolver, value)
     })
 }
 

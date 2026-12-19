@@ -13,9 +13,9 @@ use avdschema::SchemaName;
 use avdschema::Store;
 use schema_merge::ListMerge;
 use schema_merge::MergeMode;
-use schema_merge::MergeableValue as _;
 use schema_merge::SameKeyStrategy;
 use serde_json::json;
+use validation::ValidatableSequence as _;
 use validation::ValidatableValue as _;
 
 use super::*;
@@ -582,4 +582,225 @@ fn keyed_list_merges_keep_error_value_and_warning_key_spans_through_reordering_a
             Some("base")
         );
     }
+}
+
+fn avd_design_store() -> Store {
+    let list = |primary_key| {
+        json!({
+            "type": "list",
+            "primary_key": primary_key,
+            "items": {"type": "dict", "keys": {
+                "id": {"type": "int"}, "name": {"type": "str"},
+                "old": {"type": "int"}, "new": {"type": "int"},
+                "required_later": {"type": "str", "required": true}
+            }}
+        })
+    };
+    let selectors = json!({"type": "list", "primary_key": "key", "items": {
+        "type": "dict", "keys": {"key": {"type": "str", "convert_to_lower_case": true}}
+    }});
+    Store::from_json(
+        &json!({
+            "avd_design": {"type": "dict", "keys": {
+                "node_type_keys": selectors,
+                "custom_node_type_keys": selectors,
+                "mtu": {"type": "int"},
+                "custom_structured_configuration_prefix": {
+                    "type": "list", "default": ["site_"], "items": {"type": "str"}
+                }
+            }, "dynamic_keys": {
+                "node_type_keys.key": list("id"),
+                "custom_node_type_keys.key": list("name")
+            }},
+            "eos_config": {"type": "dict", "keys": {"ports": list("name")}}
+        })
+        .to_string(),
+    )
+    .unwrap()
+}
+
+struct CountedYaml(YamlFragment, Arc<std::sync::atomic::AtomicUsize>);
+
+impl InventoryFragment for CountedYaml {
+    type Value = <YamlFragment as InventoryFragment>::Value;
+
+    fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError> {
+        self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        self.0.decode()
+    }
+
+    fn encode_json(value: &MergedValue<'_, Self::Value>) -> Result<String, serde_json::Error> {
+        YamlFragment::encode_json(value)
+    }
+}
+
+#[test]
+fn avd_design_reuses_parsed_fragments_and_merges_using_the_effective_device_schema() {
+    let store = avd_design_store();
+    let mut inventory = Inventory::<CountedYaml>::new();
+    let parses = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for fragment in [
+        yaml(
+            "tenant: [{id: '010', name: left, old: 1}]\nsite_ports: [{name: Ethernet1, old: 1}]",
+            "base",
+            &["a", "b", "c", "shared-a"],
+        ),
+        yaml(
+            "node_type_keys: [{key: TENANT}]",
+            "by-id",
+            &["a", "c", "shared-a"],
+        ),
+        yaml("custom_node_type_keys: [{key: tenant}]", "by-name", &["b"]),
+        yaml("mtu: '1500'", "unrelated", &["c"]),
+        yaml(
+            "tenant: [{id: 10, name: right, new: 2}]\nsite_ports: [{name: Ethernet1, new: 2}]",
+            "overlay",
+            &["a", "b", "c", "shared-a"],
+        ),
+    ] {
+        inventory
+            .add_fragment(CountedYaml(fragment, Arc::clone(&parses)))
+            .unwrap();
+    }
+    let options = ValidationOptions::new(SchemaName::AvdDesign);
+    let output = inventory.resolve_avd_design(&store, &options).unwrap();
+    assert!(
+        output.fragment_diagnostics().is_empty(),
+        "{:?}",
+        output.fragment_diagnostics()
+    );
+    assert!(std::ptr::eq(
+        output.selectors_for_device("a").unwrap(),
+        output.selectors_for_device("c").unwrap()
+    ));
+    assert!(!std::ptr::eq(
+        output.selectors_for_device("a").unwrap(),
+        output.selectors_for_device("b").unwrap()
+    ));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(
+            &CountedYaml::encode_json(output.inputs_for_device("a").unwrap()).unwrap()
+        )
+        .unwrap(),
+        json!({"node_type_keys":[{"key":"tenant"}], "tenant":[{"id":10,"name":"right","old":1,"new":2}], "site_ports":[{"name":"Ethernet1","old":1,"new":2}]})
+    );
+    let by_name = output.inputs_for_device("b").unwrap();
+    assert_eq!(
+        by_name
+            .get("tenant")
+            .unwrap()
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .count(),
+        2
+    );
+    assert_eq!(
+        output
+            .inputs_for_device("c")
+            .unwrap()
+            .get("mtu")
+            .unwrap()
+            .as_i64(),
+        Some(1500)
+    );
+    let encoded = inventory.merge_and_validate(&store, &options).unwrap();
+    assert!(!encoded.has_errors());
+    assert!(Arc::ptr_eq(
+        &encoded.devices["a"],
+        &encoded.devices["shared-a"]
+    ));
+    assert!(!Arc::ptr_eq(&encoded.devices["a"], &encoded.devices["b"]));
+    assert_eq!(parses.load(std::sync::atomic::Ordering::Relaxed), 5);
+}
+
+#[test]
+fn avd_design_errors_gate_the_next_pass_and_keep_the_original_payload_span() {
+    let store = avd_design_store();
+    let options = ValidationOptions::new(SchemaName::AvdDesign);
+    for (selector, pass, expected_source) in [
+        (
+            "node_type_keys: not-a-list",
+            FragmentPass::Selectors,
+            "selectors.yml",
+        ),
+        (
+            "node_type_keys: [{key: tenant}]",
+            FragmentPass::Full,
+            "payload.yml",
+        ),
+    ] {
+        let mut inventory = Inventory::<YamlFragment>::new();
+        let payload = "tenant: [{id: invalid, name: left}]";
+        inventory
+            .add_fragment(yaml(selector, "selectors.yml", &["leaf"]))
+            .unwrap();
+        inventory
+            .add_fragment(yaml(payload, "payload.yml", &["leaf"]))
+            .unwrap();
+        let mut replacement = yaml(
+            "tenant: [{id: 10, name: right}]",
+            "replacement.yml",
+            &["leaf"],
+        );
+        replacement.merge.list_merge = ListMerge::Replace;
+        inventory.add_fragment(replacement).unwrap();
+        let result = inventory.merge_and_validate(&store, &options).unwrap();
+        assert!(result.has_errors());
+        assert!(result.devices.is_empty());
+        let [diagnostic] = result.fragment_diagnostics.as_slice() else {
+            panic!("expected one invalid fragment")
+        };
+        assert_eq!(diagnostic.pass, pass);
+        assert_eq!(diagnostic.devices, ["leaf"]);
+        assert_eq!(diagnostic.source.as_ref(), expected_source);
+        if pass == FragmentPass::Full {
+            let error = diagnostic
+                .result
+                .errors
+                .iter()
+                .find(|error| error.path.to_string() == "tenant[0].id")
+                .unwrap();
+            let span = error.span.as_ref().unwrap();
+            assert_eq!(payload.get(span.start..span.end), Some("invalid"));
+        }
+    }
+}
+
+#[test]
+fn avd_design_distinguishes_absent_and_explicitly_empty_prefix_selectors() {
+    let store = avd_design_store();
+    let options = ValidationOptions::new(SchemaName::AvdDesign);
+    let mut inventory = Inventory::<YamlFragment>::new();
+    inventory
+        .add_fragment(yaml(
+            "site_ports: [{name: Ethernet1}]",
+            "payload.yml",
+            &["uses-default", "clears-default"],
+        ))
+        .unwrap();
+    inventory
+        .add_fragment(yaml(
+            "custom_structured_configuration_prefix: []",
+            "selectors.yml",
+            &["clears-default"],
+        ))
+        .unwrap();
+    let outcome = inventory.resolve_avd_design(&store, &options).unwrap();
+    assert!(outcome.has_errors());
+    assert!(outcome.inputs_for_device("uses-default").is_none());
+    let [diagnostic] = outcome.fragment_diagnostics() else {
+        panic!("expected one invalid scope")
+    };
+    assert_eq!(diagnostic.pass, FragmentPass::Full);
+    assert_eq!(diagnostic.devices, ["clears-default"]);
+    assert_eq!(diagnostic.result.errors[0].path.to_string(), "site_ports");
+    assert!(outcome.selectors_for_device("uses-default").is_none());
+    assert!(
+        outcome
+            .selectors_for_device("clears-default")
+            .unwrap()
+            .get("custom_structured_configuration_prefix")
+            .is_some()
+    );
 }
