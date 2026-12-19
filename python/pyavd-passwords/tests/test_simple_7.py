@@ -7,7 +7,7 @@ from contextlib import nullcontext as does_not_raise
 
 import pytest
 
-from pyavd_utils.passwords import simple_7_decrypt, simple_7_encrypt
+from pyavd_passwords import simple_7_decrypt, simple_7_encrypt
 
 SIMPLE_7_ENCRYPT_TEST_DATA = [
     pytest.param(
