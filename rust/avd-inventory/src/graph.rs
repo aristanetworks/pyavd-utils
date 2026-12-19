@@ -8,6 +8,7 @@ use std::collections::HashSet;
 use indexmap::IndexMap;
 
 use crate::FragmentId;
+use crate::staged::ResolverId;
 
 pub(crate) type StepId = usize;
 
@@ -86,18 +87,21 @@ impl MergeGraph {
         projected
     }
 
-    /// Share a full merge step only across devices with the same effective selectors.
+    /// Share a full merge step only across devices using the same resolver.
     #[allow(
         clippy::indexing_slicing,
         reason = "Device heads and their parents index the original graph"
     )]
-    pub(crate) fn scoped(&self, selectors: &Self) -> (Self, Vec<Option<StepId>>) {
+    pub(crate) fn scoped(
+        &self,
+        resolver_for: impl Fn(&str) -> ResolverId,
+    ) -> (Self, Vec<ResolverId>) {
         let mut scoped = Self::default();
         let mut contexts = Vec::new();
         let mut known = HashMap::new();
         let mut pending = Vec::new();
         for (device, head) in &self.devices {
-            let context = selectors.devices.get(device).copied();
+            let context = resolver_for(device);
             let mut cursor = Some(*head);
             let mut parent = None;
             while let Some(id) = cursor {

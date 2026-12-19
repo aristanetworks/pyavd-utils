@@ -102,7 +102,7 @@ impl ValidationOptions {
 /// Owned merge and validation results, safe to return after parsed inputs are dropped.
 #[derive(Debug)]
 pub struct ValidationOutput {
-    /// Per-device results. AVD Design entries also share the same effective selector history.
+    /// Per-device results. AVD Design roots share only when their fragment history and resolver match.
     pub devices: IndexMap<String, Arc<DeviceOutput>>,
     /// AVD Design fragment findings. Any error here withholds the complete inventory.
     pub fragment_diagnostics: Vec<FragmentDiagnostic>,

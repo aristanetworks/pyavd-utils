@@ -612,7 +612,7 @@ fn avd_design_store() -> Store {
                 "node_type_keys.key": list("id"),
                 "custom_node_type_keys.key": list("name")
             }},
-            "eos_config": {"type": "dict", "keys": {"ports": list("name")}}
+            "eos_config": {"type": "dict", "keys": {"ports": list("name"), "long_ports": list("id")}}
         })
         .to_string(),
     )
@@ -803,4 +803,130 @@ fn avd_design_distinguishes_absent_and_explicitly_empty_prefix_selectors() {
             .get("custom_structured_configuration_prefix")
             .is_some()
     );
+}
+
+fn equivalent_resolver_inventory(payload: &str) -> Inventory<YamlFragment> {
+    let mut inventory = Inventory::<YamlFragment>::new();
+    for fragment in [
+        yaml(payload, "payload.yml", &["leaf-a", "leaf-b"]),
+        yaml(
+            "tenant: [{id: 10, name: right, new: 2}]",
+            "overlay.yml",
+            &["leaf-a", "leaf-b"],
+        ),
+        yaml(
+            "node_type_keys: [{key: TENANT}, {key: spare}]",
+            "leaf-a.yml",
+            &["leaf-a"],
+        ),
+        yaml(
+            "node_type_keys: [{key: spare}, {key: tenant}]",
+            "leaf-b.yml",
+            &["leaf-b"],
+        ),
+    ] {
+        inventory.add_fragment(fragment).unwrap();
+    }
+    inventory
+}
+
+#[test]
+fn equivalent_resolvers_share_a_merged_prefix_across_different_selector_histories() {
+    let store = avd_design_store();
+    let inventory = equivalent_resolver_inventory("tenant: [{id: '010', name: left, old: 1}]");
+    let output = inventory
+        .resolve_avd_design(&store, &ValidationOptions::new(SchemaName::AvdDesign))
+        .unwrap();
+    assert!(!output.has_errors());
+    let leaf_a = output.inputs_for_device("leaf-a").unwrap();
+    let leaf_b = output.inputs_for_device("leaf-b").unwrap();
+    assert!(!std::ptr::eq(leaf_a, leaf_b));
+    for device in ["leaf-a", "leaf-b"] {
+        let selector = output
+            .selectors_for_device(device)
+            .unwrap()
+            .get("node_type_keys")
+            .unwrap();
+        assert_eq!(
+            selector.source().map(AsRef::as_ref),
+            Some(format!("{device}.yml").as_str())
+        );
+    }
+    let tenant_a = leaf_a.get("tenant").unwrap();
+    let tenant_b = leaf_b.get("tenant").unwrap();
+    let (
+        Some(schema_merge::MergedSequence::Expanded(entries_a)),
+        Some(schema_merge::MergedSequence::Expanded(entries_b)),
+    ) = (tenant_a.as_sequence(), tenant_b.as_sequence())
+    else {
+        panic!("expected merged tenant lists");
+    };
+    assert_eq!(entries_a.len(), 1);
+    assert!(std::ptr::eq(entries_a, entries_b));
+}
+
+#[test]
+fn equivalent_resolvers_report_one_fragment_failure_for_all_affected_devices() {
+    let store = avd_design_store();
+    let payload = "tenant: [{id: invalid, name: left}]";
+    let inventory = equivalent_resolver_inventory(payload);
+    let output = inventory
+        .resolve_avd_design(&store, &ValidationOptions::new(SchemaName::AvdDesign))
+        .unwrap();
+    assert!(output.has_errors());
+    let [diagnostic] = output.fragment_diagnostics() else {
+        panic!("expected one validation result for the shared resolver");
+    };
+    assert_eq!(diagnostic.devices, ["leaf-a", "leaf-b"]);
+    assert_eq!(diagnostic.source.as_ref(), "payload.yml");
+    let error = diagnostic
+        .result
+        .errors
+        .iter()
+        .find(|error| error.path.to_string() == "tenant[0].id")
+        .unwrap();
+    let span = error.span.as_ref().unwrap();
+    assert_eq!(payload.get(span.start..span.end), Some("invalid"));
+}
+
+#[test]
+fn overlapping_prefixes_in_different_orders_keep_separate_resolvers() {
+    let store = avd_design_store();
+    let mut inventory = Inventory::<YamlFragment>::new();
+    for fragment in [
+        yaml(
+            "site_long_ports: [{id: 10, name: left}]",
+            "base.yml",
+            &["leaf-a", "leaf-b"],
+        ),
+        yaml(
+            "site_long_ports: [{id: 10, name: right}]",
+            "overlay.yml",
+            &["leaf-a", "leaf-b"],
+        ),
+        yaml(
+            "custom_structured_configuration_prefix: [site_, site_long_]",
+            "leaf-a.yml",
+            &["leaf-a"],
+        ),
+        yaml(
+            "custom_structured_configuration_prefix: [site_long_, site_]",
+            "leaf-b.yml",
+            &["leaf-b"],
+        ),
+    ] {
+        inventory.add_fragment(fragment).unwrap();
+    }
+    let output = inventory
+        .resolve_avd_design(&store, &ValidationOptions::new(SchemaName::AvdDesign))
+        .unwrap();
+    assert!(!output.has_errors());
+    for (device, expected) in [("leaf-a", 1), ("leaf-b", 2)] {
+        let value = output
+            .inputs_for_device(device)
+            .unwrap()
+            .get("site_long_ports")
+            .unwrap();
+        assert_eq!(value.as_sequence().unwrap().iter().count(), expected);
+    }
 }

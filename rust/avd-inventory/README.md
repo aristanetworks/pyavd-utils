@@ -45,11 +45,11 @@ For AVD Design, `resolve_avd_design` borrows the inventory and runs two passes:
    the fragments' merge options. A projection with no selector keys leaves its
    previous selector history intact. Explicit null and empty selector values
    participate in merging.
-2. Build a root key resolver per effective selector history, including a shared
-   resolver for devices using schema defaults. Conform each applicable fragment
-   once per selector history, using the original parsed document. Merge the
-   conformed values under the same resolver. Devices share full merge steps when
-   both the fragment history and the selector history match.
+2. Build a root key resolver per selector history, including the default resolver
+   for devices with no selector declarations. Share resolvers with the same dynamic
+   key mappings and prefix order. Conform each applicable fragment once per distinct
+   resolver, using the original parsed document. Devices share full merge steps when
+   both the fragment history and the resolver match.
 
 `AvdDesignOutput` exposes effective selectors and inputs by device. It borrows the
 parsed YAML or JSON, so callers can work with the effective tree and retain YAML
