@@ -591,8 +591,7 @@ fn avd_design_store() -> Store {
             "primary_key": primary_key,
             "items": {"type": "dict", "keys": {
                 "id": {"type": "int"}, "name": {"type": "str"},
-                "old": {"type": "int"}, "new": {"type": "int"},
-                "required_later": {"type": "str", "required": true}
+                "old": {"type": "int"}, "new": {"type": "int"}
             }}
         })
     };
@@ -929,4 +928,171 @@ fn overlapping_prefixes_in_different_orders_keep_separate_resolvers() {
             .unwrap();
         assert_eq!(value.as_sequence().unwrap().iter().count(), expected);
     }
+}
+
+fn consistency_store() -> Store {
+    Store::from_json(r#"{
+        "eos_config": {"type": "dict"},
+        "avd_design": {"type": "dict", "keys": {
+            "hostname": {"type": "str", "required": true},
+            "asn": {"type": "int", "required": true},
+            "legacy": {"type": "str", "deprecation": {"warning": true, "new_key": "replacement"}},
+            "replacement": {"type": "str"},
+            "members": {"type": "list", "min_length": 2, "items": {"type": "str"}},
+            "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {"key": {"type": "str"}}}}
+        }, "dynamic_keys": {
+            "node_type_keys.key": {"type": "list", "max_length": 2, "primary_key": "id",
+                "unique_keys": ["alias"], "items": {"type": "dict", "keys": {
+                    "id": {"type": "int"}, "alias": {"type": "str"}
+                }}
+            }
+        }}
+    }"#).unwrap()
+}
+
+#[test]
+fn avd_design_checks_required_fields_and_list_minimum_after_assembly() {
+    let store = consistency_store();
+    let options = ValidationOptions::new(SchemaName::AvdDesign);
+    let mut inventory = Inventory::<YamlFragment>::new();
+    inventory
+        .add_fragment(yaml(
+            "hostname: leaf\nmembers: [a]",
+            "base.yml",
+            &["leaf1", "leaf2"],
+        ))
+        .unwrap();
+    inventory
+        .add_fragment(yaml(
+            "asn: '65001'\nmembers: [b]",
+            "extra.yml",
+            &["leaf1", "leaf2"],
+        ))
+        .unwrap();
+
+    let output = inventory.resolve_avd_design(&store, &options).unwrap();
+    assert!(!output.has_errors());
+    let first = output.inputs_for_device("leaf1").unwrap();
+    assert!(std::ptr::eq(
+        first,
+        output.inputs_for_device("leaf2").unwrap()
+    ));
+    assert!(std::ptr::eq(
+        output.consistency_for_device("leaf1").unwrap(),
+        output.consistency_for_device("leaf2").unwrap()
+    ));
+    let asn = first.get("asn").unwrap();
+    assert_eq!(asn.as_i64(), Some(65001));
+    assert_eq!(asn.source().map(AsRef::as_ref), Some("extra.yml"));
+    assert_eq!(
+        first
+            .get("members")
+            .unwrap()
+            .as_sequence()
+            .unwrap()
+            .iter()
+            .count(),
+        2
+    );
+}
+
+#[test]
+fn consistency_reports_cross_fragment_conflicts_and_withholds_all_device_data() {
+    use validation::feedback::ErrorIssue;
+    use validation::feedback::Type;
+    use validation::feedback::Violation;
+
+    let store = consistency_store();
+    let options = ValidationOptions::new(SchemaName::AvdDesign);
+    let mut inventory = Inventory::<YamlFragment>::new();
+    inventory
+        .add_fragment(yaml(
+            "asn: null\nmembers: [a]\nlegacy: old\ntenant: [{id: 1, alias: repeated}]",
+            "first.yml",
+            &["leaf1", "leaf2"],
+        ))
+        .unwrap();
+    inventory.add_fragment(yaml(
+        "replacement: new\nnode_type_keys: [{key: tenant}]\ntenant: [{id: 2, alias: repeated}, {id: 3, alias: other}]", "second.yml", &["leaf1", "leaf2"],
+    )).unwrap();
+    inventory
+        .add_fragment(yaml("hostname: valid\nasn: 65002", "valid.yml", &["leaf3"]))
+        .unwrap();
+
+    let output = inventory.resolve_avd_design(&store, &options).unwrap();
+    assert!(output.has_errors());
+    for device in ["leaf1", "leaf2", "leaf3"] {
+        assert!(output.inputs_for_device(device).is_none());
+    }
+    assert_eq!(
+        output
+            .consistency_for_device("leaf3")
+            .unwrap()
+            .errors
+            .as_slice(),
+        []
+    );
+    let result = output.consistency_for_device("leaf1").unwrap();
+    assert!(std::ptr::eq(
+        result,
+        output.consistency_for_device("leaf2").unwrap()
+    ));
+    assert_eq!(result.warnings.as_slice(), []);
+    let [fragment_diagnostic] = output.fragment_diagnostics() else {
+        panic!("expected the original deprecation warning from fragment conformance");
+    };
+    assert_eq!(fragment_diagnostic.result.warnings.len(), 1);
+    assert_eq!(fragment_diagnostic.result.errors.as_slice(), []);
+    assert_eq!(result.errors.len(), 7);
+    assert!(result.resolved_root_keys.contains_key("tenant"));
+    for error in &result.errors {
+        match &error.issue {
+            ErrorIssue::Violation(Violation::MissingRequiredKey { key }) => {
+                assert_eq!(key, "hostname");
+            }
+            ErrorIssue::Violation(Violation::InvalidType {
+                expected: Type::Int,
+                found: Type::Null,
+            }) => {
+                assert_eq!(error.path.to_string(), "asn");
+                assert_eq!(error.source.as_deref(), Some("first.yml"));
+            }
+            ErrorIssue::Violation(Violation::LengthBelowMinimum {
+                minimum: 2,
+                found: 1,
+            }) => assert_eq!(error.path.to_string(), "members"),
+            ErrorIssue::Violation(Violation::LengthAboveMaximum {
+                maximum: 2,
+                found: 3,
+            }) => {
+                assert_eq!(error.path.to_string(), "tenant");
+                assert_eq!(error.source.as_deref(), Some("first.yml"));
+                assert_eq!(
+                    error.contributing_locations[0].source.as_deref(),
+                    Some("second.yml")
+                );
+            }
+            ErrorIssue::Violation(Violation::ValueNotUnique { other_source, .. }) => {
+                assert!(matches!(
+                    error.path.to_string().as_str(),
+                    "tenant[0].alias" | "tenant[1].alias"
+                ));
+                assert_ne!(error.source, *other_source);
+                assert!(error.span.is_some());
+            }
+            ErrorIssue::Violation(Violation::DeprecatedConflict { other_path, .. }) => {
+                assert_eq!(other_path.to_string(), "replacement");
+                assert_eq!(error.source.as_deref(), Some("first.yml"));
+            }
+            unexpected => panic!("unexpected consistency diagnostic: {unexpected:?}"),
+        }
+    }
+    let json = inventory.merge_and_validate(&store, &options).unwrap();
+    assert!(json.has_errors());
+    assert_eq!(json.devices["leaf1"].validation.errors.len(), 7);
+    assert!(
+        json.devices
+            .values()
+            .all(|device| device.validated_data.is_none())
+    );
 }

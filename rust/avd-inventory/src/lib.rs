@@ -126,9 +126,9 @@ impl ValidationOutput {
 /// Validation feedback and JSON for one distinct merged device root.
 #[derive(Debug)]
 pub struct DeviceOutput {
-    /// Findings from combined validation. AVD Design findings are in `fragment_diagnostics`.
+    /// Combined validation findings, or post-merge consistency findings for AVD Design.
     pub validation: ValidationResult,
-    /// Coerced JSON. AVD Design returns no device output if any fragment fails conformance.
+    /// Validated JSON. For AVD Design, any validation error withholds all device data.
     pub validated_data: Option<String>,
 }
 
@@ -184,8 +184,8 @@ impl<F: InventoryFragment> Inventory<F> {
 
     /// Consume the inventory, merge and validate device variables, and encode JSON.
     ///
-    /// AVD Design uses the selector and full-fragment passes. Other schemas use combined
-    /// validation on distinct merged roots. Findings remain structured output. Call
+    /// AVD Design conforms and merges selectors and full fragments, then checks merged
+    /// roots for consistency. Other schemas use combined validation on distinct merged roots. Findings remain structured output. Call
     /// [`ValidationOutput::has_errors`] before continuing with a common build stage.
     /// Inputs cannot be added after this call because it consumes `self`.
     ///
@@ -231,11 +231,11 @@ impl<F: InventoryFragment> Inventory<F> {
         })
     }
 
-    /// Project and merge selectors, then conform and merge the full AVD Design fragments.
+    /// Resolve and validate AVD Design device inputs, keeping the merged values borrowed.
     ///
-    /// Always uses the AVD Design schema from `store`. Options supply the validation
-    /// settings and worker limit. Both passes borrow the inventory's parsed fragments. Each pass must succeed
-    /// before the next merge. Returned inputs are ready for profile application and final consistency checks.
+    /// Merges selector projections, then conforms and merges the full fragments. Runs consistency
+    /// once per distinct merged device root. Any validation error withholds all device inputs.
+    /// Always uses the AVD Design schema from `store`; options supply the policy and worker limit.
     pub fn resolve_avd_design(
         &self,
         store: &Store,

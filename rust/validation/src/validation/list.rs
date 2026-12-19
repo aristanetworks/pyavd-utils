@@ -50,7 +50,7 @@ pub(crate) fn validate_item_conformance<V: ValidatableValue>(
 /// Check resolved collection bounds and all enabled uniqueness constraints.
 ///
 /// The combined walker calls this before visiting items, preserving legacy raw-value
-/// comparisons and diagnostic order. A future staged caller supplies conforming input.
+/// comparisons and diagnostic order. The standalone pass supplies conforming input.
 pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
     value: &V,
