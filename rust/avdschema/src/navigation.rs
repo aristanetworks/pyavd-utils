@@ -166,6 +166,16 @@ impl Store {
     }
 }
 
+impl<'store> DictView<'store> {
+    /// Find a schema below this dictionary using keys and numeric list positions.
+    pub fn schema_at_path(
+        self,
+        path: &[String],
+    ) -> Result<Option<SchemaView<'store>>, SchemaPathError> {
+        follow_path(SchemaView::Dict(self), path)
+    }
+}
+
 /// Follow static dictionary keys and numeric list positions below a resolved root key.
 fn follow_path<'a>(
     mut view: SchemaView<'a>,
@@ -320,6 +330,22 @@ impl<'store> RootKeyResolver<'store, '_> {
                 self.resolve_non_static(key)
                     .map(|(resolution, _)| resolution)
             })
+    }
+
+    /// Find a schema at a path using this resolver for the first key.
+    pub fn schema_at_path(
+        &self,
+        path: &[String],
+    ) -> Result<Option<SchemaView<'store>>, SchemaPathError> {
+        let Some((key, rest)) = path.split_first() else {
+            return Ok(Some(SchemaView::AvdDesignRoot(self.schema)));
+        };
+        match self.get(key) {
+            Some(KeyResolution::Schema(schema) | KeyResolution::CustomSchema { schema, .. }) => {
+                follow_path(schema, rest)
+            }
+            _ => Ok(None),
+        }
     }
 
     /// Look up a key after static lookup has failed and record any selected schema
