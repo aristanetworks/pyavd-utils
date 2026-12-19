@@ -11,6 +11,9 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::hash::Hash;
+use std::hash::Hasher;
+use std::ptr;
 
 use schema_data::SchemaDataMapping;
 use schema_data::SchemaDataSequence as _;
@@ -307,11 +310,34 @@ pub enum KeyResolution<'store> {
 ///
 /// It can resolve keys that were not present in the input used to prepare it. Any record
 /// of keys selected for a particular document is kept separately.
+/// Equality is scoped to a single store, which contains one AVD Design root.
+/// It compares the effective dynamic key mappings and the ordered prefixes.
 #[derive(Debug)]
 pub struct RootKeyResolver<'store, 'names> {
     schema: AvdDesignRootView<'store>,
     keys: HashMap<&'names str, ArchivedSchemaId>,
     prefixes: Vec<Cow<'names, str>>,
+}
+
+impl PartialEq for RootKeyResolver<'_, '_> {
+    fn eq(&self, other: &Self) -> bool {
+        ptr::eq(self.schema.store(), other.schema.store())
+            && self.prefixes == other.prefixes
+            && self.keys == other.keys
+    }
+}
+
+impl Eq for RootKeyResolver<'_, '_> {}
+
+impl Hash for RootKeyResolver<'_, '_> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        ptr::hash(self.schema.store(), state);
+        self.prefixes.hash(state);
+        // Prefix order matters. The iteration order of the dynamic-key map does not.
+        let mut keys: Vec<_> = self.keys.iter().collect();
+        keys.sort_unstable_by_key(|(key, _)| *key);
+        keys.hash(state);
+    }
 }
 
 impl<'store> RootKeyResolver<'store, '_> {

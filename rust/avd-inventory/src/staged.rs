@@ -2,6 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use avdschema::AvdDesignRootView;
@@ -37,7 +38,7 @@ use crate::phases::map_ordered;
 pub enum FragmentPass {
     /// The fragment's contribution to the effective root selectors.
     Selectors,
-    /// The full fragment under its applicable selector history.
+    /// The full fragment under its applicable root key resolver.
     Full,
 }
 
@@ -140,6 +141,10 @@ impl<V: schema_merge::MergeBackend> DeviceRoots<'_, V> {
     }
 }
 
+/// Index of a distinct resolver within one inventory build.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct ResolverId(usize);
+
 #[derive(Clone, Copy)]
 enum MergeView<'a, 'store, 'names> {
     Selectors(DictView<'store>),
@@ -230,28 +235,23 @@ where
 
     let overrides = options.validation.dynamic_key_overrides.as_deref();
     let default_selectors = serde_json::Map::new();
-    let (graph, contexts) = inputs.graph.scoped(&selector_graph);
-    let mut resolvers = IndexMap::with_capacity(selector_roots.len());
-    for context in contexts.iter().copied() {
-        resolvers.entry(context).or_insert_with(|| {
-            if let Some(id) = context {
-                let mapping = DataValue::Merged(&selector_roots[&id])
-                    .as_mapping()
-                    .expect("selector roots are mappings");
-                root.root_key_resolver(mapping, overrides)
-            } else {
-                root.root_key_resolver(&default_selectors, overrides)
-            }
-        });
+    let mut resolver_ids = HashMap::with_capacity(selector_roots.len() + 1);
+    let mut resolvers = IndexSet::with_capacity(selector_roots.len() + 1);
+    for (&history, value) in &selector_roots {
+        let mapping = DataValue::Merged(value)
+            .as_mapping()
+            .expect("selector roots are mappings");
+        let (id, _) = resolvers.insert_full(root.root_key_resolver(mapping, overrides));
+        resolver_ids.insert(Some(history), ResolverId(id));
     }
-    let (effective_inputs, fragment_diagnostics) = merge_full_fragments(
-        inputs,
-        graph,
-        &contexts,
-        &selector_graph,
-        &resolvers,
-        options,
-    )?;
+    if selector_graph.devices.len() < inputs.graph.devices.len() {
+        let (id, _) = resolvers.insert_full(root.root_key_resolver(&default_selectors, overrides));
+        resolver_ids.insert(None, ResolverId(id));
+    }
+    let resolver_for = |device: &str| resolver_ids[&selector_graph.devices.get(device).copied()];
+    let (graph, contexts) = inputs.graph.scoped(resolver_for);
+    let (effective_inputs, fragment_diagnostics) =
+        merge_full_fragments(inputs, graph, &contexts, resolver_for, &resolvers, options)?;
     drop(resolvers);
     Ok(AvdDesignOutput {
         fragment_diagnostics,
@@ -272,9 +272,9 @@ type FullPassOutput<'input, V> = (Option<DeviceRoots<'input, V>>, Vec<FragmentDi
 fn merge_full_fragments<'input, F: InventoryFragment>(
     inputs: &'input Inputs<F>,
     graph: MergeGraph,
-    contexts: &[Option<StepId>],
-    selector_graph: &MergeGraph,
-    resolvers: &IndexMap<Option<StepId>, RootKeyResolver<'_, '_>>,
+    contexts: &[ResolverId],
+    resolver_for: impl Fn(&str) -> ResolverId,
+    resolvers: &IndexSet<RootKeyResolver<'_, '_>>,
     options: &ValidationOptions,
 ) -> Result<FullPassOutput<'input, F::Value>, ValidationError>
 where
@@ -288,7 +288,7 @@ where
         .collect();
     let conformed = validate_fragments(inputs, work, options, |context, value| {
         validate_conformance_with_root_key_resolver(
-            &resolvers[&context],
+            &resolvers[context.0],
             value,
             Some(&options.validation),
         )
@@ -300,7 +300,7 @@ where
             inputs,
             id,
             FragmentPass::Full,
-            |device| selector_graph.devices.get(device).copied() == context,
+            |device| resolver_for(device) == context,
             output.result,
         ) {
             fragment_diagnostics.push(diagnostic);
@@ -319,7 +319,7 @@ where
             let context = contexts[step];
             (
                 fragments[&(id, context)].clone(),
-                MergeView::Full(&resolvers[&context]),
+                MergeView::Full(&resolvers[context.0]),
             )
         })?;
         Some(DeviceRoots {
