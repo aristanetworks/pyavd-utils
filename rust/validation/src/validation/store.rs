@@ -2,6 +2,7 @@
 // Use of this source code is governed by the Apache License 2.0
 // that can be found in the LICENSE file.
 
+use avdschema::RootKeyResolver;
 use avdschema::SchemaView;
 use avdschema::Store;
 use log::debug;
@@ -43,10 +44,39 @@ pub fn validate_conformance<V: ValidatableValue>(
     value: &V,
     configuration: Option<&Configuration>,
 ) -> ValidationOutput<V::Coerced> {
+    conformance_output(configuration, |context| {
+        Validator::new(store, context, ValidationPass::Conformance).validate(schema, value)
+    })
+}
+
+/// Validate and normalize a parsed AVD Design value using a prepared root key resolver.
+///
+/// The resolver supplies the schema and all dynamic names and custom prefixes. Apply any
+/// dynamic key overrides when building the resolver. The document's selector fields are
+/// still validated, but they do not affect key resolution. A resolver miss follows the
+/// usual unknown-key handling. As with [`validate_conformance`], any error withholds coerced data.
+pub fn validate_conformance_with_root_key_resolver<V: ValidatableValue>(
+    resolver: &RootKeyResolver<'_, '_>,
+    value: &V,
+    configuration: Option<&Configuration>,
+) -> ValidationOutput<V::Coerced> {
+    conformance_output(configuration, |context| {
+        Validator::new(
+            resolver.schema().store(),
+            context,
+            ValidationPass::Conformance,
+        )
+        .validate_with_root_key_resolver(resolver, value)
+    })
+}
+
+fn conformance_output<T, F: FnOnce(&mut Context) -> Option<T>>(
+    configuration: Option<&Configuration>,
+    validate: F,
+) -> ValidationOutput<T> {
     let mut context = Context::new(configuration);
     context.configuration.return_coerced_data = true;
-    let coerced =
-        Validator::new(store, &mut context, ValidationPass::Conformance).validate(schema, value);
+    let coerced = validate(&mut context);
     ValidationOutput {
         coerced: coerced.filter(|_| context.result.errors.is_empty()),
         result: context.result,
@@ -271,6 +301,7 @@ mod tests {
         assert_eq!(
             output.documents[0].result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec!["key3".into()].into(),
                 span: Some(SourceSpan { start: 8, end: 28 }),
@@ -354,6 +385,7 @@ mod tests {
         assert_eq!(
             output.documents[1].result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec!["key3".into()].into(),
                 span: Some(SourceSpan { start: 21, end: 41 }),
@@ -600,6 +632,7 @@ mod tests {
         assert_eq!(
             output.result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: "strict".into(),
                 span: None,
