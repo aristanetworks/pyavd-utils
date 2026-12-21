@@ -454,6 +454,15 @@ impl<'input, V: MergeBackend> MergeableValue for MergedValue<'input, V> {
             {
                 continue;
             }
+            // Expand borrowed collections only when a new contribution needs storage.
+            // Their children and structural metadata remain borrowed from the original.
+            if matches!(self.inner, Repr::Borrowed(_)) {
+                if let Some(entries) = self.take_mapping() {
+                    self.set_mapping(entries);
+                } else if let Some(items) = self.take_sequence() {
+                    self.set_sequence(items);
+                }
+            }
             let locations = match &mut self.inner {
                 Repr::Mapping(data) => &mut Arc::make_mut(data).contributing_locations,
                 Repr::Sequence(data) => &mut Arc::make_mut(data).contributing_locations,

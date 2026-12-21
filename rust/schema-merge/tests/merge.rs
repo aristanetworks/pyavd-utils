@@ -1032,6 +1032,48 @@ mod tests {
         );
     }
 
+    fn check_empty_mapping<V: schema_merge::MergeBackend>(base: &V, next: &V, empty: &V) {
+        for mode in [MergeMode::Deep, MergeMode::Shallow] {
+            let options = MergeOptions {
+                mode,
+                ..MergeOptions::default()
+            };
+            let borrowed = merge_borrowed(base, [empty], &NoSchema, options).unwrap();
+            assert!(std::ptr::eq(borrowed.as_original().unwrap(), base));
+            let shared = merge_borrowed(base, [next], &NoSchema, options).unwrap();
+            let snapshot = shared.clone();
+            let unchanged = merge(shared, [MergedValue::new(empty)], &NoSchema, options).unwrap();
+            assert!(shares_container_storage(&snapshot, &unchanged));
+            assert_eq!(unchanged.identity(), snapshot.identity());
+            assert_eq!(unchanged.source(), snapshot.source());
+            assert_eq!(unchanged.source_span(), snapshot.source_span());
+            match (
+                snapshot.contributing_locations(),
+                unchanged.contributing_locations(),
+            ) {
+                (Some(before), Some(after)) => assert!(Arc::ptr_eq(before, after)),
+                (None, None) => (),
+                _ => panic!("empty mapping changed contributions"),
+            }
+            let owned = merge(base.clone(), [empty.clone()], &NoSchema, options).unwrap();
+            assert_eq!(owned.identity(), base.identity());
+        }
+    }
+
+    #[test]
+    fn empty_mappings_preserve_borrowed_and_shared_storage() {
+        check_empty_mapping(
+            &json!({"value": {"old": true}}),
+            &json!({"value": {"new": true}}),
+            &json!({}),
+        );
+        check_empty_mapping(
+            &yaml("value: {old: true}", "base"),
+            &yaml("value: {new: true}", "next"),
+            &yaml("{}", "empty"),
+        );
+    }
+
     #[test]
     fn cloned_generated_scalars_share_storage_and_retain_provenance() {
         let original = yaml("UPLINK", "fixture");
@@ -1820,6 +1862,75 @@ mod tests {
                 .contributing_locations()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn borrowed_collections_record_contributions_without_changing_contents() {
+        for text in ["value: {nested: [1, 2]}", "- {nested: [1, 2]}"] {
+            let base = yaml(text, "base");
+            let next = yaml(text, "next");
+            let last = yaml(text, "last");
+            let fresh = yaml(text, "fresh");
+            let incoming =
+                merge_borrowed(&next, [&last], &NoSchema, MergeOptions::default()).unwrap();
+            let mut target = MergedValue::new(&base);
+            target.add_contributing_locations(&target.clone());
+            assert!(target.as_original().is_some());
+            let borrowed = target.clone();
+            target.add_contributing_locations(&incoming);
+            assert_eq!(target.identity(), base.identity());
+            assert_eq!(target.source(), base.source());
+            assert_eq!(target.source_span(), base.source_span());
+            let locations = target.contributing_locations().unwrap();
+            assert_eq!(locations.len(), 2);
+            for (location, original) in locations.iter().zip([&next, &last]) {
+                assert_eq!(location.source.as_ref(), original.source());
+                assert_eq!(location.span, original.source_span());
+            }
+            assert!(borrowed.as_original().is_some());
+            assert!(borrowed.contributing_locations().is_none());
+            if let Some(child) = target.get("value") {
+                assert!(std::ptr::eq(
+                    child.as_original().unwrap(),
+                    base.get("value").unwrap(),
+                ));
+            } else {
+                let schema_merge::MergedSequence::Expanded(items) = target.as_sequence().unwrap()
+                else {
+                    panic!("expected expanded sequence");
+                };
+                let original = &base.as_sequence().unwrap()[0];
+                assert!(std::ptr::eq(items[0].original().unwrap(), original));
+                assert!(std::ptr::eq(
+                    schema_merge::MergeableItem::value(&items[0])
+                        .as_original()
+                        .unwrap(),
+                    original.as_node(),
+                ));
+            }
+            let snapshot = target.clone();
+            target.add_contributing_locations(&incoming);
+            assert!(shares_container_storage(&snapshot, &target));
+            assert!(Arc::ptr_eq(
+                snapshot.contributing_locations().unwrap(),
+                target.contributing_locations().unwrap(),
+            ));
+            target.add_contributing_locations(&MergedValue::new(&fresh));
+            assert_eq!(target.contributing_locations().unwrap().len(), 3);
+            assert_eq!(snapshot.contributing_locations().unwrap().len(), 2);
+            assert_eq!(target.identity(), snapshot.identity());
+        }
+        let scalar = yaml("scalar", "base");
+        let next = yaml("incoming", "next");
+        let mut target = MergedValue::new(&scalar);
+        target.add_contributing_locations(&MergedValue::new(&next));
+        assert!(target.as_original().is_some());
+        assert!(target.contributing_locations().is_none());
+        let json = json!({"value": true});
+        let mut unlocated = MergedValue::new(&json);
+        unlocated.add_contributing_locations(&MergedValue::new(&json));
+        assert!(unlocated.as_original().is_some());
+        assert!(unlocated.contributing_locations().is_none());
     }
 
     #[test]

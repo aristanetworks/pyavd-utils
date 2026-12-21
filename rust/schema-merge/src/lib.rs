@@ -299,14 +299,16 @@ fn merge_value<V: MergeableValue, S: MergeSchema>(
         return merge_conflict(base, next, options.same_key_strategy, path);
     }
     if base.is_mapping() && next.is_mapping() {
-        if let (Some(base_entries), Some(next_entries)) = (base.take_mapping(), next.take_mapping())
-        {
-            let contributed = !next_entries.is_empty();
+        let Some(next_entries) = next.take_mapping() else {
+            return Ok(());
+        };
+        if next_entries.is_empty() {
+            return Ok(());
+        }
+        if let Some(base_entries) = base.take_mapping() {
             let entries = merge_mapping::<V, S>(base_entries, next_entries, schema, options, path)?;
             base.set_mapping(entries);
-            if contributed {
-                base.add_contributing_locations(&next);
-            }
+            base.add_contributing_locations(&next);
         }
         return Ok(());
     }
