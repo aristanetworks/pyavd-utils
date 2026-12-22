@@ -8,7 +8,7 @@ from __future__ import annotations
 from ._bindings import _inventory  # pyright: ignore[reportMissingModuleSource]
 
 AvdDesignInventory = _inventory.AvdDesignInventory
-FragmentDiagnostic = _inventory.FragmentDiagnostic
 FragmentError = _inventory.FragmentError
+ValidationIssue = _inventory.ValidationIssue
 
-__all__ = ["AvdDesignInventory", "FragmentDiagnostic", "FragmentError"]
+__all__ = ["AvdDesignInventory", "FragmentError", "ValidationIssue"]

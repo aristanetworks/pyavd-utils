@@ -1044,6 +1044,7 @@ fn consistency_reports_cross_fragment_conflicts_and_withholds_all_device_data() 
     assert_eq!(fragment_diagnostic.result.warnings.len(), 1);
     assert_eq!(fragment_diagnostic.result.errors.as_slice(), []);
     assert_eq!(result.errors.len(), 7);
+
     assert!(result.resolved_root_keys.contains_key("tenant"));
     for error in &result.errors {
         match &error.issue {
@@ -1094,5 +1095,36 @@ fn consistency_reports_cross_fragment_conflicts_and_withholds_all_device_data() 
         json.devices
             .values()
             .all(|device| device.validated_data.is_none())
+    );
+}
+
+#[test]
+fn reports_deprecations_and_shared_errors_as_inventory_issues() {
+    let store = consistency_store();
+    let options = ValidationOptions::new(SchemaName::AvdDesign);
+    let mut inventory = Inventory::<YamlFragment>::new();
+    inventory
+        .add_fragment(yaml(
+            "legacy: old\nasn: 65001",
+            "shared.yml",
+            &["leaf1", "leaf2"],
+        ))
+        .unwrap();
+
+    let output = inventory.resolve_avd_design(&store, &options).unwrap();
+    let issues = output.validation_issues();
+    let [warning, error] = issues.as_slice() else {
+        panic!("expected one warning and one shared error");
+    };
+    assert_eq!(warning.kind, IssueKind::Deprecation);
+    assert_eq!(warning.severity, IssueSeverity::Warning);
+    assert_eq!(warning.source.as_deref(), Some("shared.yml"));
+    assert_eq!(warning.path, ["legacy"]);
+    assert_eq!(error.severity, IssueSeverity::Error);
+    assert!(error.message.contains("hostname"));
+    assert!(
+        issues
+            .iter()
+            .all(|issue| issue.devices.as_ref() == ["leaf1", "leaf2"])
     );
 }

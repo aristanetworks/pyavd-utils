@@ -78,12 +78,14 @@ impl InventoryFragment for YamlFragment {
         if !errors.is_empty() {
             return Err(AddFragmentError {
                 source: self.source,
+                devices: self.devices,
                 kind: FragmentErrorKind::Yaml(errors),
             });
         }
         if documents.len() != 1 {
             return Err(AddFragmentError {
                 source: self.source,
+                devices: self.devices,
                 kind: FragmentErrorKind::DocumentCount(documents.len()),
             });
         }
@@ -106,10 +108,16 @@ impl InventoryFragment for JsonFragment {
     type Value = Value;
 
     fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError> {
-        let value = serde_json::from_str(&self.json).map_err(|error| AddFragmentError {
-            source: self.source.clone(),
-            kind: FragmentErrorKind::Json(error),
-        })?;
+        let value = match serde_json::from_str(&self.json) {
+            Ok(value) => value,
+            Err(error) => {
+                return Err(AddFragmentError {
+                    source: self.source,
+                    devices: self.devices,
+                    kind: FragmentErrorKind::Json(error),
+                });
+            }
+        };
         Ok(ParsedFragment {
             value,
             source: self.source,

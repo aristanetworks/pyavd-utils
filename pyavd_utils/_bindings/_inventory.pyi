@@ -6,24 +6,25 @@ from collections.abc import Sequence
 from typing import Literal
 
 from pyavd_utils.validation import Configuration as _Configuration
-from pyavd_utils.validation import ValidationResult as _ValidationResult
-from pyavd_utils.validation import Violation as _Violation
+from pyavd_utils.validation import SourceSpan as _SourceSpan
 
 class FragmentError(ValueError):
     """A fragment could not be parsed or did not contain a single mapping."""
 
-    source: str
-    """Opaque caller-provided source identifier."""
-    violations: list[_Violation]
-    """YAML parser findings, with spans in the original uncompressed UTF-8 text."""
+    issues: list[ValidationIssue]
+    """Issues that prevented adding the fragment."""
 
-class FragmentDiagnostic:
-    """Conformance findings for a fragment and the devices they apply to."""
+class ValidationIssue:
+    """One input issue and the devices it affects."""
 
-    source: str
+    severity: Literal["error", "warning"]
+    kind: Literal["invalid_input", "deprecation", "ignored_eos_config_key", "internal"]
     devices: list[str]
-    stage: Literal["selectors", "full"]
-    result: _ValidationResult
+    path: list[str]
+    message: str
+    source: str | None
+    span: _SourceSpan | None
+    """Byte range in the uncompressed UTF-8 input, when available."""
 
 class AvdDesignInventory:
     """An inventory that owns parsed YAML fragments and validated inputs in Rust."""
@@ -57,7 +58,5 @@ class AvdDesignInventory:
 
         Returns `None` for an unknown device or if any validation error blocked the inventory.
         """
-    def fragment_diagnostics(self) -> list[FragmentDiagnostic]:
-        """After resolving, return conformance findings grouped by fragment and affected devices."""
-    def consistency_for_device(self, device: str) -> _ValidationResult | None:
-        """Return the device's post-merge findings, if the inventory reached consistency validation."""
+    def validation_issues(self) -> list[ValidationIssue]:
+        """After resolving, return errors and warnings with their affected devices."""

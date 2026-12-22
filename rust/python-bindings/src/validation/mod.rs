@@ -12,10 +12,7 @@ pub(crate) use _validation::first_input_diagnostic_as_pyerr;
 pub(crate) mod _validation {
     use ::validation::StoreValidate as _;
     use ::validation::StoreValidateInput as _;
-    use ::validation::feedback::ErrorIssue;
-    use ::validation::feedback::Feedback;
     use ::validation::feedback::InputDiagnostic;
-    use ::validation::feedback::WarningIssue;
     use avdschema::SchemaName;
     use avdschema::Store;
     use avdschema::StoreSource;
@@ -162,34 +159,26 @@ pub(crate) mod _validation {
             value: ::validation::ValidationResult,
             schema_name: SchemaName,
         ) -> PyResult<ValidationResult> {
-            let mut value = value;
-            let resolved_root_keys = if schema_name == SchemaName::AvdDesign {
-                Some(Py::new(
-                    py,
-                    ResolvedRootKeys::from(std::mem::take(&mut value.resolved_root_keys)),
-                )?)
-            } else {
-                None
-            };
-            Self::from_findings(value.errors, value.warnings, resolved_root_keys)
-        }
-
-        pub(crate) fn from_findings(
-            errors: Vec<Feedback<ErrorIssue>>,
-            warnings: Vec<Feedback<WarningIssue>>,
-            resolved_root_keys: Option<Py<ResolvedRootKeys>>,
-        ) -> PyResult<Self> {
-            let mut result = Self {
-                resolved_root_keys,
+            let mut result = ValidationResult {
+                resolved_root_keys: if schema_name == SchemaName::AvdDesign {
+                    Some(Py::new(
+                        py,
+                        ResolvedRootKeys::from(value.resolved_root_keys),
+                    )?)
+                } else {
+                    None
+                },
                 violations: Vec::new(),
                 deprecations: Vec::new(),
                 ignored_eos_config_keys: Vec::new(),
             };
-            for feedback in errors {
+            for feedback in value.errors {
                 let source = feedback.source;
                 let span = feedback.span.map(SourceSpan::from);
                 match feedback.issue {
-                    ErrorIssue::Violation(::validation::feedback::Violation::Removed(removed)) => {
+                    ::validation::feedback::ErrorIssue::Violation(
+                        ::validation::feedback::Violation::Removed(removed),
+                    ) => {
                         let message = removed.to_string();
                         let path: Vec<String> = feedback.path.into();
                         result.violations.push(Violation {
@@ -210,7 +199,7 @@ pub(crate) mod _validation {
                             upgrade_handler: removed.upgrade_handler,
                         });
                     }
-                    ErrorIssue::Violation(violation) => {
+                    ::validation::feedback::ErrorIssue::Violation(violation) => {
                         result.violations.push(Violation {
                             message: violation.to_string(),
                             path: feedback.path.into(),
@@ -218,18 +207,18 @@ pub(crate) mod _validation {
                             span,
                         });
                     }
-                    ErrorIssue::InternalError { message } => {
+                    ::validation::feedback::ErrorIssue::InternalError { message } => {
                         return Err(PyRuntimeError::new_err(format!(
                             "Error occurred during validation: {message}"
                         )));
                     }
                 }
             }
-            for feedback in warnings {
+            for feedback in value.warnings {
                 let source = feedback.source;
                 let span = feedback.span.map(SourceSpan::from);
                 match feedback.issue {
-                    WarningIssue::Deprecated(deprecated) => {
+                    ::validation::feedback::WarningIssue::Deprecated(deprecated) => {
                         result.deprecations.push(Deprecation {
                             message: deprecated.to_string(),
                             path: feedback.path.into(),
@@ -242,7 +231,7 @@ pub(crate) mod _validation {
                             upgrade_handler: None,
                         });
                     }
-                    WarningIssue::IgnoredEosConfigKey(ignored) => {
+                    ::validation::feedback::WarningIssue::IgnoredEosConfigKey(ignored) => {
                         result.ignored_eos_config_keys.push(IgnoredEosConfigKey {
                             message: ignored.to_string(),
                             path: feedback.path.into(),
