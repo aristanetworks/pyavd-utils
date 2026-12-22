@@ -66,6 +66,21 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
+name = "avd-inventory"
+version = "0.0.15"
+dependencies = [
+ "avdschema",
+ "indexmap 2.15.0",
+ "rayon",
+ "schema-data",
+ "schema-merge",
+ "serde",
+ "serde_json",
+ "validation",
+ "yaml-parser",
+]
+
+[[package]]
 name = "avd-lsp-support"
 version = "0.0.15"
 dependencies = [
@@ -1196,6 +1211,19 @@ version = "0.0.15"
 dependencies = [
  "ordermap",
  "serde_json",
+]
+
+[[package]]
+name = "schema-merge"
+version = "0.0.15"
+dependencies = [
+ "avdschema",
+ "codspeed-criterion-compat",
+ "derive_more",
+ "schema-data",
+ "serde_json",
+ "validation",
+ "yaml-parser",
 ]
 
 [[package]]

@@ -50,7 +50,7 @@ pub(crate) fn validate_item_conformance<V: ValidatableValue>(
 /// Check resolved collection bounds and all enabled uniqueness constraints.
 ///
 /// The combined walker calls this before visiting items, preserving legacy raw-value
-/// comparisons and diagnostic order. A future staged caller supplies conforming input.
+/// comparisons and diagnostic order. The standalone pass supplies conforming input.
 pub(crate) fn validate_consistency<'a, V: ValidatableValue, S: ValidatableSequence<'a>>(
     schema: ListView<'_>,
     value: &V,
@@ -224,6 +224,7 @@ mod tests {
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec![].into(),
                 span: None,
@@ -262,6 +263,7 @@ mod tests {
             ctx.result.errors,
             vec![
                 Feedback {
+                    contributing_locations: Vec::new(),
                     source: None,
                     path: vec!["0".into()].into(),
                     span: None,
@@ -272,6 +274,7 @@ mod tests {
                     .into()
                 },
                 Feedback {
+                    contributing_locations: Vec::new(),
                     source: None,
                     path: vec!["1".into()].into(),
                     span: None,
@@ -303,6 +306,7 @@ mod tests {
         assert_eq!(
             ctx.result.infos,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec!["0".into()].into(),
                 span: None,
@@ -317,6 +321,7 @@ mod tests {
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec!["1".into()].into(),
                 span: None,
@@ -356,6 +361,7 @@ mod tests {
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec![].into(),
                 span: None,
@@ -393,6 +399,7 @@ mod tests {
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec![].into(),
                 span: None,
@@ -450,6 +457,7 @@ mod tests {
         assert_eq!(
             ctx.result.errors,
             vec![Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec!["0".into()].into(),
                 span: None,
@@ -482,6 +490,7 @@ mod tests {
             ctx.result.errors,
             vec![
                 Feedback {
+                    contributing_locations: Vec::new(),
                     source: None,
                     path: vec!["0".into(), "foo".into()].into(),
                     span: None,
@@ -493,6 +502,7 @@ mod tests {
                     .into()
                 },
                 Feedback {
+                    contributing_locations: Vec::new(),
                     source: None,
                     path: vec!["2".into(), "foo".into()].into(),
                     span: None,
@@ -571,6 +581,7 @@ mod tests {
             ctx.result.errors,
             vec![
                 Feedback {
+                    contributing_locations: Vec::new(),
                     source: None,
                     path: vec!["0".into(), "aliases".into(), "0".into(), "name".into()].into(),
                     span: None,
@@ -583,6 +594,7 @@ mod tests {
                     .into()
                 },
                 Feedback {
+                    contributing_locations: Vec::new(),
                     source: None,
                     path: vec!["1".into(), "aliases".into(), "0".into(), "name".into()].into(),
                     span: None,
