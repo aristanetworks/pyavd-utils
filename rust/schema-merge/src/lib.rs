@@ -134,7 +134,7 @@ pub enum ListMerge {
     Append,
     /// Prepend unmatched incoming items.
     Prepend,
-    /// Append incoming items absent from the base (`append_rp`).
+    /// Append incoming items absent from the growing result, preserving base duplicates.
     AppendUnique,
     /// Prepend incoming items, removing equivalent base items (`prepend_rp`).
     PrependUnique,
@@ -555,10 +555,10 @@ fn merge_sequence<V: MergeableValue, S: MergeSchema>(
             base = unmatched;
         }
         ListMerge::AppendUnique => {
-            // AVD's append_rp compares against the original base, retaining repeated next items.
-            let identities: HashSet<_> = base.iter().map(|item| item.value().identity()).collect();
+            let mut identities: HashSet<_> =
+                base.iter().map(|item| item.value().identity()).collect();
             base.extend(unmatched.into_iter().filter(|item| {
-                is_duplicate_match(item) || !identities.contains(&item.value().identity())
+                is_duplicate_match(item) || identities.insert(item.value().identity())
             }));
         }
         ListMerge::PrependUnique => {

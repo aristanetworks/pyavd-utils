@@ -74,15 +74,17 @@ only, including recursive calls. The value may be an owned backend tree or a
 - `ListMerge::KeepMerge` merges matching primary keys but ignores unmatched incoming
   items. This matches the raw-data AVD Python merger's `list_merge="keep"` with a
   schema. Without a primary key it retains the complete base list.
-- `Append` / `Prepend` retain all unmatched items. `AppendUnique` (`append_rp`)
-  appends incoming items absent from the base. `PrependUnique` (`prepend_rp`)
-  prepends incoming items and removes equivalent base items. Duplicates within
-  the incoming list remain, matching Python's strategies.
+- `Append` / `Prepend` retain all unmatched items. `AppendUnique` appends incoming
+  items absent from the growing result, preserving existing base duplicates and
+  retaining the first new occurrence with its provenance. This matches the typed
+  AVD model's `append_unique`; the raw Python merger's `append_rp` instead retains
+  duplicates within the incoming list. `PrependUnique` (`prepend_rp`) prepends
+  incoming items and removes equivalent base items, retaining incoming duplicates.
 - Present null primary keys match; missing primary keys use the ordinary list strategy.
 - Incoming items match only the original base list. After the first incoming match
   for a primary key, later declarations remain separate for validation, including
-  with `KeepMerge` and the unique-list strategies. Unmatched duplicates also remain
-  unless the list strategy discards unmatched items.
+  with `KeepMerge` and the unique-list strategies. Unmatched items follow the
+  configured list strategy, including deduplication with `AppendUnique`.
 - `allow_duplicate_primary_key` does not disable merging, matching AVD's Python merger.
 - `merge_borrowed` retains immutable inputs. `merge` consumes its inputs and returns
   the resulting root, including scalar replacements and root lists. Both use the

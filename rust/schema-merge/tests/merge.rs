@@ -253,15 +253,14 @@ mod tests {
     }
 
     #[test]
-    fn list_strategies_match_avd_python() {
-        // append_rp compares against base only; it does not remove duplicates inside next.
+    fn list_strategies_preserve_expected_membership_and_order() {
         for (strategy, expected) in [
             (ListMerge::Replace, json!([2, 3, 3])),
             (ListMerge::Keep, json!([1, 2, 2])),
             (ListMerge::KeepMerge, json!([1, 2, 2])),
             (ListMerge::Append, json!([1, 2, 2, 2, 3, 3])),
             (ListMerge::Prepend, json!([2, 3, 3, 1, 2, 2])),
-            (ListMerge::AppendUnique, json!([1, 2, 2, 3, 3])),
+            (ListMerge::AppendUnique, json!([1, 2, 2, 3])),
             (ListMerge::PrependUnique, json!([2, 3, 3, 1])),
         ] {
             check(
@@ -273,6 +272,62 @@ mod tests {
                 },
                 json!({"plain": expected}),
             );
+        }
+    }
+
+    #[test]
+    fn append_unique_checks_incoming_items_against_the_growing_result() {
+        for base in [json!([]), json!([{"id": 1}, {"id": 1}])] {
+            let mut expected = base.clone();
+            expected
+                .as_array_mut()
+                .unwrap()
+                .extend([json!({"id": 2, "values": [1, 2]}), json!([3, 4])]);
+            check(
+                base,
+                json!([
+                    {"id": 2, "values": [1, 2]},
+                    [3, 4],
+                    {"values": [1, 2], "id": 2},
+                    [3, 4]
+                ]),
+                MergeOptions {
+                    list_merge: ListMerge::AppendUnique,
+                    ..MergeOptions::default()
+                },
+                expected,
+            );
+        }
+
+        let base = yaml("- # base\n  a\n- # base duplicate\n  a\n", "base");
+        let next = yaml(
+            "- # already present\n  a\n- # first new item\n  c\n- # duplicate new item\n  c\n",
+            "next",
+        );
+        let base_items = base.as_sequence().unwrap();
+        let next_items = next.as_sequence().unwrap();
+        let expected_items = [&base_items[0], &base_items[1], &next_items[1]];
+        let options = MergeOptions {
+            list_merge: ListMerge::AppendUnique,
+            ..MergeOptions::default()
+        };
+        let owned = merge(base.clone(), [next.clone()], &NoSchema, options).unwrap();
+        let owned_items = owned.as_sequence().unwrap();
+        assert_eq!(owned_items.len(), expected_items.len());
+        for (actual, expected) in owned_items.iter().zip(expected_items) {
+            assert_eq!(actual, expected);
+        }
+        let borrowed = merge_borrowed(&base, [&next], &NoSchema, options).unwrap();
+        let schema_merge::MergedSequence::Expanded(items) = borrowed.as_sequence().unwrap() else {
+            panic!("expected expanded sequence")
+        };
+        assert_eq!(items.len(), expected_items.len());
+        for (actual, expected) in items.iter().zip(expected_items) {
+            // Keep the first occurrence's item and value metadata, including comments.
+            assert!(std::ptr::eq(actual.original().unwrap(), expected));
+            let value = schema_merge::MergeableItem::value(actual);
+            assert_eq!(value.source(), expected.node.source.as_ref());
+            assert_eq!(value.source_span(), expected.node.source_span());
         }
     }
 
