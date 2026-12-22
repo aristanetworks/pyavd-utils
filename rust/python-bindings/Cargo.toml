@@ -17,6 +17,7 @@ criterion = { workspace = true }
 test_schema_store = { path = "../test_schema_store" }
 
 [dependencies]
+avd-inventory = { path = "../avd-inventory" }
 derive_more = { workspace = true, features = ["from"] }
 avdschema = { path = "../avdschema", default-features = false, features = [
     "mmap",
@@ -27,6 +28,8 @@ log = { workspace = true }
 passwords = { path = "../passwords", default-features = false, optional = true }
 pyo3 = { workspace = true, features = ["abi3-py311"] }
 pyo3-log = { workspace = true }
+schema-merge = { path = "../schema-merge" }
+self_cell = { workspace = true }
 serde_json = { workspace = true, features = [
     "arbitrary_precision",
     "preserve_order",
