@@ -64,8 +64,10 @@ conformance error blocks full merging, including when a later fragment would hav
 replaced the invalid value. `fragment_diagnostics` identifies the pass, fragment,
 affected devices, and original source locations. A successful selector pass's
 findings are reported by full-fragment conformance, which visits the selector
-fields again. Schema lookup, merge, worker, and encoding failures return
-`ValidationError`.
+fields again. `AvdDesignOutput::validation_issues` reports validation errors and
+warnings in a common format with an affected device list for each issue.
+`AddFragmentError::validation_issues` reports rejected fragments in the same
+format. Schema lookup, merge, worker, and encoding failures return `ValidationError`.
 
 `merge_and_validate` consumes the inventory and returns owned JSON and
 findings. For `SchemaName::AvdDesign`, it uses the stages above. Fragment findings

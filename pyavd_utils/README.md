@@ -35,9 +35,9 @@ in Rust. `resolve` seals the inventory and runs fragment conformance, merging,
 and post-merge consistency checks.
 
 `inputs_for_device` encodes one validated result as JSON on request. The merged
-values stay in Rust. If any validation error blocks the inventory,
-`fragment_diagnostics` and `consistency_for_device` provide findings, including
-YAML sources and spans where available.
+values stay in Rust. `validation_issues` returns errors and warnings with the
+affected devices, YAML sources, and spans where available. When `add_fragment`
+raises `FragmentError`, the exception's `issues` use the same format.
 
 ## Runtime structure
 

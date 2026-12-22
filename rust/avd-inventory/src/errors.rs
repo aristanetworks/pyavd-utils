@@ -16,6 +16,8 @@ use yaml_parser::ParseError;
 pub struct AddFragmentError {
     /// Source identifier supplied with the rejected fragment.
     pub source: Arc<str>,
+    /// Devices that would have received the rejected fragment.
+    pub devices: Vec<String>,
     /// Reason the fragment was rejected.
     pub kind: FragmentErrorKind,
 }
@@ -35,8 +37,13 @@ pub enum FragmentErrorKind {
 
 impl fmt::Display for AddFragmentError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Fragment '{}': ", self.source)?;
-        match &self.kind {
+        write!(f, "Fragment '{}': {}", self.source, self.kind)
+    }
+}
+
+impl fmt::Display for FragmentErrorKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
             FragmentErrorKind::Yaml(errors) => write!(f, "{} YAML parser error(s)", errors.len()),
             FragmentErrorKind::Json(error) => write!(f, "{error}"),
             FragmentErrorKind::DocumentCount(count) => {

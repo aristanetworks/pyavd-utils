@@ -38,13 +38,11 @@ pub(crate) mod _inventory {
     use std::num::NonZeroUsize;
 
     use avd_inventory::AddFragmentError;
-    use avd_inventory::FragmentErrorKind;
-    use avd_inventory::FragmentPass;
     use avd_inventory::InventoryFragment as _;
+    use avd_inventory::ValidationIssue as InventoryIssue;
     use avd_inventory::ValidationOptions;
     use avdschema::SchemaName;
     use pyo3::Bound;
-    use pyo3::Py;
     use pyo3::PyErr;
     use pyo3::PyResult;
     use pyo3::Python;
@@ -67,8 +65,6 @@ pub(crate) mod _inventory {
     use crate::schema_store::get_store;
     use crate::validation::_validation::Configuration;
     use crate::validation::_validation::SourceSpan;
-    use crate::validation::_validation::ValidationResult;
-    use crate::validation::_validation::Violation;
 
     create_exception!(
         pyavd_utils.inventory,
@@ -88,13 +84,46 @@ pub(crate) mod _inventory {
         Resolved(ResolvedInventoryCell),
     }
 
-    /// Findings from conforming one fragment for the affected devices.
-    #[pyclass(frozen, get_all, module = "pyavd_utils.inventory")]
-    pub(crate) struct FragmentDiagnostic {
-        pub source: String,
-        pub devices: Vec<String>,
-        pub stage: &'static str,
-        pub result: Py<ValidationResult>,
+    /// One input issue and the devices it affects.
+    #[pyclass(frozen, module = "pyavd_utils.inventory")]
+    pub(crate) struct ValidationIssue(InventoryIssue);
+
+    #[pymethods]
+    impl ValidationIssue {
+        #[getter]
+        fn severity(&self) -> &'static str {
+            self.0.severity.as_str()
+        }
+
+        #[getter]
+        fn kind(&self) -> &'static str {
+            self.0.kind.as_str()
+        }
+
+        #[getter]
+        fn devices(&self) -> Vec<String> {
+            self.0.devices.to_vec()
+        }
+
+        #[getter]
+        fn path(&self) -> Vec<String> {
+            self.0.path.clone()
+        }
+
+        #[getter]
+        fn message(&self) -> &str {
+            &self.0.message
+        }
+
+        #[getter]
+        fn source(&self) -> Option<&str> {
+            self.0.source.as_deref()
+        }
+
+        #[getter]
+        fn span(&self) -> Option<SourceSpan> {
+            self.0.span.clone().map(SourceSpan::from)
+        }
     }
 
     /// Collect, merge, and validate YAML fragments in AVD Design inventory order.
@@ -186,42 +215,13 @@ pub(crate) mod _inventory {
             })
         }
 
-        /// Return fragment conformance findings grouped by fragment and affected devices.
-        fn fragment_diagnostics(&self, py: Python<'_>) -> PyResult<Vec<FragmentDiagnostic>> {
-            resolved_inventory(&self.state)?
-                .fragment_diagnostics()
-                .iter()
-                .map(|diagnostic| {
-                    let result = ValidationResult::from_findings(
-                        diagnostic.result.errors.clone(),
-                        diagnostic.result.warnings.clone(),
-                        None,
-                    )?;
-                    Ok(FragmentDiagnostic {
-                        source: diagnostic.source.to_string(),
-                        devices: diagnostic.devices.clone(),
-                        stage: match diagnostic.pass {
-                            FragmentPass::Selectors => "selectors",
-                            FragmentPass::Full => "full",
-                        },
-                        result: Py::new(py, result)?,
-                    })
-                })
-                .collect()
-        }
-
-        /// Return post-merge findings for a device if the inventory reached consistency validation.
-        fn consistency_for_device(&self, device: &str) -> PyResult<Option<ValidationResult>> {
-            resolved_inventory(&self.state)?
-                .consistency_for_device(device)
-                .map(|result| {
-                    ValidationResult::from_findings(
-                        result.errors.clone(),
-                        result.warnings.clone(),
-                        None,
-                    )
-                })
-                .transpose()
+        /// Return the inventory's validation errors and warnings after resolving.
+        fn validation_issues(&self) -> PyResult<Vec<ValidationIssue>> {
+            Ok(resolved_inventory(&self.state)?
+                .validation_issues()
+                .into_iter()
+                .map(ValidationIssue)
+                .collect())
         }
     }
 
@@ -258,30 +258,12 @@ pub(crate) mod _inventory {
 
     fn fragment_error(py: Python<'_>, failure: AddFragmentError) -> PyErr {
         let exception = FragmentError::new_err(failure.to_string());
-        let source = failure.source.to_string();
-        let violations: Vec<_> = match failure.kind {
-            FragmentErrorKind::Yaml(errors) => errors
-                .into_iter()
-                .map(|error| {
-                    let span = error.span.to_range();
-                    Violation {
-                        message: error.kind.to_string(),
-                        path: Vec::new(),
-                        source: Some(source.clone()),
-                        span: Some(SourceSpan {
-                            start: span.start,
-                            end: span.end,
-                        }),
-                    }
-                })
-                .collect(),
-            _ => Vec::new(),
-        };
-        let value = exception.value(py);
-        match value
-            .setattr("source", source)
-            .and_then(|()| value.setattr("violations", violations))
-        {
+        let issues: Vec<_> = failure
+            .validation_issues()
+            .into_iter()
+            .map(ValidationIssue)
+            .collect();
+        match exception.value(py).setattr("issues", issues) {
             Ok(()) => exception,
             Err(error) => error,
         }

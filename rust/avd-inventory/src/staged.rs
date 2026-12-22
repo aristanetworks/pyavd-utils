@@ -28,9 +28,11 @@ use crate::DeviceOutput;
 use crate::FragmentId;
 use crate::InventoryFragment;
 use crate::ValidationError;
+use crate::ValidationIssue;
 use crate::ValidationOptions;
 use crate::graph::MergeGraph;
 use crate::graph::StepId;
+use crate::issues::append_issues;
 use crate::phases::Inputs;
 use crate::phases::map_ordered;
 
@@ -97,6 +99,40 @@ impl<'input, V: schema_merge::MergeBackend> AvdDesignOutput<'input, V> {
     pub fn consistency_for_device(&self, device: &str) -> Option<&ValidationResult> {
         let inputs = self.inputs.as_ref()?;
         inputs.results.get(inputs.data.devices.get(device)?)
+    }
+
+    /// Report validation issues for the entire inventory in a common format.
+    ///
+    /// Each issue lists the devices affected by the same fragment finding or shared
+    /// merged result. Errors and warnings are available even when device inputs are blocked.
+    pub fn validation_issues(&self) -> Vec<ValidationIssue> {
+        let mut issues = Vec::new();
+        for fragment in &self.fragment_diagnostics {
+            append_issues(
+                &mut issues,
+                &fragment.result,
+                &fragment.devices,
+                Some(&fragment.source),
+            );
+        }
+        if let Some(inputs) = &self.inputs {
+            let mut groups = IndexMap::<_, (Vec<String>, &ValidationResult)>::new();
+            for (device, step) in &inputs.data.devices {
+                if let Some(result) = inputs.results.get(step)
+                    && !(result.errors.is_empty() && result.warnings.is_empty())
+                {
+                    groups
+                        .entry(*step)
+                        .or_insert_with(|| (Vec::new(), result))
+                        .0
+                        .push(device.clone());
+                }
+            }
+            for (_, (devices, result)) in groups {
+                append_issues(&mut issues, result, &devices, None);
+            }
+        }
+        issues
     }
 
     #[allow(

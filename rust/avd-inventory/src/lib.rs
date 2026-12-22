@@ -42,6 +42,7 @@
 mod errors;
 mod fragments;
 mod graph;
+mod issues;
 mod json;
 mod phases;
 mod staged;
@@ -59,6 +60,9 @@ pub use fragments::ParsedFragment;
 pub use fragments::YamlFragment;
 use graph::MergeGraph;
 use indexmap::IndexMap;
+pub use issues::IssueKind;
+pub use issues::IssueSeverity;
+pub use issues::ValidationIssue;
 use phases::Inputs;
 use phases::Validated;
 use schema_merge::MergeOptions;
@@ -168,6 +172,7 @@ impl<F: InventoryFragment> Inventory<F> {
         if !parsed.value.is_mapping() {
             return Err(AddFragmentError {
                 source: parsed.source,
+                devices: parsed.devices,
                 kind: FragmentErrorKind::RootNotMapping,
             });
         }
