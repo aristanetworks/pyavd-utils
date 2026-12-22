@@ -1199,6 +1199,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "schema-merge"
+version = "0.0.15"
+dependencies = [
+ "avdschema",
+ "codspeed-criterion-compat",
+ "derive_more",
+ "schema-data",
+ "serde_json",
+ "validation",
+ "yaml-parser",
+]
+
+[[package]]
 name = "schemars"
 version = "1.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
