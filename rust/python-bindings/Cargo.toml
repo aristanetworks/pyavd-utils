@@ -24,7 +24,6 @@ avdschema = { path = "../avdschema", default-features = false, features = [
     "regex-perf",
 ] }
 log = { workspace = true }
-passwords = { path = "../passwords", default-features = false, optional = true }
 pyo3 = { workspace = true, features = ["abi3-py311"] }
 pyo3-log = { workspace = true }
 serde_json = { workspace = true, features = [
@@ -34,12 +33,6 @@ serde_json = { workspace = true, features = [
 validation = { path = "../validation", default-features = false, features = [
     "regex-perf",
 ] }
-
-[features]
-default = ["cbc", "sha512", "simple-7"]
-cbc = ["dep:passwords", "passwords/cbc"]
-sha512 = ["dep:passwords", "passwords/sha512"]
-simple-7 = ["dep:passwords", "passwords/simple-7"]
 
 [lib]
 crate-type = ["cdylib", "lib"]

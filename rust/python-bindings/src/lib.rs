@@ -12,7 +12,6 @@
     reason = "PyO3-facing API names and test assertions mirror the exported Python module contract"
 )]
 
-mod passwords;
 mod schema_store;
 mod validation;
 
@@ -30,8 +29,6 @@ pub mod _bindings {
         Ok(())
     }
 
-    #[pymodule_export]
-    use crate::passwords::_passwords;
     #[pymodule_export]
     use crate::schema_store::_schema_store;
     #[pymodule_export]

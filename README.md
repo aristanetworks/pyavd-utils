@@ -38,7 +38,12 @@ development and build tooling; pyAVD runtime installations do not need it.
 
 ---
 
-Both `pyavd-utils` and `pyavd-utils-gen` require Python 3.11 or later.
+Password helpers are distributed separately as `pyavd-passwords`, which has no Python
+package dependencies. Third-party packages needing only these helpers can depend on
+`pyavd-passwords` and import from `pyavd_passwords`. Existing imports from
+`pyavd_utils.passwords` continue to work through Python re-exports.
+
+All three packages require Python 3.11 or later.
 
 ## Contribution and Development
 
