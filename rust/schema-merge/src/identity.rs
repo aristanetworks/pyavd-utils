@@ -42,7 +42,15 @@ impl SemanticValue {
             YamlValue::Int(value) => {
                 Self(Identity::Integer(value.to_decimal_string().into_owned()))
             }
-            YamlValue::Float(value) => Self(Identity::Float(value.to_bits())),
+            YamlValue::Float(value) => {
+                // YAML float zero has one canonical form, regardless of its parsed sign.
+                let value = f64::from(*value);
+                Self(Identity::Float(if value == 0.0 {
+                    0.0_f64.to_bits()
+                } else {
+                    value.to_bits()
+                }))
+            }
             YamlValue::String(value) => Self::string(value),
             YamlValue::Sequence(items) => Self::sequence(
                 items
