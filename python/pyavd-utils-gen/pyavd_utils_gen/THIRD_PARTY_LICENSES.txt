@@ -520,7 +520,7 @@ MIT License
 Used by:
   - fs4 1.1.1
   - heck 0.5.0
-  - unicode-segmentation 1.13.3
+  - unicode-segmentation 1.14.0
   - unicode-xid 0.2.6
 
 License text:
