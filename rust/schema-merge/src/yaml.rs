@@ -75,7 +75,7 @@ impl<'input> MergeableEntry for MappingPair<'input> {
     type Key = SemanticValue;
 
     fn key(&self) -> Self::Key {
-        (&self.key).into()
+        SemanticValue::yaml_key(&self.key)
     }
 
     fn key_name(&self) -> Option<&str> {

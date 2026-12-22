@@ -172,14 +172,17 @@ already exists, independently of the merged value's metadata. Matched primary-ke
 list items retain the base item's structural metadata; appended/prepended items
 retain their incoming item metadata. Spans, shared `Arc<str>` source identifiers,
 properties, and comments survive without reconstruction from serialized values.
-Duplicate YAML mapping keys remain visible for validation. Non-string YAML keys
-are retained and compared by value, but have no schema path.
+Duplicate YAML mapping keys remain visible for validation. YAML mapping keys retain
+their parsed types when compared: boolean `true`, integer `1`, float `1.0`, and
+string `"1"` are distinct. The same type distinctions apply recursively throughout
+complex keys. Matching retains the original key nodes and their metadata.
+Non-string YAML keys have no schema path.
 
 Metadata-free identities support primary-key indexes and unique-list strategies.
-Dictionary order is ignored; list order is significant. Numeric identities support
-Python equality between booleans, integers, and integral floats without rounding
-large integers through floating point. Identities allocate only for indexed or
-compared values; there is no root snapshot or document-wide prewalk.
+Dictionary order is ignored; list order is significant. Outside YAML mapping keys,
+numeric identities support Python equality between booleans, integers, and integral
+floats without rounding large integers through floating point. Identities allocate
+only for indexed or compared values; there is no root snapshot or document-wide prewalk.
 
 Unlike the Python implementation, `PrependUnique` also handles dictionary/list items,
 and invalid duplicate primary keys in the base do not trigger Python's removal-index

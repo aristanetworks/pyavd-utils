@@ -146,7 +146,7 @@ impl<'input> MergeBackend for Node<'input> {
         }
     }
     fn key_identity(key: &Self::Key) -> SemanticValue {
-        (&key.key).into()
+        SemanticValue::yaml_key(&key.key)
     }
     fn key_source(key: &Self::Key) -> Option<&str> {
         key.key.source.as_deref()

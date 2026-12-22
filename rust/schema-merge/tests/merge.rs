@@ -748,6 +748,106 @@ mod tests {
         assert_eq!(pairs[3].key.source.as_deref(), Some("next"));
     }
 
+    fn check_yaml_key_merge(base_key: &str, next_key: &str, matching: bool) {
+        use schema_merge::MergeableEntry as _;
+        let base = yaml(
+            &format!("_metadata:\n  ? {base_key}\n  : {{old: true}}\n"),
+            "base",
+        );
+        let next = yaml(
+            &format!("_metadata:\n  ? {next_key}\n  : {{new: true}}\n"),
+            "next",
+        );
+        let borrowed = merge_borrowed(&base, [&next], &NoSchema, MergeOptions::default()).unwrap();
+        let owned = merge(
+            base.clone(),
+            [next.clone()],
+            &NoSchema,
+            MergeOptions::default(),
+        )
+        .unwrap();
+        let YamlValue::Mapping(base_pairs) = &base.get("_metadata").unwrap().value else {
+            panic!("expected base mapping");
+        };
+        let YamlValue::Mapping(next_pairs) = &next.get("_metadata").unwrap().value else {
+            panic!("expected next mapping");
+        };
+        let YamlValue::Mapping(owned_pairs) = &owned.get("_metadata").unwrap().value else {
+            panic!("expected merged mapping");
+        };
+        let expected_pairs = if matching {
+            vec![&next_pairs[0]]
+        } else {
+            vec![&base_pairs[0], &next_pairs[0]]
+        };
+        assert_eq!(
+            owned_pairs.len(),
+            expected_pairs.len(),
+            "{base_key} vs {next_key}"
+        );
+        let metadata = borrowed.get("_metadata").unwrap();
+        let mapping = metadata.as_mapping().unwrap();
+        let schema_merge::MergedMapping::Expanded(borrowed_entries) = mapping else {
+            panic!("expected expanded mapping");
+        };
+        assert_eq!(
+            borrowed_entries.len(),
+            expected_pairs.len(),
+            "{base_key} vs {next_key}"
+        );
+        for (index, ((actual, expected), borrowed_pair)) in owned_pairs
+            .iter()
+            .zip(expected_pairs)
+            .zip(mapping.iter())
+            .enumerate()
+        {
+            // Keep the actual typed key and its provenance, including nested key nodes.
+            assert_eq!(actual.key, expected.key);
+            assert_eq!(
+                borrowed_entries[index].key(),
+                schema_merge::MergeableEntry::key(actual)
+            );
+            assert_eq!(borrowed_pair.key_source(), expected.key.source.as_deref());
+            assert_eq!(borrowed_pair.key_span(), expected.key.source_span());
+            let expected_value = if matching {
+                json!({"old": true, "new": true}).to_feedback_value()
+            } else {
+                expected.value.to_feedback_value()
+            };
+            assert_eq!(actual.value.to_feedback_value(), expected_value);
+            assert_eq!(borrowed_pair.value().to_feedback_value(), expected_value);
+        }
+        assert_eq!(borrowed.identity(), owned.identity());
+    }
+
+    #[test]
+    fn yaml_mapping_keys_preserve_types_recursively() {
+        for (base_key, next_key) in [
+            ("true", "1"),
+            ("false", "0"),
+            ("1", "1.0"),
+            ("true", "'true'"),
+            ("1", "'1'"),
+            ("null", "'null'"),
+            ("[true]", "[1]"),
+            ("[[1]]", "[[1.0]]"),
+            ("{true: value}", "{1: value}"),
+            ("{kind: true}", "{kind: 1}"),
+            ("[{kind: [1]}]", "[{kind: [1.0]}]"),
+            ("[one, two]", "[two, one]"),
+        ] {
+            check_yaml_key_merge(base_key, next_key, false);
+        }
+        for (base_key, next_key) in [
+            ("true", "true"),
+            ("1", "0x1"),
+            ("[true, {id: 1.0}]", "[true, {id: 1.0}]"),
+            ("{kind: [true], id: 1}", "{id: 1, kind: [true]}"),
+        ] {
+            check_yaml_key_merge(base_key, next_key, true);
+        }
+    }
+
     #[test]
     fn numeric_identity_matches_python_without_rounding_large_integers() {
         check(

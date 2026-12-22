@@ -8,15 +8,17 @@ use yaml_parser::Value as YamlValue;
 
 /// Metadata-free identity used by the JSON and YAML merge adapters.
 ///
-/// Mapping order is ignored; sequence order is significant. Numeric equality follows Python:
-/// booleans and integral floats compare equal to the corresponding integer. YAML spans, source
-/// identifiers, tags, anchors, and comments do not participate in comparison.
+/// Mapping order is ignored; sequence order is significant. YAML mapping keys retain parsed
+/// types recursively. Other numeric equality follows Python: booleans and integral floats
+/// compare equal to the corresponding integer. YAML spans, source identifiers, tags, anchors,
+/// and comments do not participate in comparison.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct SemanticValue(Identity);
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 enum Identity {
     Null,
+    Bool(bool),
     Integer(String),
     Float(u64),
     String(String),
@@ -30,6 +32,31 @@ impl SemanticValue {
     }
     pub(crate) fn string(value: &str) -> Self {
         Self(Identity::String(value.to_owned()))
+    }
+
+    /// Compare YAML keys without applying Python numeric equality, including inside complex keys.
+    pub(crate) fn yaml_key(value: &Node<'_>) -> Self {
+        match &value.value {
+            YamlValue::Null => Self(Identity::Null),
+            YamlValue::Bool(value) => Self(Identity::Bool(*value)),
+            YamlValue::Int(value) => {
+                Self(Identity::Integer(value.to_decimal_string().into_owned()))
+            }
+            YamlValue::Float(value) => Self(Identity::Float(value.to_bits())),
+            YamlValue::String(value) => Self::string(value),
+            YamlValue::Sequence(items) => Self::sequence(
+                items
+                    .iter()
+                    .map(|item| Self::yaml_key(&item.node))
+                    .collect(),
+            ),
+            YamlValue::Mapping(pairs) => Self::mapping(
+                pairs
+                    .iter()
+                    .map(|pair| (Self::yaml_key(&pair.key), Self::yaml_key(&pair.value)))
+                    .collect(),
+            ),
+        }
     }
 
     fn float(value: f64) -> Self {
@@ -100,7 +127,7 @@ impl From<&Node<'_>> for SemanticValue {
             YamlValue::Mapping(pairs) => Self::mapping(
                 pairs
                     .iter()
-                    .map(|pair| (Self::from(&pair.key), Self::from(&pair.value)))
+                    .map(|pair| (Self::yaml_key(&pair.key), Self::from(&pair.value)))
                     .collect(),
             ),
         }
