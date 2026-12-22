@@ -31,5 +31,5 @@ Type annotations and editor documentation are included with the package.
 From the repository root, run the standalone tests with:
 
 ```bash
-uv run --package pyavd-passwords --group pytest pytest python/pyavd-passwords/tests
+uv run --group pytest pytest python/pyavd-passwords/tests
 ```
