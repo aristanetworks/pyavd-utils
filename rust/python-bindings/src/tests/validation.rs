@@ -27,6 +27,7 @@ fn validation_result_from_validation_result_maps_violation() {
             avdschema::ArchivedSchemaId::List(7_u32.into()),
         )]),
         errors: vec![::validation::feedback::Feedback {
+            contributing_locations: Vec::new(),
             source: Some("fixture-a".into()),
             path: vec!["foo".into()].into(),
             span: Some(::validation::feedback::SourceSpan { start: 3, end: 9 }),
@@ -64,6 +65,7 @@ fn validation_result_from_validation_result_maps_removal_to_violation_and_deprec
         resolved_root_keys: ResolvedRootKeys::default(),
         errors: vec![
             ::validation::feedback::Feedback {
+                contributing_locations: Vec::new(),
                 source: Some("fixture-a".into()),
                 path: vec!["old_key".into()].into(),
                 span: Some(::validation::feedback::SourceSpan { start: 0, end: 7 }),
@@ -79,6 +81,7 @@ fn validation_result_from_validation_result_maps_removal_to_violation_and_deprec
                 .into(),
             },
             ::validation::feedback::Feedback {
+                contributing_locations: Vec::new(),
                 source: None,
                 path: vec!["old_key_without_metadata".into()].into(),
                 span: None,
@@ -95,6 +98,7 @@ fn validation_result_from_validation_result_maps_removal_to_violation_and_deprec
             },
         ],
         warnings: vec![::validation::feedback::Feedback {
+            contributing_locations: Vec::new(),
             source: Some("fixture-b".into()),
             path: vec!["deprecated_key".into()].into(),
             span: Some(::validation::feedback::SourceSpan { start: 8, end: 22 }),
@@ -145,6 +149,7 @@ fn validation_result_from_validation_result_maps_removal_to_violation_and_deprec
 fn ignored_key_response_preserves_source_and_span() {
     let result = ::validation::ValidationResult {
         warnings: vec![::validation::feedback::Feedback {
+            contributing_locations: Vec::new(),
             source: Some("fixture-a".into()),
             path: vec!["ignored".into()].into(),
             span: Some(::validation::feedback::SourceSpan { start: 0, end: 7 }),
@@ -166,6 +171,7 @@ fn validation_result_from_validation_result_internal_error_returns_pyerr() {
     let result = ::validation::ValidationResult {
         resolved_root_keys: ResolvedRootKeys::default(),
         errors: vec![::validation::feedback::Feedback {
+            contributing_locations: Vec::new(),
             source: None,
             path: vec![].into(),
             span: None,
