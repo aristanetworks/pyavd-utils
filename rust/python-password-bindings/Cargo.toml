@@ -1,0 +1,25 @@
+[package]
+name = "python-password-bindings"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+rust-version.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+pyo3-build-config = { workspace = true }
+
+[dependencies]
+passwords = { path = "../passwords", default-features = false, optional = true }
+pyo3 = { workspace = true, features = ["abi3-py311"] }
+
+[features]
+default = ["cbc", "sha512", "simple-7"]
+cbc = ["dep:passwords", "passwords/cbc"]
+sha512 = ["dep:passwords", "passwords/sha512"]
+simple-7 = ["dep:passwords", "passwords/simple-7"]
+
+[lib]
+crate-type = ["cdylib", "lib"]

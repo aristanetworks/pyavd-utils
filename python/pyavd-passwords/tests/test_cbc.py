@@ -7,7 +7,7 @@ from contextlib import nullcontext as does_not_raise
 
 import pytest
 
-from pyavd_utils.passwords import cbc_decrypt, cbc_encrypt, cbc_verify
+from pyavd_passwords import cbc_decrypt, cbc_encrypt, cbc_verify
 
 CBC_ENCRYPT_TEST_DATA = [
     pytest.param(

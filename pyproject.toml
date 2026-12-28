@@ -27,6 +27,7 @@ classifiers = [
 
 keywords = ["pyavd", "pyavd-utils"]
 requires-python = ">=3.11"
+dependencies = ["pyavd-passwords==0.0.15"]
 
 [project.urls]
 homepage = "https://avd.arista.com"
@@ -79,7 +80,10 @@ required-version = ">=0.9.17"
 exclude-newer = "7 days"
 
 [tool.uv.workspace]
-members = ["python/pyavd-utils-gen"]
+members = ["python/pyavd-utils-gen", "python/pyavd-passwords"]
+
+[tool.uv.sources]
+pyavd-passwords = { workspace = true }
 
 # -------------------------------------- #
 # cibuildwheel configuration
@@ -172,7 +176,7 @@ max-statements = 148
 
 [tool.ruff.lint.isort]
 # TODO: check if needed
-known-first-party = ["pyavd_utils", "pyavd_utils_gen"]
+known-first-party = ["pyavd_utils", "pyavd_utils_gen", "pyavd_passwords"]
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -181,7 +185,7 @@ docstring-code-format = true
 exclude = [
   ".github",
 ]
-extraPaths = ["python/pyavd-utils-gen"]
+extraPaths = ["python/pyavd-utils-gen", "python/pyavd-passwords"]
 pythonVersion = "3.11"
 
 reportMissingImports = "error"
@@ -194,6 +198,7 @@ parallel = true
 source = [
   "pyavd_utils",
   "python/pyavd-utils-gen/pyavd_utils_gen",
+  "python/pyavd-passwords/pyavd_passwords",
 ]
 
 [tool.coverage.report]
@@ -298,3 +303,27 @@ serialize = [
 filename = "python/pyavd-utils-gen/pyproject.toml"
 search = 'dependencies = ["pyavd-utils=={current_version}"]'
 replace = 'dependencies = ["pyavd-utils=={new_version}"]'
+
+[[tool.bumpversion.files]]
+filename = "python/pyavd-passwords/pyavd_passwords/__init__.py"
+search = '__version__ = "{current_version}"'
+replace = '__version__ = "{new_version}"'
+parse = """(?x)
+    (?P<major>0|[1-9]\\d*)\\.
+    (?P<minor>0|[1-9]\\d*)\\.
+    (?P<patch>0|[1-9]\\d*)
+    (?:
+        \\.                           # dot separator for pre-release section
+        (?P<pre_l>[a-zA-Z-]+)         # pre-release label
+        (?P<pre_n>0|[1-9]\\d*)        # pre-release version number
+    )?                                # pre-release section is optional
+"""
+serialize = [
+    "{major}.{minor}.{patch}.{pre_l}{pre_n}",
+    "{major}.{minor}.{patch}",
+]
+
+[[tool.bumpversion.files]]
+filename = "pyproject.toml"
+search = 'dependencies = ["pyavd-passwords=={current_version}"]'
+replace = 'dependencies = ["pyavd-passwords=={new_version}"]'

@@ -33,13 +33,13 @@ The package is built around one compiled extension module:
 pyavd_utils/_bindings.cpython-*.so
 ```
 
-That single shared object contains all Rust-backed Python bindings. This keeps
-shared Rust-side process state in one place.
+That shared object contains schema and validation bindings, keeping shared
+Rust-side schema state in one place. Password bindings live in the separate
+`pyavd-passwords` dependency and are re-exported by `pyavd_utils.passwords`.
 
 The extension exposes internal PyO3 submodules as attributes:
 
 ```python
-from pyavd_utils._bindings import _passwords
 from pyavd_utils._bindings import _schema_store
 from pyavd_utils._bindings import _validation
 ```
@@ -54,7 +54,6 @@ The `_bindings/` directory is stub-only:
 ```text
 pyavd_utils/_bindings/
   __init__.pyi
-  _passwords.pyi
   _schema_store.pyi
   _validation.pyi
 ```
@@ -71,13 +70,13 @@ package tree for static analysis.
 Because `_bindings` is not a runtime package, this import form is not supported:
 
 ```python
-from pyavd_utils._bindings._passwords import cbc_encrypt
+from pyavd_utils._bindings._validation import validate_json
 ```
 
 Use attribute-module imports internally instead:
 
 ```python
-from pyavd_utils._bindings import _passwords
+from pyavd_utils._bindings import _validation
 ```
 
 External callers should use the public wrapper modules.

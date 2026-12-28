@@ -25,7 +25,8 @@ passwords["crate passwords"]
 python_bindings["crate python-bindings"]
 python_bindings --->|depends on| avdschema
 python_bindings --->|depends on| validation
-python_bindings --->|depends on| passwords
+python_password_bindings["crate python-password-bindings"]
+python_password_bindings --->|depends on| passwords
 ```
 
 ## Lean avdschema features

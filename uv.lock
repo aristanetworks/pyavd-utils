@@ -13,6 +13,7 @@ exclude-newer-span = "P7D"
 
 [manifest]
 members = [
+    "pyavd-passwords",
     "pyavd-utils",
     "pyavd-utils-gen",
 ]
@@ -448,8 +449,15 @@ wheels = [
 ]
 
 [[package]]
+name = "pyavd-passwords"
+source = { editable = "python/pyavd-passwords" }
+
+[[package]]
 name = "pyavd-utils"
 source = { editable = "." }
+dependencies = [
+    { name = "pyavd-passwords" },
+]
 
 [package.dev-dependencies]
 build-wheel = [
@@ -468,6 +476,7 @@ pytest = [
 ]
 
 [package.metadata]
+requires-dist = [{ name = "pyavd-passwords", editable = "python/pyavd-passwords" }]
 
 [package.metadata.requires-dev]
 build-wheel = [{ name = "cibuildwheel", specifier = "==4.4.0" }]
