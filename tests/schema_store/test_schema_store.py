@@ -7,7 +7,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from pyavd_utils.schema_store import SchemaInfo, SchemaName, get_schema_info, init_store_from_file
+from pyavd_utils.schema_store import (
+    SchemaInfo,
+    SchemaName,
+    ValidationInvalidSchemaNameError,
+    ValidationSchemaPathError,
+    ValidationStoreAlreadyInitializedError,
+    get_schema_info,
+    init_store_from_file,
+)
 from pyavd_utils_gen.schema_store import compile_schema_archive
 
 if TYPE_CHECKING:
@@ -19,7 +27,7 @@ def test_schema_store_init_store_from_file_twice_errors(tmp_path: Path) -> None:
     schema_file = tmp_path / "schemas.json"
     schema_file.write_text("{}", encoding="UTF-8")
 
-    with pytest.raises(RuntimeError, match="Initialization can only happen once"):
+    with pytest.raises(ValidationStoreAlreadyInitializedError, match="Initialization can only happen once"):
         init_store_from_file(schema_file)
 
 
@@ -79,13 +87,13 @@ def test_schema_store_get_schema_info(
 @pytest.mark.usefixtures("init_store")
 @pytest.mark.parametrize("schema_name", [SchemaName.CvDeploy, SchemaName.EosDesignsFactsProtocol])
 def test_schema_store_get_schema_info_unsupported_schema_name_errors(schema_name: SchemaName) -> None:
-    with pytest.raises(RuntimeError, match="not supported"):
+    with pytest.raises(ValidationInvalidSchemaNameError, match="not supported"):
         get_schema_info(schema_name, [])
 
 
 @pytest.mark.usefixtures("init_store")
 def test_schema_store_get_schema_info_invalid_traversal_errors() -> None:
-    with pytest.raises(RuntimeError, match="Data path cannot be traversed through this schema node"):
+    with pytest.raises(ValidationSchemaPathError, match="Data path cannot be traversed through this schema node"):
         get_schema_info(SchemaName.EosConfig, ["hostname", "INVALID"])
 
 

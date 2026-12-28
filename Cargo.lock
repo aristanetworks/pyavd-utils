@@ -992,6 +992,7 @@ dependencies = [
  "avdschema",
  "codspeed-criterion-compat",
  "derive_more",
+ "getrandom",
  "log",
  "passwords",
  "pyo3",

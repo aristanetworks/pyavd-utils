@@ -1,13 +1,47 @@
 # Copyright (c) 2025-2026 Arista Networks, Inc.
 # Use of this source code is governed by the Apache License 2.0
 # that can be found in the LICENSE file.
+import pickle
 from collections.abc import Callable
 from json import dumps
 
 import pytest
 
 from pyavd_utils.schema_store import ResolvedRootKeys, SchemaName
-from pyavd_utils.validation import get_validated_data, validate_json, validate_json_with_adhoc_schema
+from pyavd_utils.validation import (
+    ValidationError,
+    ValidationInvalidAdhocSchemaJsonError,
+    ValidationInvalidJsonDataError,
+    ValidationInvalidSchemaNameError,
+    ValidationStoreAlreadyInitializedError,
+    ValidationStoreLoadError,
+    ValidationStoreLoadIoError,
+    ValidationStoreNotInitializedError,
+    get_validated_data,
+    validate_json,
+    validate_json_with_adhoc_schema,
+)
+
+
+def test_validation_error_hierarchy() -> None:
+    """Test that validation errors inherit from the validation base error."""
+    assert issubclass(ValidationInvalidAdhocSchemaJsonError, ValidationError)
+    assert issubclass(ValidationInvalidJsonDataError, ValidationError)
+    assert issubclass(ValidationInvalidSchemaNameError, ValidationError)
+    assert issubclass(ValidationStoreAlreadyInitializedError, ValidationError)
+    assert issubclass(ValidationStoreLoadError, ValidationError)
+    assert issubclass(ValidationStoreLoadIoError, ValidationStoreLoadError)
+    assert issubclass(ValidationStoreNotInitializedError, ValidationError)
+
+
+def test_validation_error_module_and_pickle() -> None:
+    """Test that validation errors have the public Python module path and can be pickled."""
+    err = ValidationInvalidJsonDataError("boom")
+
+    assert ValidationInvalidJsonDataError.__module__ == "pyavd_utils.validation"
+    unpickled = pickle.loads(pickle.dumps(err))  # noqa: S301
+    assert type(unpickled) is ValidationInvalidJsonDataError
+    assert str(unpickled) == "boom"
 
 
 @pytest.mark.usefixtures("init_store")
@@ -43,6 +77,18 @@ def test_validate_json(schema_name: SchemaName, key: str, prefixes: list[str | i
 
     assert len(validation_result.deprecations) == 0
     assert len(validation_result.ignored_eos_config_keys) == 0
+
+
+@pytest.mark.usefixtures("init_store")
+def test_validate_json_invalid_schema_name_error() -> None:
+    with pytest.raises(ValidationInvalidSchemaNameError, match="Schema name 'eos_designs_facts_protocol' not found"):
+        validate_json("{}", SchemaName.EosDesignsFactsProtocol)
+
+
+@pytest.mark.usefixtures("init_store")
+def test_validate_json_invalid_json_data_error() -> None:
+    with pytest.raises(ValidationInvalidJsonDataError, match="Invalid JSON in data"):
+        validate_json("invalid_json", SchemaName.EosConfig)
 
 
 @pytest.mark.usefixtures("init_store")
@@ -84,7 +130,7 @@ def test_validate_json_with_adhoc_schema_root_properties() -> None:
 
 def test_validate_json_with_adhoc_schema_rejects_unsupported_dynamic_key_source() -> None:
     schema = {"type": "dict", "dynamic_keys": {"unsupported": {"type": "str"}}}
-    with pytest.raises(RuntimeError, match="unsupported"):
+    with pytest.raises(ValidationInvalidAdhocSchemaJsonError, match="unsupported"):
         validate_json_with_adhoc_schema("{}", dumps(schema))
 
 
@@ -114,19 +160,19 @@ def test_validate_json_with_unicode_digit_pattern() -> None:
 
 @pytest.mark.usefixtures("init_store")
 def test_validate_json_with_adhoc_schema_invalid_json() -> None:
-    with pytest.raises(RuntimeError, match="Invalid JSON in data"):
+    with pytest.raises(ValidationInvalidJsonDataError, match="Invalid JSON in data"):
         validate_json_with_adhoc_schema("invalid_json", '{"type": "dict"}')
 
 
 @pytest.mark.usefixtures("init_store")
 def test_validate_json_with_adhoc_schema_invalid_schema() -> None:
-    with pytest.raises(RuntimeError, match="Invalid JSON in adhoc schema"):
+    with pytest.raises(ValidationInvalidAdhocSchemaJsonError, match="Invalid JSON in adhoc schema"):
         validate_json_with_adhoc_schema("{}", '{"tpe": "dict"}')
 
 
 @pytest.mark.usefixtures("init_store")
 def test_validate_json_with_adhoc_schema_rejects_scalar_root() -> None:
-    with pytest.raises(RuntimeError, match="requires a dictionary root"):
+    with pytest.raises(ValidationInvalidAdhocSchemaJsonError, match="requires a dictionary root"):
         validate_json_with_adhoc_schema('"value"', '{"type": "str"}')
 
 
