@@ -401,8 +401,7 @@ impl<'context, 'store> Validator<'context, 'store> {
             let path_key = schema_key.as_deref().unwrap_or(&display_key);
             let input_value_view = pair.value();
             let input_value = input_value_view.borrow();
-            let key_span = pair.key_span();
-            let key_source = pair.key_source();
+            let key_location = (pair.key_span(), pair.key_source());
             state.path.push(path_key.to_owned());
 
             let resolution = if let Some(key) = schema_key.as_deref() {
@@ -420,13 +419,9 @@ impl<'context, 'store> Validator<'context, 'store> {
             };
             let omit_key = omit_unknown && (schema_key.is_none() || resolution.is_none());
             let coerced_value = match resolution {
-                Some(KeyResolution::Schema(key_schema)) => self.visit_key(
-                    key_schema,
-                    input_value,
-                    input,
-                    state,
-                    (key_span, key_source),
-                ),
+                Some(KeyResolution::Schema(key_schema)) => {
+                    self.visit_key(key_schema, input_value, input, state, key_location)
+                }
                 Some(KeyResolution::CustomSchema {
                     schema: key_schema,
                     prefix_length,
@@ -436,11 +431,12 @@ impl<'context, 'store> Validator<'context, 'store> {
                     input_value,
                     input,
                     state,
-                    (key_span, key_source),
+                    key_location,
                     path_key.get(..prefix_length).unwrap_or_default(),
                 ),
                 Some(KeyResolution::UnknownCustomKey) if !prevent_unknown => None,
                 Some(KeyResolution::Invalid | KeyResolution::UnknownCustomKey) => {
+                    let (key_span, key_source) = key_location;
                     self.context.add_error_with_span(
                         state,
                         key_span,
@@ -455,7 +451,7 @@ impl<'context, 'store> Validator<'context, 'store> {
                         schema.dict(),
                         state,
                         path_key,
-                        (key_span, key_source),
+                        key_location,
                         eos_config_schema,
                         self.context,
                     );
