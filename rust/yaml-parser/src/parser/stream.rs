@@ -3,6 +3,7 @@
 // that can be found in the LICENSE file.
 
 use super::Parser;
+use crate::ParseOptions;
 use crate::ast_event::AstEvent;
 use crate::error::ErrorKind;
 use crate::error::ParseError;
@@ -21,6 +22,7 @@ where
         Self {
             events,
             source: None,
+            options: ParseOptions::default(),
             peeked: None,
             events_consumed: 0,
             errors: Vec::new(),
@@ -32,6 +34,12 @@ where
     /// Set the shared source identifier before parsing begins.
     pub(crate) fn with_source(mut self, source: Option<std::sync::Arc<str>>) -> Self {
         self.source = source;
+        self
+    }
+
+    /// Set the AST parsing options before parsing begins.
+    pub(crate) fn with_options(mut self, options: ParseOptions) -> Self {
+        self.options = options;
         self
     }
 

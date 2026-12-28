@@ -10,6 +10,7 @@
 //!
 //! - [`parse`] builds an owned AST with spans, comments, anchors, and tags.
 //! - [`parse_with_source`] also attaches a shared caller-provided source identifier to every node.
+//! - [`parse_with_options`] configures AST parsing with [`ParseOptions`].
 //! - [`ParsedYaml`] owns the input text and retains an AST borrowing from it.
 //! - [`emit_events`] exposes a lower-level event stream for SAX-style consumers.
 //! - [`writer`] and the optional [`serde`] module provide YAML output.
@@ -277,7 +278,28 @@ pub fn parse_with_source(
     input: &str,
     source: Option<std::sync::Arc<str>>,
 ) -> (Stream<'static>, Vec<ParseError>) {
-    let (nodes, errors) = parse_borrowed(input, source);
+    parse_with_options(input, source, ParseOptions::default())
+}
+
+/// Options for parsing YAML into an AST.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ParseOptions {
+    /// Reclaim unused collection capacity as mappings and sequences finish parsing.
+    ///
+    /// This is useful when the AST will be retained. Defaults to `false` to avoid
+    /// extra allocator calls for callers that use the AST briefly.
+    pub compact_collections: bool,
+}
+
+/// Parse YAML into an owned AST with the given options and optional source identifier.
+///
+/// The source identifier has the same behavior as in [`parse_with_source`].
+pub fn parse_with_options(
+    input: &str,
+    source: Option<std::sync::Arc<str>>,
+    options: ParseOptions,
+) -> (Stream<'static>, Vec<ParseError>) {
+    let (nodes, errors) = parse_borrowed(input, source, options);
     (nodes.into_iter().map(Node::into_owned).collect(), errors)
 }
 
@@ -285,6 +307,7 @@ pub fn parse_with_source(
 fn parse_borrowed(
     input: &str,
     source: Option<std::sync::Arc<str>>,
+    options: ParseOptions,
 ) -> (Stream<'_>, Vec<ParseError>) {
     // 1. Create emitter with streaming lexer (lexes on demand, no pre-buffering).
     let mut emitter = emitter::Emitter::new(input);
@@ -294,7 +317,9 @@ fn parse_borrowed(
     let mut all_errors = Vec::new();
     let nodes = {
         let mut ast_emitter = emitter.ast_events();
-        let mut parser = parser::Parser::new(&mut ast_emitter).with_source(source);
+        let mut parser = parser::Parser::new(&mut ast_emitter)
+            .with_source(source)
+            .with_options(options);
         let nodes = parser.parse();
         all_errors.extend(parser.take_errors());
         nodes
