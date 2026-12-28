@@ -38,7 +38,7 @@ jobs:
 
       - name: Install Rust toolchain from rust-toolchain.toml
         run: |
-          rustup show
+          rustup toolchain install --no-self-update
           # Pre-commit builds hook binaries outside the repository's toolchain override.
           rustup default "$(rustup show active-toolchain | cut -d ' ' -f1)"
 
