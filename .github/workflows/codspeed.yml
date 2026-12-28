@@ -11,6 +11,8 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  # Avoid runner-provided toolchains; each hosted job has its own workspace.
+  RUSTUP_HOME: ${{ github.workspace }}/../rustup
   # renovate: datasource=crate depName=cargo-codspeed
   CARGO_CODSPEED_VERSION: "6.1.0"
 
@@ -30,7 +32,7 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install Rust toolchain from rust-toolchain.toml
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - name: Cache Cargo dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:

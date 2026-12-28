@@ -25,6 +25,8 @@ env:
   PY_COLORS: 1
   # rust
   CARGO_TERM_COLOR: always
+  # Avoid runner-provided toolchains; each hosted job has its own workspace.
+  RUSTUP_HOME: ${{ github.workspace }}/../rustup
 
 jobs:
   benchmark_changes:
@@ -85,7 +87,7 @@ jobs:
         with:
           python-version: "3.14"
       - name: Install Rust toolchain from rust-toolchain.toml
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - name: Generate coverage report
         run: |-
           uv sync --locked --all-packages --no-default-groups --group pytest --group coverage
@@ -120,7 +122,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust toolchain from rust-toolchain.toml
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       # This is needed because we have pyo3 tests and our minimum Python version is 3.11.
       # On some test containers (looking at you windows-latest) the included Python is 3.9.
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -170,6 +172,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
+      - name: Install Rust toolchain from rust-toolchain.toml
+        run: rustup toolchain install --no-self-update
       - name: Read the declared minimum Rust version
         id: msrv
         run: |
@@ -182,8 +186,7 @@ jobs:
         env:
           MSRV_TOOLCHAIN: ${{ steps.msrv.outputs.toolchain }}
         run: |
-          rustup show
-          rustup toolchain install "$MSRV_TOOLCHAIN" --profile minimal
+          rustup toolchain install "$MSRV_TOOLCHAIN" --profile minimal --no-self-update
           # The development lock may use newer Rust. Resolve a separate graph with
           # the pinned Cargo so its release-age policy still applies.
           cargo generate-lockfile --config 'resolver.incompatible-rust-versions="fallback"'
@@ -198,7 +201,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Install Rust toolchain from rust-toolchain.toml
-        run: rustup show
+        run: rustup toolchain install --no-self-update
       - name: Install WASM target
         run: rustup target add wasm32-unknown-unknown
       - name: Check lean AVD LSP support build
