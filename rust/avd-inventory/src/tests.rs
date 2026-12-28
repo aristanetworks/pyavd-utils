@@ -13,6 +13,7 @@ use avdschema::SchemaName;
 use avdschema::Store;
 use schema_merge::ListMerge;
 use schema_merge::MergeMode;
+use schema_merge::MergedValue;
 use schema_merge::SameKeyStrategy;
 use serde_json::json;
 use validation::ValidatableSequence as _;
@@ -52,6 +53,31 @@ fn store() -> Store {
         .to_string(),
     )
     .unwrap()
+}
+
+#[test]
+fn yaml_inventory_retains_borrowed_nodes_with_compacted_collections() {
+    let text = "name: leaf1";
+    let mut inventory = Inventory::<YamlFragment>::new();
+    inventory
+        .add_fragment(yaml(text, "base", &["leaf1"]))
+        .unwrap();
+    let inputs = inventory.seal();
+    let root = YamlFragment::root(&inputs.fragments[0].value);
+
+    let default = yaml_parser::ParsedYaml::parse(text.to_owned());
+    let yaml_parser::Value::Mapping(default_pairs) = &default.documents()[0].value else {
+        panic!("expected a mapping");
+    };
+    let yaml_parser::Value::Mapping(pairs) = &root.value else {
+        panic!("expected a mapping");
+    };
+    assert_eq!(pairs.len(), 1);
+    assert!(pairs.capacity() < default_pairs.capacity());
+    assert!(matches!(
+        &pairs[0].value.value,
+        yaml_parser::Value::String(std::borrow::Cow::Borrowed("leaf1"))
+    ));
 }
 
 #[test]
@@ -420,20 +446,26 @@ fn distinct_roots_run_inside_the_requested_worker_pool_and_shared_roots_encode_o
     use std::sync::atomic::AtomicUsize;
     use std::sync::atomic::Ordering;
 
-    use schema_merge::MergedValue;
-
     static ENCODED: AtomicUsize = AtomicUsize::new(0);
     struct TrackedFragment(JsonFragment);
     impl InventoryFragment for TrackedFragment {
-        type Value = serde_json::Value;
-        fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError> {
+        type Storage = serde_json::Value;
+        type Value<'input> = serde_json::Value;
+
+        fn root(storage: &Self::Storage) -> &Self::Value<'_> {
+            JsonFragment::root(storage)
+        }
+
+        fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
             self.0.decode()
         }
         #[allow(
             clippy::panic_in_result_fn,
             reason = "Test adapter asserts its executor before encoding"
         )]
-        fn encode_json(value: &MergedValue<'_, Self::Value>) -> Result<String, serde_json::Error> {
+        fn encode_json(
+            value: &MergedValue<'_, Self::Value<'_>>,
+        ) -> Result<String, serde_json::Error> {
             assert!(rayon::current_thread_index().is_some());
             assert_eq!(rayon::current_num_threads(), 2);
             ENCODED.fetch_add(1, Ordering::Relaxed);
@@ -621,14 +653,19 @@ fn avd_design_store() -> Store {
 struct CountedYaml(YamlFragment, Arc<std::sync::atomic::AtomicUsize>);
 
 impl InventoryFragment for CountedYaml {
-    type Value = <YamlFragment as InventoryFragment>::Value;
+    type Storage = <YamlFragment as InventoryFragment>::Storage;
+    type Value<'input> = <YamlFragment as InventoryFragment>::Value<'input>;
 
-    fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError> {
+    fn root(storage: &Self::Storage) -> &Self::Value<'_> {
+        YamlFragment::root(storage)
+    }
+
+    fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
         self.1.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         self.0.decode()
     }
 
-    fn encode_json(value: &MergedValue<'_, Self::Value>) -> Result<String, serde_json::Error> {
+    fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error> {
         YamlFragment::encode_json(value)
     }
 }

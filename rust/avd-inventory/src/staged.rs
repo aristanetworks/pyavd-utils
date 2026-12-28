@@ -235,10 +235,7 @@ pub(crate) fn resolve_avd_design<'input, F: InventoryFragment>(
     inputs: &'input Inputs<F>,
     root: AvdDesignRootView<'_>,
     options: &ValidationOptions,
-) -> Result<AvdDesignOutput<'input, F::Value>, ValidationError>
-where
-    for<'a> MergedValue<'a, F::Value>: Send + Sync,
-{
+) -> Result<AvdDesignOutput<'input, F::Value<'input>>, ValidationError> {
     let active: IndexSet<_> = inputs
         .graph
         .steps
@@ -341,10 +338,7 @@ fn merge_full_fragments<'input, F: InventoryFragment>(
     resolver_for: impl Fn(&str) -> ResolverId,
     resolvers: &IndexSet<RootKeyResolver<'_, '_>>,
     options: &ValidationOptions,
-) -> Result<FullPassOutput<'input, F::Value>, ValidationError>
-where
-    for<'a> MergedValue<'a, F::Value>: Send + Sync,
-{
+) -> Result<FullPassOutput<'input, F::Value<'input>>, ValidationError> {
     let work: IndexSet<_> = graph
         .steps
         .iter()
@@ -437,20 +431,17 @@ fn validate_fragments<'input, F: InventoryFragment, C: Send + Copy>(
     options: &ValidationOptions,
     validate: impl Fn(
         C,
-        &MergedValue<'input, F::Value>,
-    ) -> ValidationOutput<MergedValue<'input, F::Value>>
+        &MergedValue<'input, F::Value<'input>>,
+    ) -> ValidationOutput<MergedValue<'input, F::Value<'input>>>
     + Send
     + Sync,
-) -> Result<Vec<FragmentResult<'input, F::Value, C>>, ValidationError>
-where
-    MergedValue<'input, F::Value>: Send,
-{
+) -> Result<Vec<FragmentResult<'input, F::Value<'input>, C>>, ValidationError> {
     let values = requests
         .into_iter()
         .map(|(id, context)| {
             (
                 (id, context),
-                MergedValue::new(&inputs.fragments[id.0].value),
+                MergedValue::new(F::root(&inputs.fragments[id.0].value)),
             )
         })
         .collect();

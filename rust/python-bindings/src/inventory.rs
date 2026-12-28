@@ -17,7 +17,7 @@ use self_cell::self_cell;
 
 type YamlInventory = Inventory<YamlFragment>;
 type ResolvedInventory<'input> =
-    AvdDesignOutput<'input, <YamlFragment as InventoryFragment>::Value>;
+    AvdDesignOutput<'input, <YamlFragment as InventoryFragment>::Value<'input>>;
 
 // The merged values borrow the parsed fragments. Keep both together for the lifetime
 // of the Python handle so creating it does not copy or encode the merged data.
@@ -25,7 +25,7 @@ self_cell!(
     struct ResolvedInventoryCell {
         owner: YamlInventory,
 
-        #[covariant]
+        #[not_covariant]
         dependent: ResolvedInventory,
     }
 
@@ -58,7 +58,6 @@ pub(crate) mod _inventory {
     use schema_merge::MergeMode;
     use schema_merge::MergeOptions;
 
-    use super::ResolvedInventory;
     use super::ResolvedInventoryCell;
     use super::YamlFragment;
     use super::YamlInventory;
@@ -195,7 +194,7 @@ pub(crate) mod _inventory {
                     }
                 }
             })?;
-            let ok = !resolved.borrow_dependent().has_errors();
+            let ok = resolved.with_dependent(|_, output| !output.has_errors());
             self.state = InventoryState::Resolved(resolved);
             Ok(ok)
         }
@@ -205,10 +204,12 @@ pub(crate) mod _inventory {
         fn inputs_for_device(&self, py: Python<'_>, device: &str) -> PyResult<Option<String>> {
             let resolved = resolved_inventory(&self.state)?;
             py.detach(|| {
-                resolved
-                    .inputs_for_device(device)
-                    .map(YamlFragment::encode_json)
-                    .transpose()
+                resolved.with_dependent(|_, output| {
+                    output
+                        .inputs_for_device(device)
+                        .map(YamlFragment::encode_json)
+                        .transpose()
+                })
             })
             .map_err(|error| {
                 PyRuntimeError::new_err(format!("Could not encode device inputs: {error}"))
@@ -217,17 +218,21 @@ pub(crate) mod _inventory {
 
         /// Return the inventory's validation errors and warnings after resolving.
         fn validation_issues(&self) -> PyResult<Vec<ValidationIssue>> {
-            Ok(resolved_inventory(&self.state)?
-                .validation_issues()
-                .into_iter()
-                .map(ValidationIssue)
-                .collect())
+            Ok(
+                resolved_inventory(&self.state)?.with_dependent(|_, output| {
+                    output
+                        .validation_issues()
+                        .into_iter()
+                        .map(ValidationIssue)
+                        .collect()
+                }),
+            )
         }
     }
 
-    fn resolved_inventory(state: &InventoryState) -> PyResult<&ResolvedInventory<'_>> {
+    fn resolved_inventory(state: &InventoryState) -> PyResult<&ResolvedInventoryCell> {
         match state {
-            InventoryState::Resolved(resolved) => Ok(resolved.borrow_dependent()),
+            InventoryState::Resolved(resolved) => Ok(resolved),
             InventoryState::Collecting(_) => {
                 Err(PyRuntimeError::new_err("Resolve the inventory first."))
             }

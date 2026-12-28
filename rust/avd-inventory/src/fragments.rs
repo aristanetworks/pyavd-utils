@@ -9,6 +9,8 @@ use schema_merge::MergeOptions;
 use schema_merge::MergedValue;
 use serde_json::Value;
 use yaml_parser::Node;
+use yaml_parser::ParseOptions;
+use yaml_parser::ParsedYaml;
 
 use crate::AddFragmentError;
 use crate::FragmentErrorKind;
@@ -25,6 +27,10 @@ pub struct YamlFragment {
     /// Behavior when applying this fragment after each device's earlier fragments.
     pub merge: MergeOptions,
 }
+
+/// The original YAML text and its single parsed document.
+#[derive(Debug)]
+pub struct ParsedYamlFragment(ParsedYaml);
 
 /// JSON-encoded variables and the devices to which they apply.
 #[derive(Debug)]
@@ -44,8 +50,8 @@ pub struct JsonFragment {
 /// The inventory retains the value and source, and records device membership in
 /// its merge graph. Callers normally use `Inventory::add_fragment` directly.
 #[derive(Debug)]
-pub struct ParsedFragment<V: MergeBackend> {
-    /// Decoded variables; inventory insertion requires a mapping root.
+pub struct ParsedFragment<V> {
+    /// Stored input for the decoded root. Inventory insertion requires a mapping root.
     pub value: V,
     /// Opaque source identifier for this fragment.
     pub source: Arc<str>,
@@ -59,55 +65,77 @@ pub struct ParsedFragment<V: MergeBackend> {
 ///
 /// An `Inventory<F>` accepts only `F`, keeping every fragment in the same backend.
 pub trait InventoryFragment: Sized {
-    /// Parsed value representation used by the merger and validator.
-    type Value: MergeBackend;
+    /// Stored fragment data, including any buffers borrowed by its root.
+    type Storage: std::fmt::Debug + Send + Sync;
+    /// Parsed root representation used by the merger and validator.
+    type Value<'input>: MergeBackend<Key: Sync, Element: Sync> + Send + Sync + 'input;
+
+    /// Borrow the decoded root from its storage.
+    fn root(storage: &Self::Storage) -> &Self::Value<'_>;
 
     /// Decode this fragment. Inventory insertion calls this automatically.
-    fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError>;
+    fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError>;
 
     /// Encode validated/coerced data without materializing another value tree.
-    fn encode_json(value: &MergedValue<'_, Self::Value>) -> Result<String, serde_json::Error>;
+    fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error>;
 }
 
 impl InventoryFragment for YamlFragment {
-    type Value = Node<'static>;
+    type Storage = ParsedYamlFragment;
+    type Value<'input> = Node<'input>;
 
-    fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError> {
-        let (mut documents, errors) =
-            yaml_parser::parse_with_source(&self.yaml, Some(self.source.clone()));
-        if !errors.is_empty() {
+    #[allow(
+        clippy::indexing_slicing,
+        reason = "ParsedYamlFragment contains exactly one document"
+    )]
+    fn root(storage: &Self::Storage) -> &Self::Value<'_> {
+        &storage.0.documents()[0]
+    }
+
+    fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
+        let value = ParsedYaml::parse_with_options(
+            self.yaml,
+            Some(self.source.clone()),
+            ParseOptions {
+                compact_collections: true,
+            },
+        );
+        if !value.errors().is_empty() {
             return Err(AddFragmentError {
                 source: self.source,
                 devices: self.devices,
-                kind: FragmentErrorKind::Yaml(errors),
+                kind: FragmentErrorKind::Yaml(value.errors().to_vec()),
             });
         }
-        if documents.len() != 1 {
+        if value.documents().len() != 1 {
             return Err(AddFragmentError {
                 source: self.source,
                 devices: self.devices,
-                kind: FragmentErrorKind::DocumentCount(documents.len()),
+                kind: FragmentErrorKind::DocumentCount(value.documents().len()),
             });
         }
-        // The document-count check establishes the index.
-        let value = documents.remove(0);
         Ok(ParsedFragment {
-            value,
+            value: ParsedYamlFragment(value),
             source: self.source,
             devices: self.devices,
             merge: self.merge,
         })
     }
 
-    fn encode_json(value: &MergedValue<'_, Self::Value>) -> Result<String, serde_json::Error> {
+    fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error> {
         crate::json::encode(value)
     }
 }
 
 impl InventoryFragment for JsonFragment {
-    type Value = Value;
+    type Storage = Value;
+    type Value<'input> = Value;
 
-    fn decode(self) -> Result<ParsedFragment<Self::Value>, AddFragmentError> {
+    fn root(storage: &Self::Storage) -> &Self::Value<'_> {
+        storage
+    }
+
+    fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
         let value = match serde_json::from_str(&self.json) {
             Ok(value) => value,
             Err(error) => {
@@ -126,7 +154,7 @@ impl InventoryFragment for JsonFragment {
         })
     }
 
-    fn encode_json(value: &MergedValue<'_, Self::Value>) -> Result<String, serde_json::Error> {
+    fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error> {
         crate::json::encode(value)
     }
 }

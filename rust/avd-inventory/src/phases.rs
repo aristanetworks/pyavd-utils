@@ -24,13 +24,13 @@ use crate::graph::StepId;
 
 #[derive(Debug)]
 pub(crate) struct Inputs<F: InventoryFragment> {
-    pub fragments: Vec<StoredFragment<F::Value>>,
+    pub fragments: Vec<StoredFragment<F::Storage>>,
     pub graph: MergeGraph,
 }
 
 #[derive(Debug)]
 pub(crate) struct Merged<'input, F: InventoryFragment> {
-    pub roots: IndexMap<StepId, MergedValue<'input, F::Value>>,
+    pub roots: IndexMap<StepId, MergedValue<'input, F::Value<'input>>>,
     pub devices: &'input IndexMap<String, StepId>,
 }
 
@@ -53,7 +53,10 @@ impl<F: InventoryFragment> Inputs<F> {
         let schema =
             StoreSchema::new(store, options.schema_name).map_err(ValidationError::Schema)?;
         let roots = self.merge_graph(&self.graph, |_, fragment| {
-            (MergedValue::new(&self.fragments[fragment.0].value), schema)
+            (
+                MergedValue::new(F::root(&self.fragments[fragment.0].value)),
+                schema,
+            )
         })?;
         Ok(Merged {
             roots,
@@ -69,14 +72,14 @@ impl<F: InventoryFragment> Inputs<F> {
     pub(crate) fn merge_graph<'input, S: MergeSchema>(
         &'input self,
         graph: &MergeGraph,
-        mut input: impl FnMut(StepId, FragmentId) -> (MergedValue<'input, F::Value>, S),
-    ) -> Result<IndexMap<StepId, MergedValue<'input, F::Value>>, ValidationError> {
+        mut input: impl FnMut(StepId, FragmentId) -> (MergedValue<'input, F::Value<'input>>, S),
+    ) -> Result<IndexMap<StepId, MergedValue<'input, F::Value<'input>>>, ValidationError> {
         let mut terminal = vec![false; graph.steps.len()];
         for head in graph.devices.values() {
             terminal[*head] = true;
         }
         let mut remaining: Vec<_> = graph.steps.iter().map(|step| step.children).collect();
-        let mut results: Vec<Option<MergedValue<'_, F::Value>>> =
+        let mut results: Vec<Option<MergedValue<'_, F::Value<'_>>>> =
             Vec::with_capacity(graph.steps.len());
         for (id, step) in graph.steps.iter().enumerate() {
             let fragment = &self.fragments[step.fragment.0];
@@ -124,13 +127,10 @@ impl<'input, F: InventoryFragment> Merged<'input, F> {
         self,
         store: &Store,
         options: &ValidationOptions,
-    ) -> Result<Validated<'input>, ValidationError>
-    where
-        MergedValue<'input, F::Value>: Send + Sync,
-    {
+    ) -> Result<Validated<'input>, ValidationError> {
         let mut configuration = options.validation.clone();
         configuration.return_coerced_data = true;
-        let validate = |(id, value): (StepId, MergedValue<'input, F::Value>)| {
+        let validate = |(id, value): (StepId, MergedValue<'input, F::Value<'input>>)| {
             let output = store
                 .validate_value(&value, options.schema_name, Some(&configuration))
                 .map_err(ValidationError::Validation)?;

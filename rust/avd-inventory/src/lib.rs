@@ -4,8 +4,9 @@
 
 //! Typed fragment collection with shared merging and validation.
 //!
-//! Adding a fragment decodes it once and extends the merge graph. AVD Design assembly
-//! borrows the stored documents for a selector pass and a full-fragment conformance pass.
+//! Adding a fragment decodes it once and extends the merge graph. YAML fragments
+//! retain their input text and an AST with collection compaction enabled. AVD Design
+//! assembly borrows the stored documents for both conformance passes.
 //! Other schemas use combined validation of the merged device roots.
 //!
 //! ```
@@ -57,6 +58,7 @@ pub use errors::ValidationError;
 pub use fragments::InventoryFragment;
 pub use fragments::JsonFragment;
 pub use fragments::ParsedFragment;
+pub use fragments::ParsedYamlFragment;
 pub use fragments::YamlFragment;
 use graph::MergeGraph;
 use indexmap::IndexMap;
@@ -67,7 +69,6 @@ use phases::Inputs;
 use phases::Validated;
 use schema_merge::MergeOptions;
 use schema_merge::MergeableValue as _;
-use schema_merge::MergedValue;
 pub use staged::AvdDesignOutput;
 pub use staged::FragmentDiagnostic;
 pub use staged::FragmentPass;
@@ -169,7 +170,7 @@ impl<F: InventoryFragment> Inventory<F> {
     /// input leaves the inventory unchanged; recovered YAML trees are not accepted.
     pub fn add_fragment(&mut self, fragment: F) -> Result<FragmentId, AddFragmentError> {
         let parsed = fragment.decode()?;
-        if !parsed.value.is_mapping() {
+        if !F::root(&parsed.value).is_mapping() {
             return Err(AddFragmentError {
                 source: parsed.source,
                 devices: parsed.devices,
@@ -207,10 +208,7 @@ impl<F: InventoryFragment> Inventory<F> {
         self,
         store: &Store,
         options: &ValidationOptions,
-    ) -> Result<ValidationOutput, ValidationError>
-    where
-        for<'a> MergedValue<'a, F::Value>: Send + Sync,
-    {
+    ) -> Result<ValidationOutput, ValidationError> {
         if options.schema_name == avdschema::SchemaName::AvdDesign {
             return self
                 .resolve_avd_design(store, options)?
@@ -245,10 +243,7 @@ impl<F: InventoryFragment> Inventory<F> {
         &self,
         store: &Store,
         options: &ValidationOptions,
-    ) -> Result<AvdDesignOutput<'_, F::Value>, ValidationError>
-    where
-        for<'a> MergedValue<'a, F::Value>: Send + Sync,
-    {
+    ) -> Result<AvdDesignOutput<'_, F::Value<'_>>, ValidationError> {
         let Some(avdschema::SchemaView::AvdDesignRoot(root)) =
             store.get(avdschema::SchemaName::AvdDesign)
         else {
