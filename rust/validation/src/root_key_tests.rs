@@ -4,15 +4,25 @@
 
 //! Root schema selections remain usable without retaining the input document.
 
+use std::sync::Arc;
+
+use avdschema::AvdDesignRootView;
+use avdschema::DynamicKeyOverrides;
 use avdschema::DynamicKeySource;
 use avdschema::SchemaName;
 use avdschema::SchemaView;
 use avdschema::Store;
+use schema_data::SchemaDataValue as _;
 use serde_json::json;
 
 use crate::Configuration;
 use crate::StoreValidate as _;
 use crate::StoreValidateInput as _;
+use crate::ValidatableValue as _;
+use crate::feedback::Type;
+use crate::feedback::Violation;
+use crate::validate_conformance;
+use crate::validate_conformance_with_root_key_resolver;
 
 fn store() -> Store {
     Store::from_json(&json!({"eos_config": {"type": "dict"}, "avd_design": {
@@ -287,10 +297,7 @@ fn custom_root_underscore_keys_are_independent_of_unknown_key_policy() {
                 assert_eq!(result.errors.len(), usize::from(rejects_unknown));
                 if rejects_unknown {
                     assert_eq!(result.errors[0].path, vec![unknown.clone()].into());
-                    assert_eq!(
-                        result.errors[0].issue,
-                        crate::feedback::Violation::UnexpectedKey().into()
-                    );
+                    assert_eq!(result.errors[0].issue, Violation::UnexpectedKey().into());
                 }
                 assert_eq!(result.resolved_root_keys.len(), 2);
                 for key in [&number, &declared] {
@@ -310,6 +317,184 @@ fn unsupported_sources_are_rejected_when_loading_schema() {
     assert!(error.to_string().contains("unsupported"));
 }
 
+fn resolver_store() -> Store {
+    Store::from_json(
+        r#"{
+            "eos_config": {"type": "dict", "keys": {"metric": {"type": "int"}}},
+            "avd_design": {
+                "type": "dict",
+                "keys": {
+                    "fixed": {"type": "str"},
+                    "node_type_keys": {"type": "list", "items": {"type": "dict", "keys": {
+                        "key": {"type": "str", "convert_to_lower_case": true}
+                    }}},
+                    "custom_structured_configuration_prefix": {
+                        "type": "list", "items": {"type": "str"}, "default": ["default_"]
+                    }
+                },
+                "dynamic_keys": {"node_type_keys.key": {"type": "int"}}
+            }
+        }"#,
+    )
+    .unwrap()
+}
+
+#[test]
+fn conformance_uses_selectors_from_a_different_yaml_fragment() {
+    let store = resolver_store();
+    let schema = store.get(SchemaName::AvdDesign).unwrap();
+    let SchemaView::AvdDesignRoot(root) = schema else {
+        panic!("expected AVD Design root");
+    };
+    let (selector_documents, selector_errors) = yaml_parser::parse(
+        "node_type_keys: [{key: TENANT_A}, {key: fixed}]\ncustom_structured_configuration_prefix: [site_]\n",
+    );
+    assert_eq!(selector_errors.as_slice(), []);
+    let projection = validate_conformance(
+        &store,
+        SchemaView::Dict(root.selector_dict()),
+        selector_documents.first().unwrap(),
+        None,
+    );
+    assert_eq!(projection.result.errors.as_slice(), []);
+    let selectors = projection.coerced.unwrap();
+    let resolver = root.root_key_resolver((&selectors.value).as_mapping().unwrap(), None);
+
+    let (documents, errors) =
+        yaml_parser::parse("tenant_a: '42'\nsite_metric: '43'\nfixed: static\n");
+    assert_eq!(errors.as_slice(), []);
+    let fragment = documents.first().unwrap();
+    assert_eq!(
+        validate_conformance(&store, schema, fragment, None)
+            .result
+            .errors
+            .len(),
+        2
+    );
+    let output = validate_conformance_with_root_key_resolver(&resolver, fragment, None);
+    assert!(
+        output.result.errors.is_empty(),
+        "{:?}",
+        output.result.errors
+    );
+    assert_eq!(output.result.resolved_root_keys.len(), 2);
+    for key in ["tenant_a", "site_metric"] {
+        assert!(output.result.resolved_root_keys.contains_key(key));
+    }
+    let coerced = output.coerced.unwrap();
+    for (key, expected) in [("tenant_a", 42), ("site_metric", 43)] {
+        let yaml_parser::Value::Int(value) = &coerced.get(key).unwrap().value else {
+            panic!("expected a coerced integer at {key}");
+        };
+        assert_eq!(value.as_i64(), Some(expected));
+    }
+    assert_eq!(
+        coerced.get("fixed").unwrap().as_str().as_deref(),
+        Some("static")
+    );
+
+    let input = "tenant_a: invalid\n";
+    let (invalid_documents, invalid_errors) =
+        yaml_parser::parse_with_source(input, Some(Arc::from("payload.yml")));
+    assert_eq!(invalid_errors.as_slice(), []);
+    let invalid_output = validate_conformance_with_root_key_resolver(
+        &resolver,
+        invalid_documents.first().unwrap(),
+        None,
+    );
+    assert!(invalid_output.coerced.is_none());
+    let [error] = invalid_output.result.errors.as_slice() else {
+        panic!("expected the dynamic key's type error");
+    };
+    assert_eq!(
+        error.issue,
+        Violation::InvalidType {
+            expected: Type::Int,
+            found: Type::Str
+        }
+        .into(),
+    );
+    assert_eq!(error.path.to_string(), "tenant_a");
+    assert_eq!(error.source.as_deref(), Some("payload.yml"));
+    let span = error.span.as_ref().unwrap();
+    assert_eq!(input.get(span.start..span.end), Some("invalid"));
+}
+
+#[test]
+fn supplied_resolver_misses_use_the_unknown_key_policy() {
+    let store = resolver_store();
+    let schema = store.get(SchemaName::AvdDesign).unwrap();
+    let SchemaView::AvdDesignRoot(root) = schema else {
+        panic!("expected AVD Design root");
+    };
+    let selectors = json!({"custom_structured_configuration_prefix": []});
+    let resolver = root.root_key_resolver(selectors.as_object().unwrap(), None);
+    let configuration = Configuration {
+        dynamic_key_overrides: Some(Arc::new(DynamicKeyOverrides::from_iter([(
+            "override_only".to_owned(),
+            DynamicKeySource::NodeTypes,
+        )]))),
+        ..Default::default()
+    };
+    let fragment = json!({
+        "node_type_keys": [{"key": "local"}],
+        "local": 1,
+        "default_metric": 2,
+        "override_only": 3
+    });
+    let local = validate_conformance(&store, schema, &fragment, Some(&configuration));
+    assert_eq!(local.result.errors.as_slice(), []);
+    assert_eq!(local.result.resolved_root_keys.len(), 3);
+
+    let output =
+        validate_conformance_with_root_key_resolver(&resolver, &fragment, Some(&configuration));
+    assert!(output.coerced.is_none());
+    assert!(output.result.resolved_root_keys.is_empty());
+    assert_eq!(output.result.errors.len(), 3);
+    for (error, key) in
+        output
+            .result
+            .errors
+            .iter()
+            .zip(["local", "default_metric", "override_only"])
+    {
+        assert_eq!(error.path.to_string(), key);
+        assert_eq!(error.issue, Violation::UnexpectedKey().into());
+    }
+}
+
+/// Verify prefix lookup from a conformance projection that has no custom payloads.
+fn check_lookup_from_selector_projection(
+    store: &Store,
+    root: AvdDesignRootView<'_>,
+    input: &serde_json::Value,
+    expected: &[&str],
+) {
+    let projection = validate_conformance(
+        store,
+        SchemaView::Dict(root.selector_dict()),
+        input,
+        Some(&Configuration {
+            omit_unknown_keys_on_root_dict: true,
+            ..Default::default()
+        }),
+    );
+    assert_eq!(projection.result.errors.as_slice(), []);
+    let selectors = projection.coerced.unwrap();
+    let resolver = root.root_key_resolver(selectors.as_object().unwrap(), None);
+    assert_eq!(
+        resolver.get("custom_interfaces").is_some(),
+        expected.contains(&"custom_interfaces")
+    );
+    for key in expected {
+        assert!(selectors.get(key).is_none());
+        assert!(matches!(
+            resolver.get(key),
+            Some(avdschema::KeyResolution::CustomSchema { .. })
+        ));
+    }
+}
+
 #[test]
 fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
     let store = Store::from_json(r#"{
@@ -323,6 +508,10 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             "static": {"type": "int"}, "dynamic": {"type": "int"}
         }}
     }"#).unwrap();
+    let schema = store.get(SchemaName::AvdDesign).unwrap();
+    let SchemaView::AvdDesignRoot(root) = schema else {
+        panic!("AVD Design root");
+    };
     for (input, expected) in [
         (
             json!({"custom_static": true, "custom_interfaces": [{"name": "Ethernet1"}], "custom_long_interfaces": null,
@@ -342,20 +531,7 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             vec![],
         ),
     ] {
-        if let Some(key) = expected.first() {
-            let Some(SchemaView::AvdDesignRoot(root)) = store.get(SchemaName::AvdDesign) else {
-                panic!("AVD Design root")
-            };
-            let mapping = input.as_object().unwrap();
-            assert!(root.resolve_keys(mapping, None).into_root_keys().is_empty());
-            let mut resolved = root.resolve_keys(mapping, None);
-            assert!(resolved.get(key).is_some());
-            assert!(resolved.select_non_static(key).is_some());
-            assert!(resolved.select_non_static(key).is_some());
-            let selected = resolved.into_root_keys();
-            assert_eq!(selected.len(), 1);
-            assert!(selected.contains_key(*key));
-        }
+        check_lookup_from_selector_projection(&store, root, &input, &expected);
         let json_result = store
             .validate_value(&input, SchemaName::AvdDesign, None)
             .unwrap()
@@ -366,10 +542,12 @@ fn custom_root_selections_retain_schema_ids_and_enable_lookup_without_input() {
             .validate_value(&documents[0], SchemaName::AvdDesign, None)
             .unwrap()
             .result;
+        let json_conformance = validate_conformance(&store, schema, &input, None).result;
+        let yaml_conformance = validate_conformance(&store, schema, &documents[0], None).result;
         drop(documents);
         let expects_dynamic = input.get("custom_dynamic").is_some();
         drop(input);
-        for result in [json_result, yaml_result] {
+        for result in [json_result, yaml_result, json_conformance, yaml_conformance] {
             assert!(result.errors.is_empty(), "{:?}", result.errors);
             let resolved = result.resolved_root_keys;
             assert_eq!(
