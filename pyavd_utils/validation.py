@@ -12,10 +12,13 @@ Configuration = _validation.Configuration
 Deprecation = _validation.Deprecation
 IgnoredEosConfigKey = _validation.IgnoredEosConfigKey
 SourceSpan = _validation.SourceSpan
+PythonInputError = _validation.PythonInputError
+ValidatedPythonDataResult = _validation.ValidatedPythonDataResult
 ValidatedDataResult = _validation.ValidatedDataResult
 ValidationResult = _validation.ValidationResult
 Violation = _validation.Violation
 get_validated_data = _validation.get_validated_data
+get_validated_python_data = _validation.get_validated_python_data
 validate_json = _validation.validate_json
 validate_json_with_adhoc_schema = _validation.validate_json_with_adhoc_schema
 
@@ -23,11 +26,14 @@ __all__ = [
     "Configuration",
     "Deprecation",
     "IgnoredEosConfigKey",
+    "PythonInputError",
     "SourceSpan",
     "ValidatedDataResult",
+    "ValidatedPythonDataResult",
     "ValidationResult",
     "Violation",
     "get_validated_data",
+    "get_validated_python_data",
     "validate_json",
     "validate_json_with_adhoc_schema",
 ]

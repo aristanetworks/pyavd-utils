@@ -14,6 +14,7 @@
 
 mod inventory;
 mod passwords;
+mod python_input;
 mod schema_store;
 mod validation;
 

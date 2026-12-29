@@ -26,6 +26,53 @@ Generation APIs in `pyavd-utils-gen` accept strings independently.
 The compiled binding module and its nested modules are implementation details.
 They may change without compatibility guarantees.
 
+## Direct Python validation
+
+`get_validated_python_data` accepts Python data directly and returns a JSON
+string after coercion and validation, using the same schemas and `Configuration`
+as `get_validated_data`. It snapshots supported values into Rust-owned `PyValue`
+nodes, then releases the GIL for schema validation and JSON serialization. The
+caller's objects are not modified. Input does not need JSON encoding.
+`validated_data` has the same JSON string format as `get_validated_data`.
+
+The owned data model, JSON serialization, and schema navigation live in the
+`pyvalue` Rust crate. The `validation` crate implements `ValidatableValue` for it;
+Python object conversion stays in `python-bindings`.
+
+```python
+from pyavd_utils.schema_store import SchemaName
+from pyavd_utils.validation import get_validated_python_data
+
+# After initializing the schema store:
+result = get_validated_python_data(
+    {"ethernet_interfaces": [{"name": "Ethernet1", "description": 123}]},
+    SchemaName.EosConfig,
+)
+if result.input_errors:
+    for error in result.input_errors:
+        print(error.path, error.kind, error.input_type, error.message)
+elif result.validation_result is not None and result.validation_result.violations:
+    for violation in result.validation_result.violations:
+        print(violation.path, violation.message)
+else:
+    validated = result.validated_data
+```
+
+Supported values are `None`, `bool`, arbitrary-size `int`, finite `float`, UTF-8
+`str`, `list`, `tuple`, and `dict`, including builtin subclasses. Dictionary
+keys retain their types through validation; only string keys match schema keys.
+Tuples become lists. Python's configured decimal integer conversion limit applies.
+Unsupported values produce structured `PythonInputError`
+entries with paths, kinds, types, and messages. Non-finite floats,
+invalid strings, cyclic containers, and nesting reaching 128 levels are also
+errors. All discovered input errors are reported; schema validation is skipped
+and `validation_result` and `validated_data` are `None` if conversion fails.
+Schema violations also withhold validated data. Original Python objects and
+Ansible provenance are not retained in this initial backend.
+Numeric and boolean keys become strings only when encoding the final JSON.
+If null or tuple keys remain after validation and omission, JSON serialization
+raises `RuntimeError`, matching the YAML backend.
+
 ## AVD Design inventories
 
 After initializing the schema store, create an `AvdDesignInventory` for the

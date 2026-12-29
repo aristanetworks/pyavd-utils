@@ -28,6 +28,7 @@ log = { workspace = true }
 passwords = { path = "../passwords", default-features = false, optional = true }
 pyo3 = { workspace = true, features = ["abi3-py311"] }
 pyo3-log = { workspace = true }
+pyvalue = { path = "../pyvalue" }
 schema-merge = { path = "../schema-merge" }
 self_cell = { workspace = true }
 serde_json = { workspace = true, features = [
