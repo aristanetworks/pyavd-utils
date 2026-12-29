@@ -4,9 +4,10 @@
 
 //! Typed fragment collection with shared merging and validation.
 //!
-//! Adding a fragment decodes it once and extends the merge graph. YAML fragments
-//! retain their input text and an AST with collection compaction enabled. AVD Design
-//! assembly borrows the stored documents for both conformance passes.
+//! Adding a fragment stores its input and extends the merge graph. Eager YAML
+//! fragments retain their input text and an AST with collection compaction enabled.
+//! Deferred adapters materialize values when assembly requests selector or full
+//! schema projections. AVD Design assembly borrows stored values in both passes.
 //! Other schemas use combined validation of the merged device roots.
 //!
 //! ```
@@ -55,10 +56,12 @@ use avdschema::Store;
 pub use errors::AddFragmentError;
 pub use errors::FragmentErrorKind;
 pub use errors::ValidationError;
+pub use fragments::FragmentSchema;
 pub use fragments::InventoryFragment;
 pub use fragments::JsonFragment;
 pub use fragments::ParsedFragment;
 pub use fragments::ParsedYamlFragment;
+pub use fragments::PyValueFragment;
 pub use fragments::YamlFragment;
 use graph::MergeGraph;
 use indexmap::IndexMap;
@@ -163,14 +166,15 @@ impl<F: InventoryFragment> Inventory<F> {
         }
     }
 
-    /// Decode and collect a fragment, preserving insertion order per device.
+    /// Prepare and collect a fragment, preserving insertion order per device.
+    /// Eager formats decode here; deferred formats retain their source for later loads.
     ///
     /// Duplicate device names in one fragment count once. An empty device list
     /// applies to no devices. Repeated source identifiers are allowed. Rejected
     /// input leaves the inventory unchanged; recovered YAML trees are not accepted.
     pub fn add_fragment(&mut self, fragment: F) -> Result<FragmentId, AddFragmentError> {
         let parsed = fragment.decode()?;
-        if !F::root(&parsed.value).is_mapping() {
+        if F::root(&parsed.value).is_some_and(|value| !value.is_mapping()) {
             return Err(AddFragmentError {
                 source: parsed.source,
                 devices: parsed.devices,

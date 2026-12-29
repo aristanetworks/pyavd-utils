@@ -52,11 +52,18 @@ impl<F: InventoryFragment> Inputs<F> {
     ) -> Result<Merged<'_, F>, ValidationError> {
         let schema =
             StoreSchema::new(store, options.schema_name).map_err(ValidationError::Schema)?;
+        let view = store
+            .get(options.schema_name)
+            .ok_or(ValidationError::Schema(
+                avdschema::SchemaPathError::InvalidSchemaName(options.schema_name),
+            ))?;
+        let loaded = self
+            .fragments
+            .iter()
+            .map(|fragment| F::load(&fragment.value, crate::FragmentSchema::Static(view)))
+            .collect::<Result<Vec<_>, _>>()?;
         let roots = self.merge_graph(&self.graph, |_, fragment| {
-            (
-                MergedValue::new(F::root(&self.fragments[fragment.0].value)),
-                schema,
-            )
+            (MergedValue::new(loaded[fragment.0]), schema)
         })?;
         Ok(Merged {
             roots,

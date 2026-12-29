@@ -71,6 +71,7 @@ version = "0.0.15"
 dependencies = [
  "avdschema",
  "indexmap",
+ "pyvalue",
  "rayon",
  "schema-data",
  "schema-merge",
@@ -1279,6 +1280,7 @@ dependencies = [
  "avdschema",
  "codspeed-criterion-compat",
  "derive_more",
+ "pyvalue",
  "schema-data",
  "serde_json",
  "validation",

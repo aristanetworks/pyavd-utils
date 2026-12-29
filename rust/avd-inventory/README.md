@@ -22,6 +22,21 @@ values do not have node-level sources or spans. The JSON fragment source remains
 available for decoding and merge failures. Decoded values are owned, so the input
 text is dropped after insertion.
 
+## Owned and deferred Python values
+
+`Inventory<PyValueFragment>` accepts already-owned `PyValue` mappings. Its merge
+backend lives in `schema-merge` and has no Python interpreter dependency. Keys
+retain their types through merging and validation; numeric and boolean keys are
+converted to strings at the final JSON boundary.
+
+Custom adapters implement `InventoryFragment`. Eager formats return their root
+from `root`; deferred formats return `None`, retain their original input during
+`decode`, and materialize values in `load`. Deferred adapters must check the root
+mapping shape without traversing its values. `load` receives `FragmentSchema`:
+selector fields first, then the prepared full root resolver for AVD Design, or a
+static schema for other inputs. Returned storage must outlive the inventory's
+borrowed values. Load failures return `ValidationError::Load`.
+
 ## Collection and merge graph
 
 Insertion records the device histories directly as a merge graph. For each
@@ -48,7 +63,8 @@ For AVD Design, `resolve_avd_design` borrows the inventory and runs three stages
 2. Build a root key resolver per selector history, including the default resolver
    for devices with no selector declarations. Share resolvers with the same dynamic
    key mappings and prefix order. Conform each applicable fragment once per distinct
-   resolver, using the original parsed document. Devices share full merge steps when
+   resolver, loading the full schema projection for deferred inputs or borrowing
+   the original parsed document for eager inputs. Devices share full merge steps when
    both the fragment history and the resolver match.
 3. Check each distinct merged device root with the same resolver. Consistency
    checks cover required fields and required nulls, list bounds and uniqueness,

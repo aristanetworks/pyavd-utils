@@ -63,7 +63,7 @@ fn yaml_inventory_retains_borrowed_nodes_with_compacted_collections() {
         .add_fragment(yaml(text, "base", &["leaf1"]))
         .unwrap();
     let inputs = inventory.seal();
-    let root = YamlFragment::root(&inputs.fragments[0].value);
+    let root = YamlFragment::root(&inputs.fragments[0].value).unwrap();
 
     let default = yaml_parser::ParsedYaml::parse(text.to_owned());
     let yaml_parser::Value::Mapping(default_pairs) = &default.documents()[0].value else {
@@ -452,7 +452,7 @@ fn distinct_roots_run_inside_the_requested_worker_pool_and_shared_roots_encode_o
         type Storage = serde_json::Value;
         type Value<'input> = serde_json::Value;
 
-        fn root(storage: &Self::Storage) -> &Self::Value<'_> {
+        fn root(storage: &Self::Storage) -> Option<&Self::Value<'_>> {
             JsonFragment::root(storage)
         }
 
@@ -656,7 +656,7 @@ impl InventoryFragment for CountedYaml {
     type Storage = <YamlFragment as InventoryFragment>::Storage;
     type Value<'input> = <YamlFragment as InventoryFragment>::Value<'input>;
 
-    fn root(storage: &Self::Storage) -> &Self::Value<'_> {
+    fn root(storage: &Self::Storage) -> Option<&Self::Value<'_>> {
         YamlFragment::root(storage)
     }
 
@@ -1164,4 +1164,183 @@ fn reports_deprecations_and_shared_errors_as_inventory_issues() {
             .iter()
             .all(|issue| issue.devices.as_ref() == ["leaf1", "leaf2"])
     );
+}
+
+#[test]
+fn pyvalue_inventory_merges_typed_keys_and_validates_owned_values() {
+    use pyvalue::PyInteger;
+    use pyvalue::PyValue;
+    let string = |text: &str| PyValue::String(text.into());
+    let integer = || PyValue::Int(PyInteger::Small(1));
+    let mut inventory = Inventory::<PyValueFragment>::new();
+    for value in [
+        PyValue::Dict(vec![
+            (string("mtu"), string("1500")),
+            (
+                string("shared"),
+                PyValue::Dict(vec![
+                    (integer(), string("integer")),
+                    (string("1"), string("string")),
+                ]),
+            ),
+        ]),
+        PyValue::Dict(vec![(
+            string("shared"),
+            PyValue::Dict(vec![(integer(), string("updated"))]),
+        )]),
+    ] {
+        inventory
+            .add_fragment(PyValueFragment {
+                value,
+                source: "python".into(),
+                devices: vec!["leaf".into()],
+                merge: MergeOptions::default(),
+            })
+            .unwrap();
+    }
+    let output = inventory
+        .merge_and_validate(&store(), &ValidationOptions::new(SchemaName::CvDeploy))
+        .unwrap();
+    assert!(!output.has_errors());
+    let text = output.devices["leaf"].validated_data.as_ref().unwrap();
+    assert!(text.contains("\"mtu\":1500"));
+    assert!(text.contains("\"shared\":{\"1\":\"updated\",\"1\":\"string\"}"));
+}
+
+#[derive(Debug)]
+struct DeferredJson {
+    selectors: serde_json::Value,
+    full: serde_json::Value,
+    loads: Arc<std::sync::Mutex<Vec<&'static str>>>,
+    fail: bool,
+}
+
+#[allow(
+    clippy::panic_in_result_fn,
+    clippy::unwrap_in_result,
+    reason = "Test adapter checks requested schemas and records calls in an unpoisoned mutex"
+)]
+impl InventoryFragment for DeferredJson {
+    type Storage = Self;
+    type Value<'input> = serde_json::Value;
+
+    fn root(_storage: &Self::Storage) -> Option<&Self::Value<'_>> {
+        None
+    }
+
+    fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
+        assert!(self.selectors.is_object() && self.full.is_object());
+        Ok(ParsedFragment {
+            value: self,
+            source: "deferred".into(),
+            devices: vec!["leaf".into()],
+            merge: MergeOptions::default(),
+        })
+    }
+
+    fn load<'input>(
+        storage: &'input Self::Storage,
+        schema: FragmentSchema<'_, '_, '_>,
+    ) -> Result<&'input Self::Value<'input>, ValidationError> {
+        if storage.fail {
+            return Err(ValidationError::Load("materialization failed".into()));
+        }
+        let (phase, value) = match schema {
+            FragmentSchema::Selectors(_) => {
+                assert!(schema.includes("node_type_keys"));
+                assert!(!schema.includes("mtu"));
+                ("selectors", &storage.selectors)
+            }
+            FragmentSchema::Resolved(_) => {
+                assert!(schema.includes("tenant"));
+                assert!(schema.includes("mtu"));
+                ("full", &storage.full)
+            }
+            FragmentSchema::Static(_) => {
+                assert!(schema.includes("mtu"));
+                ("static", &storage.full)
+            }
+        };
+        storage.loads.lock().unwrap().push(phase);
+        Ok(value)
+    }
+
+    fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error> {
+        JsonFragment::encode_json(value)
+    }
+}
+
+#[test]
+fn deferred_fragments_load_selectors_before_resolved_roots_and_gate_on_conformance() {
+    for valid in [true, false] {
+        let selectors = if valid {
+            json!({"node_type_keys": [{"key": "TENANT"}]})
+        } else {
+            json!({"node_type_keys": "invalid"})
+        };
+        let loads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut inventory = Inventory::<DeferredJson>::new();
+        inventory
+            .add_fragment(DeferredJson {
+                selectors,
+                full: json!({"mtu": "1500", "tenant": [{"id": "10"}]}),
+                loads: Arc::clone(&loads),
+                fail: false,
+            })
+            .unwrap();
+        assert!(loads.lock().unwrap().is_empty());
+        let output = inventory
+            .merge_and_validate(
+                &avd_design_store(),
+                &ValidationOptions::new(SchemaName::AvdDesign),
+            )
+            .unwrap();
+        if valid {
+            assert!(!output.has_errors());
+            assert_eq!(*loads.lock().unwrap(), ["selectors", "full"]);
+            let data: serde_json::Value =
+                serde_json::from_str(output.devices["leaf"].validated_data.as_ref().unwrap())
+                    .unwrap();
+            assert_eq!(data["mtu"], 1500);
+            assert_eq!(data["tenant"][0]["id"], 10);
+        } else {
+            assert!(output.has_errors());
+            assert!(output.devices.is_empty());
+            assert_eq!(*loads.lock().unwrap(), ["selectors"]);
+        }
+    }
+}
+
+#[test]
+fn deferred_fragments_load_static_schemas_and_preserve_load_errors() {
+    for fail in [false, true] {
+        let loads = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let mut inventory = Inventory::<DeferredJson>::new();
+        inventory
+            .add_fragment(DeferredJson {
+                selectors: json!({}),
+                full: json!({"mtu": "1500"}),
+                loads: Arc::clone(&loads),
+                fail,
+            })
+            .unwrap();
+        let output =
+            inventory.merge_and_validate(&store(), &ValidationOptions::new(SchemaName::CvDeploy));
+        if fail {
+            let error = output.unwrap_err();
+            assert!(matches!(error, ValidationError::Load(_)));
+            assert_eq!(
+                error.to_string(),
+                "Could not load fragment: materialization failed"
+            );
+        } else {
+            let output = output.unwrap();
+            assert!(!output.has_errors());
+            assert_eq!(*loads.lock().unwrap(), ["static"]);
+            assert_eq!(
+                output.devices["leaf"].validated_data.as_deref(),
+                Some("{\"mtu\":1500}")
+            );
+        }
+    }
 }

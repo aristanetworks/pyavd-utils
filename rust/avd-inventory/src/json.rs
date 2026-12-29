@@ -19,8 +19,28 @@ use validation::ValidatableValue as _;
 
 pub(crate) trait JsonScalar: MergeBackend {
     fn serialize_scalar<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error>;
+    fn serialize_key<S: Serializer>(key: &Self::Key, serializer: S) -> Result<S::Ok, S::Error> {
+        Self::key_name(key)
+            .ok_or_else(|| {
+                S::Error::custom("non-string YAML mapping keys cannot be represented as JSON")
+            })?
+            .serialize(serializer)
+    }
 }
 
+impl JsonScalar for pyvalue::PyValue {
+    fn serialize_key<S: Serializer>(key: &Self::Key, serializer: S) -> Result<S::Ok, S::Error> {
+        // Match PyValue's JSON boundary, preserving typed keys until serialization.
+        if let pyvalue::PyValue::Int(pyvalue::PyInteger::Big(value)) = key {
+            value.serialize(serializer)
+        } else {
+            key.serialize(serializer)
+        }
+    }
+    fn serialize_scalar<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.serialize(serializer)
+    }
+}
 impl JsonScalar for serde_json::Value {
     fn serialize_scalar<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.serialize(serializer)
@@ -60,10 +80,7 @@ impl<V: JsonScalar> Serialize for Json<'_, '_, V> {
         if let Some(mapping) = self.0.as_mapping() {
             let mut output = serializer.serialize_map(Some(mapping.len()))?;
             for pair in mapping.iter() {
-                let key = pair.schema_key().ok_or_else(|| {
-                    S::Error::custom("non-string YAML mapping keys cannot be represented as JSON")
-                })?;
-                output.serialize_entry(&key, &Json(&pair.value()))?;
+                output.serialize_entry(&Key::<V>(pair.original_key()), &Json(&pair.value()))?;
             }
             output.end()
         } else if let Some(sequence) = self.0.as_sequence() {
@@ -78,5 +95,12 @@ impl<V: JsonScalar> Serialize for Json<'_, '_, V> {
                 .ok_or_else(|| S::Error::custom("expected a scalar"))?
                 .serialize_scalar(serializer)
         }
+    }
+}
+
+struct Key<'a, V: MergeBackend>(&'a V::Key);
+impl<V: JsonScalar> Serialize for Key<'_, V> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        V::serialize_key(self.0, serializer)
     }
 }

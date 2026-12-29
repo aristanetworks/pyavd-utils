@@ -304,6 +304,16 @@ impl<'a, 'input: 'a, V: MergeBackend + 'input> ValidatableMapping<'a> for Mappin
     }
 }
 
+impl<V: MergeBackend> Pair<'_, '_, V> {
+    /// Borrow the original typed mapping key, including backend key metadata.
+    pub fn original_key(&self) -> &V::Key {
+        match self {
+            Self::Original(key, _) => key,
+            Self::Expanded(entry) => entry.key,
+        }
+    }
+}
+
 impl<'a, 'input: 'a, V: MergeBackend + 'input> ValidatableMappingPair<'a> for Pair<'a, 'input, V> {
     type Value = MergedValue<'input, V>;
     fn schema_key(&self) -> Option<Cow<'a, str>> {

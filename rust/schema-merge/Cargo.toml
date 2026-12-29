@@ -9,6 +9,7 @@ rust-version.workspace = true
 workspace = true
 
 [dependencies]
+pyvalue = { path = "../pyvalue" }
 derive_more = { workspace = true, features = ["display"] }
 avdschema = { path = "../avdschema", default-features = false }
 schema-data = { path = "../schema-data" }

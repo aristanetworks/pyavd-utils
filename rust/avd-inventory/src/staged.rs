@@ -250,6 +250,7 @@ pub(crate) fn resolve_avd_design<'input, F: InventoryFragment>(
         inputs,
         active.into_iter().map(|id| (id, ())),
         options,
+        |()| crate::FragmentSchema::Selectors(selector_schema),
         |(), value| {
             validate_conformance(
                 root.store(),
@@ -345,13 +346,19 @@ fn merge_full_fragments<'input, F: InventoryFragment>(
         .zip(contexts)
         .map(|(step, &context)| (step.fragment, context))
         .collect();
-    let conformed = validate_fragments(inputs, work, options, |context, value| {
-        validate_conformance_with_root_key_resolver(
-            &resolvers[context.0],
-            value,
-            Some(&options.validation),
-        )
-    })?;
+    let conformed = validate_fragments(
+        inputs,
+        work,
+        options,
+        |context: ResolverId| crate::FragmentSchema::Resolved(&resolvers[context.0]),
+        |context, value| {
+            validate_conformance_with_root_key_resolver(
+                &resolvers[context.0],
+                value,
+                Some(&options.validation),
+            )
+        },
+    )?;
     let mut fragment_diagnostics = Vec::new();
     let mut fragments = IndexMap::new();
     for ((id, context), output) in conformed {
@@ -425,10 +432,18 @@ type FragmentResult<'input, V, C> = ((FragmentId, C), ValidationOutput<MergedVal
     clippy::indexing_slicing,
     reason = "Every validation request references a collected fragment"
 )]
-fn validate_fragments<'input, F: InventoryFragment, C: Send + Copy>(
+fn validate_fragments<
+    'input,
+    'scope,
+    'store: 'scope,
+    'names: 'scope,
+    F: InventoryFragment,
+    C: Send + Copy,
+>(
     inputs: &'input Inputs<F>,
     requests: impl IntoIterator<Item = (FragmentId, C)>,
     options: &ValidationOptions,
+    schema: impl Fn(C) -> crate::FragmentSchema<'scope, 'store, 'names>,
     validate: impl Fn(
         C,
         &MergedValue<'input, F::Value<'input>>,
@@ -439,12 +454,12 @@ fn validate_fragments<'input, F: InventoryFragment, C: Send + Copy>(
     let values = requests
         .into_iter()
         .map(|(id, context)| {
-            (
+            Ok((
                 (id, context),
-                MergedValue::new(F::root(&inputs.fragments[id.0].value)),
-            )
+                MergedValue::new(F::load(&inputs.fragments[id.0].value, schema(context))?),
+            ))
         })
-        .collect();
+        .collect::<Result<Vec<_>, ValidationError>>()?;
     map_ordered(values, options, |(key, value)| {
         (key, validate(key.1, &value))
     })

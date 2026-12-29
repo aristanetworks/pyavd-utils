@@ -10,6 +10,7 @@ description = "Typed fragment collection, shared merging, and validation for AVD
 workspace = true
 
 [dependencies]
+pyvalue = { path = "../pyvalue" }
 avdschema = { path = "../avdschema", default-features = false }
 indexmap = { workspace = true }
 rayon = "1.12.0"

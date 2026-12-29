@@ -69,6 +69,8 @@ impl Error for AddFragmentError {
 /// being execution failures. Callers must gate the common build on those findings.
 #[derive(Debug)]
 pub enum ValidationError {
+    /// Deferred fragment materialization failed.
+    Load(Box<dyn Error + Send + Sync>),
     /// The requested schema could not be selected for merging.
     Schema(SchemaPathError),
     /// A fragment could not be merged with its preceding inputs.
@@ -89,6 +91,7 @@ pub enum ValidationError {
 impl fmt::Display for ValidationError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::Load(error) => write!(f, "Could not load fragment: {error}"),
             Self::Schema(error) => write!(f, "{error}"),
             Self::Merge { source, error } => write!(f, "Fragment '{source}': {error}"),
             Self::Validation(error) => write!(f, "{error}"),
@@ -101,6 +104,7 @@ impl fmt::Display for ValidationError {
 impl Error for ValidationError {
     fn source(&self) -> Option<&(dyn Error + 'static)> {
         match self {
+            Self::Load(error) => Some(error.as_ref()),
             Self::Merge { error, .. } => Some(error),
             Self::WorkerPool(error) => Some(error),
             Self::Json(error) => Some(error),

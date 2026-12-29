@@ -37,7 +37,8 @@ caller's objects are not modified. Input does not need JSON encoding.
 
 The owned data model, JSON serialization, and schema navigation live in the
 `pyvalue` Rust crate. The `validation` crate implements `ValidatableValue` for it;
-Python object conversion stays in `python-bindings`.
+Python object conversion stays in `python-bindings`. The `schema-merge` and
+`avd-inventory` crates use `PyValue` without depending on the Python bindings.
 
 ```python
 from pyavd_utils.schema_store import SchemaName

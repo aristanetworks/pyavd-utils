@@ -4,6 +4,9 @@
 
 use std::sync::Arc;
 
+use avdschema::DictView;
+use avdschema::RootKeyResolver;
+use avdschema::SchemaView;
 use schema_merge::MergeBackend;
 use schema_merge::MergeOptions;
 use schema_merge::MergedValue;
@@ -14,6 +17,7 @@ use yaml_parser::ParsedYaml;
 
 use crate::AddFragmentError;
 use crate::FragmentErrorKind;
+use crate::ValidationError;
 
 /// YAML-encoded variables and the devices to which they apply.
 #[derive(Debug)]
@@ -45,7 +49,7 @@ pub struct JsonFragment {
     pub merge: MergeOptions,
 }
 
-/// Decoded input to inventory collection.
+/// Stored input to inventory collection.
 ///
 /// The inventory retains the value and source, and records device membership in
 /// its merge graph. Callers normally use `Inventory::add_fragment` directly.
@@ -61,6 +65,29 @@ pub struct ParsedFragment<V> {
     pub merge: MergeOptions,
 }
 
+/// Schema requested when materializing a deferred fragment.
+#[derive(Clone, Copy, Debug)]
+pub enum FragmentSchema<'scope, 'store, 'names> {
+    /// Only selector fields; unrelated Python values must not be accessed.
+    Selectors(DictView<'store>),
+    /// Full AVD Design inputs under the effective selectors.
+    Resolved(&'scope RootKeyResolver<'store, 'names>),
+    /// A schema without AVD Design selectors.
+    Static(SchemaView<'store>),
+}
+impl FragmentSchema<'_, '_, '_> {
+    /// Whether a root key's value is relevant to this schema.
+    pub fn includes(self, key: &str) -> bool {
+        match self {
+            Self::Selectors(schema) | Self::Static(SchemaView::Dict(schema)) => {
+                schema.key(key).is_some()
+            }
+            Self::Resolved(resolver) => resolver.get(key).is_some(),
+            Self::Static(_) => false,
+        }
+    }
+}
+
 /// An input format and its corresponding merge backend.
 ///
 /// An `Inventory<F>` accepts only `F`, keeping every fragment in the same backend.
@@ -70,10 +97,25 @@ pub trait InventoryFragment: Sized {
     /// Parsed root representation used by the merger and validator.
     type Value<'input>: MergeBackend<Key: Sync, Element: Sync> + Send + Sync + 'input;
 
-    /// Borrow the decoded root from its storage.
-    fn root(storage: &Self::Storage) -> &Self::Value<'_>;
+    /// Borrow an eager decoded root with `Some`, or return `None` for deferred input.
+    /// Deferred adapters must validate the mapping shape during `decode` without
+    /// traversing its values, then implement schema-directed `load`.
+    fn root(storage: &Self::Storage) -> Option<&Self::Value<'_>>;
 
-    /// Decode this fragment. Inventory insertion calls this automatically.
+    /// Materialize only the requested schema projection. Returned storage must remain
+    /// valid for the inventory lifetime. Eager formats simply borrow their decoded root.
+    fn load<'input>(
+        storage: &'input Self::Storage,
+        _schema: FragmentSchema<'_, '_, '_>,
+    ) -> Result<&'input Self::Value<'input>, ValidationError> {
+        Self::root(storage).ok_or_else(|| {
+            ValidationError::Load("Fragment does not implement deferred loading".into())
+        })
+    }
+
+    /// Prepare this fragment for collection. Eager formats decode their input;
+    /// deferred formats retain the original source until `load` requests a schema.
+    /// Inventory insertion calls this automatically.
     fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError>;
 
     /// Encode validated/coerced data without materializing another value tree.
@@ -88,8 +130,8 @@ impl InventoryFragment for YamlFragment {
         clippy::indexing_slicing,
         reason = "ParsedYamlFragment contains exactly one document"
     )]
-    fn root(storage: &Self::Storage) -> &Self::Value<'_> {
-        &storage.0.documents()[0]
+    fn root(storage: &Self::Storage) -> Option<&Self::Value<'_>> {
+        Some(&storage.0.documents()[0])
     }
 
     fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
@@ -131,8 +173,8 @@ impl InventoryFragment for JsonFragment {
     type Storage = Value;
     type Value<'input> = Value;
 
-    fn root(storage: &Self::Storage) -> &Self::Value<'_> {
-        storage
+    fn root(storage: &Self::Storage) -> Option<&Self::Value<'_>> {
+        Some(storage)
     }
 
     fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
@@ -154,6 +196,38 @@ impl InventoryFragment for JsonFragment {
         })
     }
 
+    fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error> {
+        crate::json::encode(value)
+    }
+}
+
+/// An already owned Python-shaped fragment. Conversion from interpreter objects
+/// belongs to bindings; this adapter has no Python dependency.
+#[derive(Debug)]
+pub struct PyValueFragment {
+    /// Owned fragment mapping.
+    pub value: pyvalue::PyValue,
+    /// Opaque fragment identifier.
+    pub source: Arc<str>,
+    /// Devices receiving this fragment.
+    pub devices: Vec<String>,
+    /// Merge policy for this fragment.
+    pub merge: MergeOptions,
+}
+impl InventoryFragment for PyValueFragment {
+    type Storage = pyvalue::PyValue;
+    type Value<'input> = pyvalue::PyValue;
+    fn root(storage: &Self::Storage) -> Option<&Self::Value<'_>> {
+        Some(storage)
+    }
+    fn decode(self) -> Result<ParsedFragment<Self::Storage>, AddFragmentError> {
+        Ok(ParsedFragment {
+            value: self.value,
+            source: self.source,
+            devices: self.devices,
+            merge: self.merge,
+        })
+    }
     fn encode_json(value: &MergedValue<'_, Self::Value<'_>>) -> Result<String, serde_json::Error> {
         crate::json::encode(value)
     }
