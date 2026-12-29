@@ -188,6 +188,8 @@ class PythonInputError:
 class ValidatedPythonDataResult:
     """Conversion errors, schema findings, and validated JSON data."""
 
+    origins: list[tuple[list[str], str, bool]]
+    """Path, opaque source, and fallback marker captured while materializing inventory fragments."""
     input_errors: list[PythonInputError]
     """Conversion problems. Any problem prevents schema validation and returning data."""
     validation_result: ValidationResult | None
@@ -196,7 +198,7 @@ class ValidatedPythonDataResult:
     """JSON string, available only when conversion and validation succeeded, as with get_validated_data."""
 
     def as_validation_result(self) -> ValidationResult:
-        """Return standard findings including conversion errors."""
+        """Return standard findings including conversion errors and captured source locations."""
 
 def get_validated_python_data(
     data: object,

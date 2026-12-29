@@ -87,6 +87,49 @@ values stay in Rust. `validation_issues` returns errors and warnings with the
 affected devices, YAML sources, and spans where available. When `add_fragment`
 raises `FragmentError`, the exception's `issues` use the same format.
 
+## Deferred Python inventories
+
+`pyavd_utils.inventory.get_validated_python_inventory` retains a raw Python mapping
+until the native inventory requests values with a schema. For AVD Design, the
+inventory loads and conforms selector roots first, prepares the effective root
+resolver, then loads the relevant static, dynamic and custom-prefix roots into
+owned `PyValue`. It reuses the loaded selectors. Unrelated root values are never
+accessed, so lazy Ansible values are templated only when selected. Nested selected
+containers are converted in full.
+
+```python
+from pyavd_utils.inventory import get_validated_python_inventory
+from pyavd_utils.schema_store import SchemaName
+
+# After initializing the schema store in this process:
+result = get_validated_python_inventory(
+    hostvars,
+    SchemaName.AvdDesign,
+    origin_getter=origin_getter,
+    extra_keys=("inventory_hostname",),
+)
+validated_json = result.validated_data
+```
+
+The result uses the existing `ValidatedPythonDataResult` contract: JSON output,
+structured conversion errors, validation diagnostics and optional path origins.
+`result.as_validation_result()` returns the standard findings model, adding input
+conversion errors as violations and joining captured sources to diagnostic paths.
+The raw result remains unchanged. PyAVD uses this adapter for its public APIs.
+`origin_getter` receives original Python objects and may return their source
+information; source strings can include Ansible's path, line and column while
+byte spans remain absent. Key origins are looked up only for key conversion
+errors or when the value needs a fallback; container origins provide the next
+fallback. Original Python templating exceptions propagate.
+`extra_keys` explicitly retains caller metadata outside the schema without
+validating it as schema input. Unknown schema roots are omitted from output.
+
+Each call builds one native inventory for one device and raw mapping, with one
+native validation thread. It fits inside multiprocessing workers: each process
+initializes its schema store once, templates and validates locally, then writes
+final JSON through the caller's normal file handler. There is no intermediate
+snapshot requirement or cross-device sharing in this entry point.
+
 ## Runtime structure
 
 The package is built around one compiled extension module:

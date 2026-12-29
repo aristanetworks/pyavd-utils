@@ -259,6 +259,8 @@ pub(crate) mod _validation {
     #[pyclass(frozen, get_all)]
     pub(crate) struct ValidatedPythonDataResult {
         pub input_errors: Vec<PythonInputError>,
+        /// Opaque origins captured while materializing schema-selected inventory roots.
+        pub origins: Vec<(Vec<String>, String, bool)>,
         /// Absent when conversion failed and schema validation did not run.
         pub validation_result: Option<Py<ValidationResult>>,
         /// JSON data, available only when conversion and validation succeeded.
@@ -267,7 +269,7 @@ pub(crate) mod _validation {
 
     #[pymethods]
     impl ValidatedPythonDataResult {
-        /// Return standard validation findings, including conversion errors.
+        /// Return standard validation findings, including conversion errors and captured origins.
         fn as_validation_result(&self, py: Python<'_>) -> ValidationResult {
             let mut result = if let Some(result) = &self.validation_result {
                 let result = result.borrow(py);
@@ -296,6 +298,40 @@ pub(crate) mod _validation {
                     source: None,
                     span: None,
                 }));
+            if !self.origins.is_empty() {
+                let origins: std::collections::HashMap<_, _> = self
+                    .origins
+                    .iter()
+                    .map(|(path, source, _)| (path.as_slice(), source))
+                    .collect();
+                let source_for = |path: &[String]| {
+                    let mut candidate = path;
+                    loop {
+                        if let Some(source) = origins.get(candidate) {
+                            return Some((*source).clone());
+                        }
+                        candidate = candidate.split_last()?.1;
+                    }
+                };
+                for issue in &mut result.violations {
+                    if let Some(source) = source_for(&issue.path) {
+                        issue.source = Some(source);
+                        issue.span = None;
+                    }
+                }
+                for issue in &mut result.deprecations {
+                    if let Some(source) = source_for(&issue.path) {
+                        issue.source = Some(source);
+                        issue.span = None;
+                    }
+                }
+                for issue in &mut result.ignored_eos_config_keys {
+                    if let Some(source) = source_for(&issue.path) {
+                        issue.source = Some(source);
+                        issue.span = None;
+                    }
+                }
+            }
             result
         }
     }
@@ -315,6 +351,7 @@ pub(crate) mod _validation {
             ConversionResult::Errors(input_errors) => {
                 return Ok(ValidatedPythonDataResult {
                     input_errors,
+                    origins: Vec::new(),
                     validation_result: None,
                     validated_data: None,
                 });
@@ -324,6 +361,7 @@ pub(crate) mod _validation {
             py.detach(|| validate_python_value(&snapshot, schema_name, configuration))?;
         Ok(ValidatedPythonDataResult {
             input_errors: Vec::new(),
+            origins: Vec::new(),
             validation_result: Some(Py::new(
                 py,
                 ValidationResult::from_validation_result(py, validation_result, schema_name)?,

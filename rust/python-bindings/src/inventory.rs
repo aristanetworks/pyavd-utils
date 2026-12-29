@@ -61,6 +61,8 @@ pub(crate) mod _inventory {
     use super::ResolvedInventoryCell;
     use super::YamlFragment;
     use super::YamlInventory;
+    #[pymodule_export]
+    use crate::python_inventory::get_validated_python_inventory;
     use crate::schema_store::get_store;
     use crate::validation::_validation::Configuration;
     use crate::validation::_validation::SourceSpan;

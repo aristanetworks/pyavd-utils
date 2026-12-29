@@ -37,6 +37,11 @@ selector fields first, then the prepared full root resolver for AVD Design, or a
 static schema for other inputs. Returned storage must outlive the inventory's
 borrowed values. Load failures return `ValidationError::Load`.
 
+The bindings' raw Python adapter uses this hook to retain an Ansible mapping and
+load only requested roots into `PyValue`. It reuses selector values during the
+full pass. This adapter currently supports one fragment/device and one effective
+resolver per call; the generic inventory does not impose that restriction.
+
 ## Collection and merge graph
 
 Insertion records the device histories directly as a merge graph. For each
