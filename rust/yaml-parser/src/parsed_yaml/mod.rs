@@ -15,6 +15,7 @@ use self_cell::self_cell;
 
 use crate::Node;
 use crate::ParseError;
+use crate::ParseOptions;
 use crate::Stream;
 
 #[derive(Debug)]
@@ -85,9 +86,20 @@ impl ParsedYaml {
     /// returned by [`Self::input`]. It is shared with mapping keys as well as
     /// values, and is not emitted when serializing nodes.
     pub fn parse_with_source(input: String, source: Option<Arc<str>>) -> Self {
+        Self::parse_with_options(input, source, ParseOptions::default())
+    }
+
+    /// Parse owned YAML text with the given options, retaining a borrowing AST.
+    ///
+    /// The optional source identifier has the same behavior as in [`Self::parse_with_source`].
+    pub fn parse_with_options(
+        input: String,
+        source: Option<Arc<str>>,
+        options: ParseOptions,
+    ) -> Self {
         Self {
             cell: ParsedYamlCell::new(input, |input| {
-                let (documents, errors) = crate::parse_borrowed(input, source);
+                let (documents, errors) = crate::parse_borrowed(input, source, options);
                 ParsedStream { documents, errors }
             }),
         }

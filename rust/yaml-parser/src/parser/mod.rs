@@ -33,6 +33,7 @@ mod stream;
 use std::collections::HashMap;
 use std::collections::HashSet;
 
+use crate::ParseOptions;
 use crate::ast_event::AstEvent;
 use crate::error::ParseError;
 use crate::value::Comment;
@@ -60,6 +61,7 @@ where
     events: I,
     /// Shared origin identifier for all nodes built from this input.
     source: Option<std::sync::Arc<str>>,
+    options: ParseOptions,
     /// Buffered lookahead event (result of the most recent `peek()`).
     peeked: Option<AstEvent<'input>>,
     /// Count of events that have been logically consumed via `advance()`.
