@@ -3,6 +3,8 @@
 # that can be found in the LICENSE file.
 # Including docstrings since that is why we want this. Also allowing bad name style to match pyo3 output.
 # ruff: noqa: PYI021
+from typing import Literal
+
 from pyavd_utils.schema_store import ResolvedRootKeys as _ResolvedRootKeys
 from pyavd_utils.schema_store import SchemaName as _SchemaName
 
@@ -171,4 +173,52 @@ def validate_json_with_adhoc_schema(
 
     Returns:
         ValidationResult holding lists of violations and deprecations.
+    """
+
+class PythonInputError:
+    """A problem converting input data, before schema validation."""
+
+    path: list[str]
+    """Dictionary keys and list indices leading to the value; ``<key>`` identifies conversion within a dictionary key."""
+    kind: Literal["unsupported_type", "non_finite_float", "invalid_string", "invalid_integer", "recursive_reference", "recursion_limit"]
+    input_type: str
+    """Qualified Python type name."""
+    message: str
+
+class ValidatedPythonDataResult:
+    """Conversion errors, schema findings, and validated JSON data."""
+
+    input_errors: list[PythonInputError]
+    """Conversion problems. Any problem prevents schema validation and returning data."""
+    validation_result: ValidationResult | None
+    """Absent when input conversion failed."""
+    validated_data: str | None
+    """JSON string, available only when conversion and validation succeeded, as with get_validated_data."""
+
+    def as_validation_result(self) -> ValidationResult:
+        """Return standard findings including conversion errors."""
+
+def get_validated_python_data(
+    data: object,
+    schema_name: _SchemaName,
+    configuration: Configuration | None = None,
+) -> ValidatedPythonDataResult:
+    """
+    Validate a snapshot of Python data and return coerced data as a JSON string.
+
+    Accepts None, bool, arbitrary-size int, finite float, UTF-8 str, list, tuple,
+    and dict, including subclasses of these builtins. Keys retain their types;
+    only strings participate in schema lookup. Tuples become lists.
+    Unknown objects, non-finite floats, invalid strings, cycles, and inputs
+    reaching 128 levels of nesting are errors.
+    Python's configured decimal integer conversion limit applies.
+    Retained numeric and boolean keys become JSON object strings only on output.
+    Retained null and tuple keys raise RuntimeError during JSON serialization,
+    matching the YAML backend; validation may reject or omit them beforehand.
+    Repeated references to acyclic containers are allowed. All discovered input
+    errors are returned; failed conversion never produces a partial result.
+
+    The input is not modified. Input conversion happens while attached to Python;
+    schema validation and JSON serialization run detached. Original Python objects
+    and Ansible provenance are not retained in this initial backend.
     """

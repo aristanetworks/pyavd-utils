@@ -16,6 +16,8 @@
 //! - [`as_i64()`](ValidatableValue::as_i64): Coerces string to int (if parseable)
 //! - [`as_bool()`](ValidatableValue::as_bool): No coercion (strict)
 
+mod pyvalue_impl;
+
 use std::borrow::Borrow;
 use std::borrow::Cow;
 use std::sync::Arc;

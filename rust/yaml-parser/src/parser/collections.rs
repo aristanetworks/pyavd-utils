@@ -123,6 +123,11 @@ where
         };
         let span = Span::new(start_span.start..end);
 
+        // Shrink only when at least half the slots are unused.
+        if self.options.compact_collections && pairs.capacity() - pairs.len() >= pairs.len() {
+            pairs.shrink_to_fit();
+        }
+
         let mapping_node = Self::apply_properties(
             Node::new(Value::Mapping(pairs), span, self.source.clone()),
             props,
@@ -227,6 +232,10 @@ where
             end_span.end
         };
         let span = Span::new(start_span.start..end);
+
+        if self.options.compact_collections && items.capacity() - items.len() >= items.len() {
+            items.shrink_to_fit();
+        }
 
         let sequence_node = Self::apply_properties(
             Node::new(Value::Sequence(items), span, self.source.clone()),

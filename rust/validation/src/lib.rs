@@ -44,3 +44,5 @@ pub use self::validation::store::StoreValidateInput;
 pub use self::validation::store::ValidationOutput;
 pub use self::validation::store::YamlValidationResult;
 pub use self::validation::store::validate_conformance;
+pub use self::validation::store::validate_conformance_with_root_key_resolver;
+pub use self::validation::store::validate_consistency_with_root_key_resolver;
