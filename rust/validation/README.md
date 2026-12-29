@@ -34,6 +34,11 @@ check runs before schema coercion, so it can miss values that become equal only
 after coercion. The `restrict_null_values` option rejects explicit nulls
 independently of requiredness. Validation does not insert defaults.
 
+Use `validate_consistency_with_root_key_resolver` on merged, conforming AVD Design
+inputs under the same resolver and validation policy. It checks required fields,
+collection bounds and uniqueness, and deprecated/replacement coexistence, and
+returns diagnostics without producing another value tree.
+
 ## Coerced output
 
 - Combined Rust validation skips building output unless
