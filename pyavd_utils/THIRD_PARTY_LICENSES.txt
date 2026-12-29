@@ -223,6 +223,7 @@ Used by:
   - avdschema 0.0.15
   - passwords 0.0.15
   - python-bindings 0.0.15
+  - pyvalue 0.0.15
   - schema-data 0.0.15
   - schema-merge 0.0.15
   - validation 0.0.15
