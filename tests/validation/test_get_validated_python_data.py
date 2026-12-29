@@ -146,15 +146,18 @@ def test_repeated_references_are_not_cycles_and_output_is_independent() -> None:
 
 @pytest.mark.usefixtures("init_store")
 def test_tuples_and_builtin_subclasses() -> None:
+    string_methods: list[str] = []
+
     class Text(str):
         __slots__ = ()
 
     class Integer(int):
         def __str__(self) -> str:
-            msg = "Input conversion must use the builtin integer representation."
-            raise AssertionError(msg)
+            string_methods.append("__str__")
+            return "not an integer"
 
         def __repr__(self) -> str:
+            string_methods.append("__repr__")
             return "not an integer"
 
     class Sequence(list):
@@ -165,6 +168,7 @@ def test_tuples_and_builtin_subclasses() -> None:
     assert not result.input_errors
     assert isinstance(result.validated_data, str)
     assert loads(result.validated_data) == {"custom": ["value", 42, 10**100, [1, 2]]}
+    assert not string_methods
 
 
 @pytest.mark.usefixtures("init_store")
@@ -189,15 +193,18 @@ def test_large_integer_to_string(integer: int) -> None:
 
 
 def test_does_not_stringify_unknown_objects() -> None:
+    stringified: list[str] = []
+
     class NoString:
         def __str__(self) -> str:
-            msg = "Unsupported objects must not be stringified."
-            raise AssertionError(msg)
+            stringified.append("__str__")
+            return "unsupported object"
 
         __repr__ = __str__
 
     result = get_validated_python_data(NoString(), SchemaName.CvDeploy)
     assert result.input_errors[0].kind == "unsupported_type"
+    assert not stringified
 
 
 @pytest.mark.usefixtures("init_store")
