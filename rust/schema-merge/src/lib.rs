@@ -16,6 +16,7 @@
 mod identity;
 mod json;
 mod merged;
+mod pyvalue;
 mod yaml;
 
 use std::collections::HashMap;

@@ -25,6 +25,10 @@ pub(crate) mod _validation {
     use pyo3::pyfunction;
     use pyo3::pymethods;
 
+    use crate::python_input::ConversionResult;
+    #[pymodule_export]
+    use crate::python_input::PythonInputError;
+    use crate::python_input::from_python;
     use crate::schema_store::_schema_store::ResolvedRootKeys;
     use crate::schema_store::get_store;
 
@@ -249,6 +253,149 @@ pub(crate) mod _validation {
     pub(crate) struct ValidatedDataResult {
         pub validation_result: Py<ValidationResult>,
         pub validated_data: Option<String>,
+    }
+
+    /// Direct Python validation, including input-conversion diagnostics.
+    #[pyclass(frozen, get_all)]
+    pub(crate) struct ValidatedPythonDataResult {
+        pub input_errors: Vec<PythonInputError>,
+        /// Opaque origins captured while materializing schema-selected inventory roots.
+        pub origins: Vec<(Vec<String>, String, bool)>,
+        /// Absent when conversion failed and schema validation did not run.
+        pub validation_result: Option<Py<ValidationResult>>,
+        /// JSON data, available only when conversion and validation succeeded.
+        pub validated_data: Option<String>,
+    }
+
+    #[pymethods]
+    impl ValidatedPythonDataResult {
+        /// Return standard validation findings, including conversion errors and captured origins.
+        fn as_validation_result(&self, py: Python<'_>) -> ValidationResult {
+            let mut result = if let Some(result) = &self.validation_result {
+                let result = result.borrow(py);
+                ValidationResult {
+                    resolved_root_keys: result
+                        .resolved_root_keys
+                        .as_ref()
+                        .map(|keys| keys.clone_ref(py)),
+                    violations: result.violations.clone(),
+                    deprecations: result.deprecations.clone(),
+                    ignored_eos_config_keys: result.ignored_eos_config_keys.clone(),
+                }
+            } else {
+                ValidationResult {
+                    resolved_root_keys: None,
+                    violations: Vec::new(),
+                    deprecations: Vec::new(),
+                    ignored_eos_config_keys: Vec::new(),
+                }
+            };
+            result
+                .violations
+                .extend(self.input_errors.iter().map(|error| Violation {
+                    message: error.message.clone(),
+                    path: error.path.clone(),
+                    source: None,
+                    span: None,
+                }));
+            if !self.origins.is_empty() {
+                let origins: std::collections::HashMap<_, _> = self
+                    .origins
+                    .iter()
+                    .map(|(path, source, _)| (path.as_slice(), source))
+                    .collect();
+                let source_for = |path: &[String]| {
+                    let mut candidate = path;
+                    loop {
+                        if let Some(source) = origins.get(candidate) {
+                            return Some((*source).clone());
+                        }
+                        candidate = candidate.split_last()?.1;
+                    }
+                };
+                for issue in &mut result.violations {
+                    if let Some(source) = source_for(&issue.path) {
+                        issue.source = Some(source);
+                        issue.span = None;
+                    }
+                }
+                for issue in &mut result.deprecations {
+                    if let Some(source) = source_for(&issue.path) {
+                        issue.source = Some(source);
+                        issue.span = None;
+                    }
+                }
+                for issue in &mut result.ignored_eos_config_keys {
+                    if let Some(source) = source_for(&issue.path) {
+                        issue.source = Some(source);
+                        issue.span = None;
+                    }
+                }
+            }
+            result
+        }
+    }
+
+    /// Snapshot supported Python data, validate and serialize without the GIL, and return JSON.
+    /// Unsupported values are reported in `input_errors`; they are never stringified or skipped.
+    #[pyfunction]
+    #[pyo3(signature = (data, schema_name, configuration=None))]
+    pub(crate) fn get_validated_python_data(
+        py: Python<'_>,
+        data: &pyo3::Bound<'_, pyo3::PyAny>,
+        schema_name: SchemaName,
+        configuration: Option<Configuration>,
+    ) -> PyResult<ValidatedPythonDataResult> {
+        let snapshot = match from_python(data)? {
+            ConversionResult::Value(value) => value,
+            ConversionResult::Errors(input_errors) => {
+                return Ok(ValidatedPythonDataResult {
+                    input_errors,
+                    origins: Vec::new(),
+                    validation_result: None,
+                    validated_data: None,
+                });
+            }
+        };
+        let (validation_result, validated_data) =
+            py.detach(|| validate_python_value(&snapshot, schema_name, configuration))?;
+        Ok(ValidatedPythonDataResult {
+            input_errors: Vec::new(),
+            origins: Vec::new(),
+            validation_result: Some(Py::new(
+                py,
+                ValidationResult::from_validation_result(py, validation_result, schema_name)?,
+            )?),
+            validated_data,
+        })
+    }
+
+    fn validate_python_value(
+        snapshot: &pyvalue::PyValue,
+        schema_name: SchemaName,
+        configuration: Option<Configuration>,
+    ) -> PyResult<(::validation::ValidationResult, Option<String>)> {
+        let mut config: ::validation::Configuration =
+            configuration.map(Into::into).unwrap_or_default();
+        config.return_coerced_data = true;
+        let output = get_store()?
+            .validate_value(snapshot, schema_name, Some(&config))
+            .map_err(|error| {
+                PyRuntimeError::new_err(format!("Error while validating the data: {error}"))
+            })?;
+        let validated_data = if output.result.errors.is_empty() {
+            output
+                .coerced
+                .map(|coerced| {
+                    serde_json::to_string(&coerced).map_err(|err| {
+                        PyRuntimeError::new_err(format!("Invalid JSON in coerced data: {err}"))
+                    })
+                })
+                .transpose()?
+        } else {
+            None
+        };
+        Ok::<_, pyo3::PyErr>((output.result, validated_data))
     }
 
     #[pyfunction]

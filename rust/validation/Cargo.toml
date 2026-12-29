@@ -12,6 +12,7 @@ workspace = true
 avdschema = { path = "../avdschema", default-features = false }
 derive_more = { workspace = true, features = ["display", "from"] }
 log = { workspace = true }
+pyvalue = { path = "../pyvalue" }
 schema-data = { path = "../schema-data" }
 serde = { workspace = true, features = ["derive", "rc"] }
 serde_json = { workspace = true, features = [

@@ -12,6 +12,7 @@ This package is the Python-facing wrapper around the Rust extension built by
 The intended public import surface is the small set of Python wrapper modules:
 
 ```python
+from pyavd_utils.inventory import AvdDesignInventory
 from pyavd_utils.passwords import cbc_encrypt
 from pyavd_utils.schema_store import SchemaName, init_store_from_file
 from pyavd_utils.validation import validate_json
@@ -24,6 +25,110 @@ Generation APIs in `pyavd-utils-gen` accept strings independently.
 
 The compiled binding module and its nested modules are implementation details.
 They may change without compatibility guarantees.
+
+## Direct Python validation
+
+`get_validated_python_data` accepts Python data directly and returns a JSON
+string after coercion and validation, using the same schemas and `Configuration`
+as `get_validated_data`. It snapshots supported values into Rust-owned `PyValue`
+nodes, then releases the GIL for schema validation and JSON serialization. The
+caller's objects are not modified. Input does not need JSON encoding.
+`validated_data` has the same JSON string format as `get_validated_data`.
+
+The owned data model, JSON serialization, and schema navigation live in the
+`pyvalue` Rust crate. The `validation` crate implements `ValidatableValue` for it;
+Python object conversion stays in `python-bindings`. The `schema-merge` and
+`avd-inventory` crates use `PyValue` without depending on the Python bindings.
+
+```python
+from pyavd_utils.schema_store import SchemaName
+from pyavd_utils.validation import get_validated_python_data
+
+# After initializing the schema store:
+result = get_validated_python_data(
+    {"ethernet_interfaces": [{"name": "Ethernet1", "description": 123}]},
+    SchemaName.EosConfig,
+)
+if result.input_errors:
+    for error in result.input_errors:
+        print(error.path, error.kind, error.input_type, error.message)
+elif result.validation_result is not None and result.validation_result.violations:
+    for violation in result.validation_result.violations:
+        print(violation.path, violation.message)
+else:
+    validated = result.validated_data
+```
+
+Supported values are `None`, `bool`, arbitrary-size `int`, finite `float`, UTF-8
+`str`, `list`, `tuple`, and `dict`, including builtin subclasses. Dictionary
+keys retain their types through validation; only string keys match schema keys.
+Tuples become lists. Python's configured decimal integer conversion limit applies.
+Unsupported values produce structured `PythonInputError`
+entries with paths, kinds, types, and messages. Non-finite floats,
+invalid strings, cyclic containers, and nesting reaching 128 levels are also
+errors. All discovered input errors are reported; schema validation is skipped
+and `validation_result` and `validated_data` are `None` if conversion fails.
+Schema violations also withhold validated data. Original Python objects and
+Ansible provenance are not retained in this initial backend.
+Numeric and boolean keys become strings only when encoding the final JSON.
+If null or tuple keys remain after validation and omission, JSON serialization
+raises `RuntimeError`, matching the YAML backend.
+
+## AVD Design inventories
+
+After initializing the schema store, create an `AvdDesignInventory` for the
+build. Call `add_fragment` with the original YAML string, applicable devices,
+and merge behavior, in application order. The inventory parses each fragment
+in Rust. `resolve` seals the inventory and runs fragment conformance, merging,
+and post-merge consistency checks.
+
+`inputs_for_device` encodes one validated result as JSON on request. The merged
+values stay in Rust. `validation_issues` returns errors and warnings with the
+affected devices, YAML sources, and spans where available. When `add_fragment`
+raises `FragmentError`, the exception's `issues` use the same format.
+
+## Deferred Python inventories
+
+`pyavd_utils.inventory.get_validated_python_inventory` retains a raw Python mapping
+until the native inventory requests values with a schema. For AVD Design, the
+inventory loads and conforms selector roots first, prepares the effective root
+resolver, then loads the relevant static, dynamic and custom-prefix roots into
+owned `PyValue`. It reuses the loaded selectors. Unrelated root values are never
+accessed, so lazy Ansible values are templated only when selected. Nested selected
+containers are converted in full.
+
+```python
+from pyavd_utils.inventory import get_validated_python_inventory
+from pyavd_utils.schema_store import SchemaName
+
+# After initializing the schema store in this process:
+result = get_validated_python_inventory(
+    hostvars,
+    SchemaName.AvdDesign,
+    origin_getter=origin_getter,
+    extra_keys=("inventory_hostname",),
+)
+validated_json = result.validated_data
+```
+
+The result uses the existing `ValidatedPythonDataResult` contract: JSON output,
+structured conversion errors, validation diagnostics and optional path origins.
+`result.as_validation_result()` returns the standard findings model, adding input
+conversion errors as violations and joining captured sources to diagnostic paths.
+The raw result remains unchanged. PyAVD uses this adapter for its public APIs.
+`origin_getter` receives original Python objects and may return their source
+information; source strings can include Ansible's path, line and column while
+byte spans remain absent. Key origins are looked up only for key conversion
+errors or when the value needs a fallback; container origins provide the next
+fallback. Original Python templating exceptions propagate.
+`extra_keys` explicitly retains caller metadata outside the schema without
+validating it as schema input. Unknown schema roots are omitted from output.
+
+Each call builds one native inventory for one device and raw mapping, with one
+native validation thread. It fits inside multiprocessing workers: each process
+initializes its schema store once, templates and validates locally, then writes
+final JSON through the caller's normal file handler. There is no intermediate
+snapshot requirement or cross-device sharing in this entry point.
 
 ## Runtime structure
 
@@ -39,6 +144,7 @@ shared Rust-side process state in one place.
 The extension exposes internal PyO3 submodules as attributes:
 
 ```python
+from pyavd_utils._bindings import _inventory
 from pyavd_utils._bindings import _passwords
 from pyavd_utils._bindings import _schema_store
 from pyavd_utils._bindings import _validation
@@ -54,6 +160,7 @@ The `_bindings/` directory is stub-only:
 ```text
 pyavd_utils/_bindings/
   __init__.pyi
+  _inventory.pyi
   _passwords.pyi
   _schema_store.pyi
   _validation.pyi

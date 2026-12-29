@@ -88,6 +88,26 @@ impl SemanticValue {
     }
 }
 
+impl From<&pyvalue::PyValue> for SemanticValue {
+    fn from(value: &pyvalue::PyValue) -> Self {
+        use pyvalue::PyValue;
+        match value {
+            PyValue::Null => Self(Identity::Null),
+            PyValue::Bool(value) => Self(Identity::Integer(u8::from(*value).to_string())),
+            PyValue::Int(value) => Self(Identity::Integer(value.as_decimal().into_owned())),
+            PyValue::Float(value) => Self::float(*value),
+            PyValue::String(value) => Self::string(value),
+            PyValue::List(values) => Self::sequence(values.iter().map(Self::from).collect()),
+            PyValue::Dict(values) => Self::mapping(
+                values
+                    .iter()
+                    .map(|(key, child)| (Self::from(key), Self::from(child)))
+                    .collect(),
+            ),
+        }
+    }
+}
+
 impl From<&Value> for SemanticValue {
     fn from(value: &Value) -> Self {
         match value {

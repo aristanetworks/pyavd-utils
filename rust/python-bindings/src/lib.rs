@@ -12,7 +12,10 @@
     reason = "PyO3-facing API names and test assertions mirror the exported Python module contract"
 )]
 
+mod inventory;
 mod passwords;
+mod python_input;
+mod python_inventory;
 mod schema_store;
 mod validation;
 
@@ -30,6 +33,8 @@ pub mod _bindings {
         Ok(())
     }
 
+    #[pymodule_export]
+    use crate::inventory::_inventory;
     #[pymodule_export]
     use crate::passwords::_passwords;
     #[pymodule_export]
