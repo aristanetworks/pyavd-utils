@@ -1,0 +1,16 @@
+[package]
+name = "pyvalue"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+rust-version.workspace = true
+description = "Owned Python-shaped values for schema consumers, independent of Python"
+
+[lints]
+workspace = true
+
+[dependencies]
+schema-data = { path = "../schema-data" }
+serde = { workspace = true, features = ["derive"] }
+serde_json = { workspace = true, features = ["arbitrary_precision", "preserve_order"] }
+zmij = { workspace = true }

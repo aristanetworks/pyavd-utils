@@ -6,8 +6,10 @@ use std::borrow::Cow;
 use std::sync::Arc;
 
 use crate::Node;
+use crate::ParseOptions;
 use crate::ParsedYaml;
 use crate::Value;
+use crate::parse_with_options;
 use crate::parse_with_source;
 
 #[test]
@@ -90,6 +92,45 @@ fn matches_owned_parser_documents_metadata_and_errors() {
         assert_eq!(parsed.documents(), documents, "input: {input:?}");
         assert_eq!(parsed.errors(), errors, "input: {input:?}");
     }
+}
+
+#[test]
+fn compaction_reclaims_capacity_without_changing_documents() {
+    fn capacities(root: &Node<'_>) -> (usize, usize, usize) {
+        let Value::Mapping(pairs) = &root.value else {
+            panic!("expected root mapping");
+        };
+        let Value::Sequence(items) = &pairs.first().unwrap().value.value else {
+            panic!("expected sequence in first mapping entry");
+        };
+        let Value::Mapping(nested) = &pairs.last().unwrap().value.value else {
+            panic!("expected mapping in last mapping entry");
+        };
+        (pairs.capacity(), items.capacity(), nested.capacity())
+    }
+
+    let input = "small: [one, two]\nlarge: {a: 1, b: 2, c: 3, d: 4, e: 5}";
+    let options = ParseOptions {
+        compact_collections: true,
+    };
+    let source: Arc<str> = Arc::from("config.yaml");
+    let default = ParsedYaml::parse_with_source(input.to_owned(), Some(Arc::clone(&source)));
+    let compacted =
+        ParsedYaml::parse_with_options(input.to_owned(), Some(Arc::clone(&source)), options);
+    let (owned, errors) = parse_with_options(input, Some(source), options);
+
+    assert_eq!(compacted.errors(), []);
+    assert_eq!(errors, []);
+    assert_eq!(default.documents(), compacted.documents());
+    assert_eq!(compacted.documents(), owned);
+
+    let (mapping, sequence, dense) = capacities(default.documents().first().unwrap());
+    for documents in [compacted.documents(), owned.as_slice()] {
+        let (compact_mapping, compact_sequence, _) = capacities(documents.first().unwrap());
+        assert!(compact_mapping < mapping);
+        assert!(compact_sequence < sequence);
+    }
+    assert_eq!(capacities(compacted.documents().first().unwrap()).2, dense);
 }
 
 #[test]

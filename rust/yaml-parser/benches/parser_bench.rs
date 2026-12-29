@@ -333,6 +333,28 @@ fn bench_avd_scale(criterion: &mut Criterion) {
             &input,
             |bench, data| bench_parsed_yaml_parse(bench, data),
         );
+        if interface_count == 1_000 {
+            group.bench_with_input(
+                BenchmarkId::new("parsed_yaml_compact", "1000_interfaces"),
+                &input,
+                |bench, data| {
+                    let options = yaml_parser::ParseOptions {
+                        compact_collections: true,
+                    };
+                    bench.iter_batched(
+                        || data.to_owned(),
+                        |yaml_text| {
+                            drop(black_box(yaml_parser::ParsedYaml::parse_with_options(
+                                black_box(yaml_text),
+                                None,
+                                options,
+                            )));
+                        },
+                        BatchSize::SmallInput,
+                    );
+                },
+            );
+        }
     }
 
     group.finish();
